@@ -7,12 +7,8 @@ export default function Footer() {
       <div className="sc-container">
         <div className="sc-footer-in">
           <Link href="/gacha" className="sc-logo" style={{ fontSize: 16 }}>
-            <span className="sc-logo-mark" aria-hidden="true" style={{ width: 24, height: 24 }}>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#000" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M6 18L18 6" />
-                <path d="M8.5 6H18V15.5" />
-              </svg>
-            </span>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/fletcher-logo.png" alt="FLETCHER" className="sc-logo-img" style={{ width: 24, height: 24 }} />
             FLETCHER
           </Link>
           <span className="sc-spacer" />

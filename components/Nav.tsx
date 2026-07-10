@@ -69,12 +69,8 @@ export default function Nav() {
     <nav className="sc-nav">
       <div className="sc-container sc-nav-in">
         <Link href="/gacha" className="sc-logo">
-          <span className="sc-logo-mark" aria-hidden="true">
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#000" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M6 18L18 6" />
-              <path d="M8.5 6H18V15.5" />
-            </svg>
-          </span>
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/fletcher-logo.png" alt="FLETCHER" className="sc-logo-img" style={{ width: 30, height: 30 }} />
           FLETCHER
         </Link>
         <div className="sc-nav-links">
