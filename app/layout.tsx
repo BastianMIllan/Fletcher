@@ -9,6 +9,7 @@ import Footer from "@/components/Footer";
 import MobileTabBar from "@/components/MobileTabBar";
 import RevealOverlay from "@/components/RevealOverlay";
 import XLinkPrompt from "@/components/XLinkPrompt";
+import BackgroundParticles from "@/components/BackgroundParticles";
 
 /* Phone-app viewport: edge-to-edge behind the notch (viewport-fit=cover, safe
    areas are handled in CSS), no accidental pinch/double-tap zoom, dark chrome. */
@@ -60,6 +61,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className={`${display.variable} ${body.variable} ${mono.variable}`}>
         <div className="sc-bg-fx" />
         <div className="sc-bg-grid" />
+        <BackgroundParticles />
         <WalletProvider>
           <Providers>
             <div className="sc-shell">

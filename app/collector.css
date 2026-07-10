@@ -36,7 +36,8 @@
   --r-rare: #e9efe3;
   --r-epic: #c6ff3a;
 
-  --sc-grad: linear-gradient(95deg, #dbff74 0%, #c6ff3a 55%, #a2e000 100%);
+  /* solid acid green — no white/light gradient on buttons, logo, pills */
+  --sc-grad: linear-gradient(#c6ff3a, #c6ff3a);
   --sc-holo: linear-gradient(120deg, #ffffff 0%, #dbff74 28%, #c6ff3a 52%, #eaffb0 78%, #ffffff 100%);
 
   --maxw: 1720px;
