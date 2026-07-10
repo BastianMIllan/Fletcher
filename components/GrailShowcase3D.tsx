@@ -1,7 +1,7 @@
 "use client";
 
 // The Grail Break showcase — a full three.js stage: pitch-black room, a circular dais
-// with red underglow, a stacked rectangular pedestal with chrome QUIVER lettering, and
+// with red underglow, a stacked rectangular pedestal with chrome FLETCHER lettering, and
 // a smoked-glass display case with warm-lit edges and its own interior ceiling light.
 // The slab inside spins slowly (front + back faces, same treatment as Card3D); the case
 // and pedestal are STATIC. Drag orbits the camera within limits, the wheel dollies toward
@@ -42,7 +42,7 @@ const TARGET = new THREE.Vector3(1.9, 3.45, 0);
 
 type Props = {
   front?: string | null; //  prize slab photo (live rounds); null => stylized demo slab
-  back?: string | null; //   card back; null => branded QUIVER back
+  back?: string | null; //   card back; null => branded FLETCHER back
   demoName?: string;
   demoGrade?: string;
   damage: number; //         0..1 — totalHits / maxHits
@@ -200,10 +200,10 @@ export default function GrailShowcase3D({ front, back, demoName = "GRAIL SLAB", 
     plate.position.set(0, 0.97, 1.63);
     scene.add(plate);
 
-    // chrome QUIVER + red tagline on the plate
+    // chrome FLETCHER + red tagline on the plate
     try {
       const font = new FontLoader().parse(helvetikerBold as unknown as Parameters<FontLoader["parse"]>[0]);
-      const textGeo = new TextGeometry("QUIVER", {
+      const textGeo = new TextGeometry("FLETCHER", {
         font,
         size: 0.44,
         depth: 0.1,
@@ -895,7 +895,7 @@ function makeBrandedBackTexture(): THREE.CanvasTexture {
   x.textAlign = "center";
   x.fillStyle = "#a2e000";
   x.font = "900 58px system-ui, sans-serif";
-  x.fillText("QUIVER", 256, 350);
+  x.fillText("FLETCHER", 256, 350);
   x.fillStyle = "rgba(255,255,255,0.45)";
   x.font = "700 22px system-ui, sans-serif";
   x.fillText("GRAIL BREAK", 256, 392);

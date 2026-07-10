@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { getCcListings, getMemberCards } from "@/lib/cc-market";
 import CcMarketGrid from "@/components/CcMarketGrid";
 
-export const metadata: Metadata = { title: "Marketplace · QUIVER" };
+export const metadata: Metadata = { title: "Marketplace · FLETCHER" };
 export const revalidate = 120;
 
 export default async function MarketPage() {

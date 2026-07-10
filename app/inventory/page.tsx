@@ -20,7 +20,7 @@ export default function InventoryPage() {
   const [delistTarget, setDelistTarget] = useState<Card | null>(null);
 
   // REAL listed + sold state from the worker's durable listing store, polled every 20s so a
-  // sale (on QUIVER or CC) removes the card from the SELLER's view within seconds — they
+  // sale (on FLETCHER or CC) removes the card from the SELLER's view within seconds — they
   // were paid; the card isn't theirs anymore.
   const [listedMints, setListedMints] = useState<Set<string>>(new Set());
   const [myListings, setMyListings] = useState<MemberListing[]>([]); // full records — the activity feed shows listed/sold events

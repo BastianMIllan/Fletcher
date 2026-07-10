@@ -235,7 +235,7 @@ export default function LinkPage() {
 
   return (
     <div style={{ maxWidth: 660, margin: "0 auto", padding: "36px 20px 60px" }}>
-      <span style={tag}>QUIVER BOT</span>
+      <span style={tag}>FLETCHER BOT</span>
       <h1 style={{ fontSize: 30, fontWeight: 800, color: "#fff", margin: "14px 0 8px" }}>Rip packs straight from X</h1>
       <p className="dim" style={{ fontSize: 14, lineHeight: 1.65, margin: "0 0 26px" }}>
         Link your X account to your wallet and tweet {`@${BOT_HANDLE}`} things like {"“"}open a $25 gacha{"”"} — the bot

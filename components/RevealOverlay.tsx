@@ -206,7 +206,7 @@ export default function RevealOverlay() {
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/scalper-logo.png" alt="" className="boot-logo" />
             <span className="boot-title">
-              QUIVER<span className="boot-sub" style={ripNoticeOk ? { color: "#34d399" } : undefined}>{ripNoticeOk ? "RESULT" : "NOTICE"}</span>
+              FLETCHER<span className="boot-sub" style={ripNoticeOk ? { color: "#34d399" } : undefined}>{ripNoticeOk ? "RESULT" : "NOTICE"}</span>
             </span>
           </div>
           <h3 style={{ margin: "4px 0 10px", fontSize: 17 }}>
@@ -258,7 +258,7 @@ export default function RevealOverlay() {
               big uppercase name, giant value). Desktop keeps the field rows below —
               CSS swaps which block shows, all the same data either way. */}
           <div className="reveal-ticket">
-            <div className="rt-kicker">{`// ${result.rarity} · pulled on QUIVER`}</div>
+            <div className="rt-kicker">{`// ${result.rarity} · pulled on FLETCHER`}</div>
             <div className="rt-name">{card.name}</div>
             <div className="rt-spec">
               {[card.grade, subtitle, card.cert ? `Cert ${card.cert}` : ""].filter(Boolean).join(" · ")}

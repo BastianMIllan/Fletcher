@@ -19,7 +19,7 @@ const LOGOS: Record<string, string> = {
 type SrcKey = "all" | "scalpers" | "cc";
 const SOURCES: { key: SrcKey; label: string; logo?: string; emoji?: string }[] = [
   { key: "all", label: "All", emoji: "🌐" },
-  { key: "scalpers", label: "QUIVER", logo: "/scalper-logo.png" },
+  { key: "scalpers", label: "FLETCHER", logo: "/scalper-logo.png" },
   { key: "cc", label: "Collector Crypt", logo: "/logo-cc.svg" },
 ];
 
@@ -122,7 +122,7 @@ export default function CcMarketGrid({
   };
 
   const active = countFilters(filters);
-  // CC and QUIVER are SEPARATE inventories — CC cards never show under QUIVER, and vice
+  // CC and FLETCHER are SEPARATE inventories — CC cards never show under FLETCHER, and vice
   // versa. Members are filtered to the active category (gacha pulls are Pokémon).
   const catMembers = memberLive.filter((m) => m.category === category);
   const pool = src === "cc" ? listings : src === "scalpers" ? catMembers : [...catMembers, ...listings];
@@ -256,8 +256,8 @@ export default function CcMarketGrid({
               <img
                 className={`cc-src ${l.source === "scalpers" ? "cc-src-ours" : ""}`}
                 src={l.source === "scalpers" ? "/scalper-logo.png" : "/logo-cc.svg"}
-                alt={l.source === "scalpers" ? "QUIVER member resale" : "Listed on Collector Crypt"}
-                title={l.source === "scalpers" ? "QUIVER member resale" : "Listed on Collector Crypt"}
+                alt={l.source === "scalpers" ? "FLETCHER member resale" : "Listed on Collector Crypt"}
+                title={l.source === "scalpers" ? "FLETCHER member resale" : "Listed on Collector Crypt"}
               />
             </div>
             <div className="gcard-body">
@@ -289,7 +289,7 @@ export default function CcMarketGrid({
         <div className="sc-panel center" style={{ padding: "48px 20px" }}>
           <div className="dim">
             {src === "scalpers"
-              ? "No member listings yet — cards QUIVER members list from their inventory show up here."
+              ? "No member listings yet — cards FLETCHER members list from their inventory show up here."
               : `No ${category} listings${search ? ` for “${search}”` : ""} match${active ? " these filters" : ""}.`}
           </div>
         </div>

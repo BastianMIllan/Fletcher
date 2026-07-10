@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import DocsShell, { type DocSection } from "@/components/DocsShell";
 
-export const metadata: Metadata = { title: "Documentation · QUIVER" };
+export const metadata: Metadata = { title: "Documentation · FLETCHER" };
 
 const CODE_GATED = `// MirrorCard.sol — a mirror moves only via its owner or an allowlisted agent
 function _update(address to, uint256 tokenId, address auth) internal override {
@@ -27,7 +27,7 @@ function handleV3AcrossMessage(address, uint256, address, bytes calldata message
     // only as a consequence of a verified action on the Solana vault.
 }`;
 
-const CODE_CCTP = `// quiver_vault (Solana) — proceeds are routed by the contract, not by an operator
+const CODE_CCTP = `// fletcher_vault (Solana) — proceeds are routed by the contract, not by an operator
 pub fn settle_cc_sale(ctx, proceeds_amount: u64) -> Result<()> {
     require!(vault_token.amount == 0, CardStillHeld);  // the card has left the vault
 
@@ -126,7 +126,7 @@ export default function DocsPage() {
       <DocsShell sections={SECTIONS}>
         <div className="doc-intro">
           <div className="doc-kicker">Documentation</div>
-          <h1 className="doc-title">QUIVER documentation</h1>
+          <h1 className="doc-title">FLETCHER documentation</h1>
           <p className="doc-lede">
             The liquidity layer for Collector Crypt on Robinhood Chain. This guide covers the custody model, the settlement and
             capital design, the cross-chain rails, and the contract code that enforces each guarantee.
@@ -138,7 +138,7 @@ export default function DocsPage() {
           <H2>Introduction</H2>
           <p>
             Collector Crypt (CC) tokenizes professionally-graded trading cards on Solana — each NFT is backed
-            one-to-one by an authentic slab held in an insured vault. QUIVER is a{" "}
+            one-to-one by an authentic slab held in an insured vault. FLETCHER is a{" "}
             <strong>liquidity aggregator for that inventory on Robinhood Chain</strong>: it surfaces the full catalog, routes each
             trade, and settles in USDG on Robinhood Chain, so a user never bridges assets, manages a Solana wallet, or leaves Robinhood Chain.
           </p>
@@ -169,7 +169,7 @@ export default function DocsPage() {
             </li>
           </ul>
           <p className="doc-note-line">
-            QUIVER charges <strong>no platform fee and no markup</strong>. A user pays the seller&apos;s or CC&apos;s
+            FLETCHER charges <strong>no platform fee and no markup</strong>. A user pays the seller&apos;s or CC&apos;s
             exact price; the only addition is the network&apos;s own bridge cost (a few cents), shown before
             confirmation.
           </p>
@@ -184,12 +184,12 @@ export default function DocsPage() {
             </span>
             <div>
               <h3>
-                No mirror can be moved, sold, or burned without its owner&apos;s signature — including by QUIVER.
+                No mirror can be moved, sold, or burned without its owner&apos;s signature — including by FLETCHER.
               </h3>
               <p>
                 Every sale or listing starts with a signature from the owner&apos;s wallet, and the mirror contract
                 refuses transfers from anyone the owner hasn&apos;t explicitly approved. The physical side is held in
-                Collector Crypt&apos;s insured vault; the on-chain card sits in QUIVER custody during the rip and
+                Collector Crypt&apos;s insured vault; the on-chain card sits in FLETCHER custody during the rip and
                 buyback window and settles into the <strong>vault program</strong> on Solana — which acts only on a{" "}
                 <strong>guardian-verified message</strong> proving the owner authorized the action on Robinhood Chain — as that
                 rollout completes.
@@ -211,7 +211,7 @@ export default function DocsPage() {
               <span className="doc-flow-n">1</span>
               <h4>Enter</h4>
               <p>
-                A user rips or buys on Robinhood Chain. QUIVER sources the card from <strong>Collector Crypt</strong>, locks it in
+                A user rips or buys on Robinhood Chain. FLETCHER sources the card from <strong>Collector Crypt</strong>, locks it in
                 the vault, and mints the mirror on Robinhood Chain — the payment, the vaulting, and the mint are part of one flow.
               </p>
             </div>
@@ -257,7 +257,7 @@ export default function DocsPage() {
           <Code label="wrapper/contracts/MirrorCard.sol — gated transfers" code={CODE_GATED} />
           <p>
             The mirror burns or unlocks only on a <strong>verified Across settlement message</strong> that originates
-            from the owner&apos;s action and from the vault&apos;s registered emitter. No QUIVER key satisfies these
+            from the owner&apos;s action and from the vault&apos;s registered emitter. No FLETCHER key satisfies these
             checks:
           </p>
           <Code label="wrapper/contracts/MirrorCard.sol — bridge-gated settlement" code={CODE_SETTLE} />
@@ -278,7 +278,7 @@ export default function DocsPage() {
         <section id="money">
           <H2>Settlement &amp; capital</H2>
           <p>
-            QUIVER routes funds; it does not hold deposits or extend credit. No payout is funded from QUIVER&apos;
+            FLETCHER routes funds; it does not hold deposits or extend credit. No payout is funded from FLETCHER&apos;
             own balance — each is funded by a counterparty and released only once that counterparty&apos;s funds have
             settled on-chain.
           </p>
@@ -300,7 +300,7 @@ export default function DocsPage() {
             </div>
           </div>
           <p>
-            The only capital QUIVER provisions is transaction gas (SOL and ETH-on-Robinhood-Chain) plus a one-time, recoverable
+            The only capital FLETCHER provisions is transaction gas (SOL and ETH-on-Robinhood-Chain) plus a one-time, recoverable
             deploy deposit. There is no float, no buffer, and no fractional reserve: every purchase and payout is funded
             by the user or the counterparty and settles directly across the bridge.
           </p>
@@ -311,7 +311,7 @@ export default function DocsPage() {
           <H2>Cross-chain rails</H2>
           <p>
             One intent-based bridge, <strong>Across</strong>, carries both value and settlement messages between
-            Robinhood Chain and Solana. QUIVER adds no additional trust assumption on top of it.
+            Robinhood Chain and Solana. FLETCHER adds no additional trust assumption on top of it.
           </p>
           <div className="doc-grid2">
             <div className="doc-card">
@@ -342,7 +342,7 @@ export default function DocsPage() {
         <section id="xbot">
           <H2>Tweet-to-rip</H2>
           <p>
-            The QUIVER bot (<code className="doc-inline">@scalpers_cards</code>) turns a tweet into a real pack rip.
+            The FLETCHER bot (<code className="doc-inline">@scalpers_cards</code>) turns a tweet into a real pack rip.
             A linked user tags the bot in plain language — <em>&quot;open a $25 gacha&quot;</em>,{" "}
             <em>&quot;rip a starter pack&quot;</em>, <em>&quot;open a one piece pack turbo&quot;</em> — and the bot
             sources the pack from Collector Crypt with the user&apos;s own USDG, then replies with the exact card
@@ -415,8 +415,8 @@ export default function DocsPage() {
         <section id="source">
           <H2>Liquidity source</H2>
           <p>
-            Every card QUIVER aggregates is a Collector Crypt asset — an authentic slab graded by PSA, CGC, or BGS,
-            held in an insured vault and tokenized one-to-one on Solana. CC&apos;s catalog is public, so QUIVER
+            Every card FLETCHER aggregates is a Collector Crypt asset — an authentic slab graded by PSA, CGC, or BGS,
+            held in an insured vault and tokenized one-to-one on Solana. CC&apos;s catalog is public, so FLETCHER
             surfaces it directly, with the grade, insured value, and on-chain mint shown on each card.
           </p>
           <div className="doc-grid3">
@@ -445,13 +445,13 @@ export default function DocsPage() {
           <p>
             When an owner lists a card, it is posted on <strong>Collector Crypt&apos;s marketplace program</strong>{" "}
             (<code className="doc-inline">CcmRKTuZ…SQUr</code>) — an on-chain Solana order book, settled in USDC.{" "}
-            <strong>QUIVER adds no fee on top</strong>; the owner&apos;s asking price is what the listing shows.
+            <strong>FLETCHER adds no fee on top</strong>; the owner&apos;s asking price is what the listing shows.
             Listing places the card directly into Collector Crypt&apos;s own buyer liquidity. On a fill, proceeds
             settle to the owner&apos;s Robinhood Chain wallet and the mirror is retired.
           </p>
           <p>
             Collector Crypt&apos;s marketplace is <em>escrowless</em> by design — a listed card stays in the
-            holder&apos;s wallet via a delegate, and the on-chain escrow holds only USDC, never the card. QUIVER keeps
+            holder&apos;s wallet via a delegate, and the on-chain escrow holds only USDC, never the card. FLETCHER keeps
             the card in its vault throughout, so the <a href="#guarantee">custody guarantee</a> above always holds.
             Magic Eden indexes Collector Crypt listings, so a card listed here can also surface to Magic Eden&apos;s
             audience — but every trade settles through Collector Crypt&apos;s program, not a third-party auction house.
@@ -466,20 +466,20 @@ export default function DocsPage() {
         <section id="verify">
           <H2>On-chain references</H2>
           <p>
-            QUIVER is built on public, independent infrastructure that can be inspected directly — including
-            QUIVER&apos; own contracts, below.
+            FLETCHER is built on public, independent infrastructure that can be inspected directly — including
+            FLETCHER&apos; own contracts, below.
           </p>
           <div className="doc-addr">
             <div className="doc-addr-row">
-              <span className="doc-addr-k">QUIVER MirrorCard (Robinhood Chain)</span>
+              <span className="doc-addr-k">FLETCHER MirrorCard (Robinhood Chain)</span>
               <code>pending mainnet deployment</code>
             </div>
             <div className="doc-addr-row">
-              <span className="doc-addr-k">QUIVER XBotIntake (Robinhood Chain)</span>
+              <span className="doc-addr-k">FLETCHER XBotIntake (Robinhood Chain)</span>
               <code>pending mainnet deployment</code>
             </div>
             <div className="doc-addr-row">
-              <span className="doc-addr-k">QUIVER vault program (Solana)</span>
+              <span className="doc-addr-k">FLETCHER vault program (Solana)</span>
               <code>FfXaQgzVNhP92UehpQYSMK5eXjdS7Y4MNXuehnLBeymM</code>
             </div>
             <div className="doc-addr-row">
@@ -505,7 +505,7 @@ export default function DocsPage() {
           </div>
           <p className="doc-foot-line">
             Each guarantee described here is enforced by the contract code above; the snippets are condensed from the
-            deployed sources. QUIVER&apos;s MirrorCard and XBotIntake are being redeployed to Robinhood Chain (chainId
+            deployed sources. FLETCHER&apos;s MirrorCard and XBotIntake are being redeployed to Robinhood Chain (chainId
             4663) and will be source-verified on Blockscout at launch.
           </p>
         </section>

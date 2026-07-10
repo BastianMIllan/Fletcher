@@ -1,6 +1,6 @@
 "use client";
 
-// GAMES hub — the QUIVER arcade in one screen, split into three panels. Each game runs
+// GAMES hub — the FLETCHER arcade in one screen, split into three panels. Each game runs
 // its REAL three.js scene as a dimmed background; hovering floods the panel red. The games
 // are not launched yet, so the panels are non-navigating teasers with a Coming-soon pill.
 

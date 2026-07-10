@@ -402,7 +402,7 @@ export default function InventoryDetail({
             <p className="dim" style={{ fontSize: 12.5, lineHeight: 1.6, margin: "-8px 0 18px" }}>
               Your card also sells on <b style={{ color: "#fff" }}>Collector Crypt&apos;s marketplace</b> — if it fills
               there, CC charges 2% (a ${money(Number(price))} ask pays you ${(Number(price) * 0.98).toFixed(2)}).
-              Sales on QUIVER pay your <b style={{ color: "#fff" }}>full ask</b>. Either way the USDC lands in this
+              Sales on FLETCHER pay your <b style={{ color: "#fff" }}>full ask</b>. Either way the USDC lands in this
               wallet automatically.
             </p>
             <div style={{ display: "flex", gap: 10 }}>

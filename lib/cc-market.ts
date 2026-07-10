@@ -7,13 +7,13 @@
 //
 // We surface these in OUR marketplace so a Robinhood Chain user can buy any CC card with USDG and get
 // the mirror — same wrap flow as a rip, just a chosen card. `price`/`currency` is the real
-// ask; QUIVER adds NO fee (FEE_PCT=0 below — the buyer pays exactly the ask).
+// ask; FLETCHER adds NO fee (FEE_PCT=0 below — the buyer pays exactly the ask).
 // ============================================================
 import type { Card } from "./types";
 
 const CC_API = process.env.NEXT_PUBLIC_CC_API ?? "https://api.collectorcrypt.com";
 
-// No QUIVER service fee on marketplace buys — the buyer pays exactly the ask.
+// No FLETCHER service fee on marketplace buys — the buyer pays exactly the ask.
 export const FEE_PCT = 0;
 export const FEE_MIN = 0;
 
@@ -308,7 +308,7 @@ export async function getCcListings(
   }
 }
 
-// OUR marketplace: cards QUIVER members have re-listed from their inventory. REAL listings
+// OUR marketplace: cards FLETCHER members have re-listed from their inventory. REAL listings
 // only — the worker lists the actual card on CC's marketplace at the member's price and
 // records who's owed the proceeds; this reads that durable store.
 /** Shape a worker member-listing into a CcListing for the marketplace grid/modal. */

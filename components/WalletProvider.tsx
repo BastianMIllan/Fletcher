@@ -30,7 +30,7 @@ const transports = { [robinhoodChain.id]: fallback(RPCS.map((u) => http(u, { bat
 
 const wagmiConfig = WC_PROJECT_ID
   ? getDefaultConfig({
-      appName: "QUIVER",
+      appName: "FLETCHER",
       projectId: WC_PROJECT_ID,
       chains: [robinhoodChain],
       transports,
@@ -38,7 +38,7 @@ const wagmiConfig = WC_PROJECT_ID
     })
   : createConfig({
       chains: [robinhoodChain],
-      connectors: [injected(), coinbaseWallet({ appName: "QUIVER" })],
+      connectors: [injected(), coinbaseWallet({ appName: "FLETCHER" })],
       transports,
       ssr: true,
     });

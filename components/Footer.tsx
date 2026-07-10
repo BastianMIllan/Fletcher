@@ -13,7 +13,7 @@ export default function Footer() {
                 <path d="M8.5 6H18V15.5" />
               </svg>
             </span>
-            QUIVER
+            FLETCHER
           </Link>
           <span className="sc-spacer" />
           <nav className="sc-footer-links">
@@ -29,16 +29,16 @@ export default function Footer() {
         </div>
         <div className="sc-footer-base">
           <span>Real graded cards. Every pull is backed 1:1 by an authentic PSA or CGC slab held in custody.</span>
-          <span className="sc-footer-fine">© 2026 QUIVER · 18+ · Not financial advice</span>
+          <span className="sc-footer-fine">© 2026 FLETCHER · 18+ · Not financial advice</span>
         </div>
         <div className="sc-footer-legal">
-          <span>QUIVER is an independent project and is not affiliated with, endorsed by, or sponsored by Robinhood.</span>
+          <span>FLETCHER is an independent project and is not affiliated with, endorsed by, or sponsored by Robinhood.</span>
           <span>
             Official X:{" "}
-            <a href="https://x.com/quivercards" target="_blank" rel="noopener noreferrer">
-              @quivercards
+            <a href="https://x.com/fletchercards" target="_blank" rel="noopener noreferrer">
+              @fletchercards
             </a>{" "}
-            · Contact: <a href="mailto:team@quiver.cards">team@quiver.cards</a>
+            · Contact: <a href="mailto:team@fletcher.cards">team@fletcher.cards</a>
           </span>
         </div>
       </div>

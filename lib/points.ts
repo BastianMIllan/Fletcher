@@ -1,4 +1,4 @@
-// QUIVER POINTS — the airdrop scoreboard. Every gacha buy, every HYPER PACK play and
+// FLETCHER POINTS — the airdrop scoreboard. Every gacha buy, every HYPER PACK play and
 // every Grail Break hit earns points. The worker's GET /leaderboard is the ranking's
 // source of truth (the airdrop pays off that exact list); this module only mirrors the
 // rates for display and for the connected user's own tally between leaderboard refreshes.

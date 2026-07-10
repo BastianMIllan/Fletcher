@@ -1,5 +1,5 @@
 /* GAMES hub — full-viewport triptych. Each panel runs its game's real three.js scene as a
-   dimmed background; hovering lifts the dim and floods the panel with the QUIVER red. */
+   dimmed background; hovering lifts the dim and floods the panel with the FLETCHER red. */
 
 .gh-wrap {
   display: grid;

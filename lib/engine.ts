@@ -3,7 +3,7 @@ import { POOL_BY_RARITY, CARD_POOL } from "./cards";
 import { ripPoints } from "./points";
 
 // ============================================================
-// QUIVER (Solana) — resell Collector Crypt's real Pokémon gacha
+// FLETCHER (Solana) — resell Collector Crypt's real Pokémon gacha
 // machines (source: gacha.collectorcrypt.com/api/machines) at CC's
 // base price, with NO added markup: user pays exactly the CC base.
 //   $25->$25 · $50->$50 · $100->$100 · $250->$250 · $1000->$1000

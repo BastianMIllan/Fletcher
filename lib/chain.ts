@@ -1,7 +1,7 @@
 import { defineChain } from "viem";
 
 /**
- * Robinhood Chain — the settlement chain QUIVER runs on. An Arbitrum-Orbit,
+ * Robinhood Chain — the settlement chain FLETCHER runs on. An Arbitrum-Orbit,
  * fully-EVM Layer 2 (ETH gas). USDG (Global Dollar, 6 decimals) is the stablecoin
  * users pay in; the Solana <-> Robinhood bridge is Across (USDC <-> USDG).
  */

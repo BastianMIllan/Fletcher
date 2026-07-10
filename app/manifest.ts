@@ -1,11 +1,11 @@
 import type { MetadataRoute } from "next";
 
-/* Web app manifest — lets phones "Add to Home Screen" and launch QUIVER as a
+/* Web app manifest — lets phones "Add to Home Screen" and launch FLETCHER as a
    standalone full-screen app (no browser chrome), which is the native-app feel. */
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: "QUIVER",
-    short_name: "QUIVER",
+    name: "FLETCHER",
+    short_name: "FLETCHER",
     description: "Rip packs, win real graded cards, backed 1:1 by the slab in the vault.",
     start_url: "/gacha",
     display: "standalone",

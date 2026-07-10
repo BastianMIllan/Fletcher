@@ -23,7 +23,7 @@ export default function DelistConfirm({
       <div className="delist-modal" onClick={(e) => e.stopPropagation()}>
         <h3>Delist this card?</h3>
         <p className="dim">
-          Are you sure you want to delist <b>{card.name}</b>? It&apos;ll be pulled from the QUIVER marketplace and
+          Are you sure you want to delist <b>{card.name}</b>? It&apos;ll be pulled from the FLETCHER marketplace and
           Collector Crypt&apos;s marketplace. Any standing offers stay escrowed until the bidders cancel.
         </p>
         <div className="delist-acts">

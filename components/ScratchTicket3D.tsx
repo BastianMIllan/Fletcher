@@ -9,14 +9,14 @@
 // stickers slapped on the corners, a defined play-area panel holding a 3x3 grid of
 // silver-ringed wells, and a match-3 footer. The grid is covered by a FOIL plane whose
 // CanvasTexture gets erased (destination-out) where the player scratches — and the
-// scratching tool is the QUIVER logo itself in 3D (layered alpha planes off
+// scratching tool is the FLETCHER logo itself in 3D (layered alpha planes off
 // /scalper-logo.png), which replaces the cursor the whole time the pointer is over the
 // stage and only gives the cursor back over the action panel.
 //
 // THE OUTCOME IS NOT DECIDED HERE. A session carries {seed, won} from the chain (or the
 // page's preview rig); the seed lays the stickers out deterministically. EVERY cell holds
 // a sticker: Pikachu and Charizard are the only symbols that can win (three of a kind);
-// the QUIVER logo is the filler and NEVER a match, no matter how often it shows up.
+// the FLETCHER logo is the filler and NEVER a match, no matter how often it shows up.
 // A losing board holds at most two of each winnable sticker. Scratching is reveal
 // theater over a roll that already happened, like pulling the tab on a real scratcher.
 //
@@ -181,7 +181,7 @@ export default function ScratchTicket3D({ session, onOutcome, centered = false }
     back.position.z = -DEPTH / 2 - 0.002;
     ticket.add(back);
 
-    // sticker textures — Pikachu / Charizard / the QUIVER logo filler
+    // sticker textures — Pikachu / Charizard / the FLETCHER logo filler
     const symTex: Record<SymbolKind, THREE.Texture> = {
       pikachu: loader.load("/scratch-pikachu.png"),
       charizard: loader.load("/scratch-charizard.png"),
@@ -686,7 +686,7 @@ function rng(seed: number): () => number {
 
 /** Deal the 9 cells — every cell gets a sticker, no empties. Winner: exactly three of
  *  ONE winnable sticker (Pikachu or Charizard, seeded pick) plus 1–2 near-miss stickers
- *  of the other kind; the QUIVER logo fills the rest and is NEVER a match. Loser: one
+ *  of the other kind; the FLETCHER logo fills the rest and is NEVER a match. Loser: one
  *  or two of each winnable sticker (never three), logos everywhere else. */
 function layoutGrid(seed: number, won: boolean): Cell[] {
   const rand = rng(seed);
@@ -867,7 +867,7 @@ function drawFace(x: CanvasRenderingContext2D, art: FaceArt | null) {
   x.fillStyle = "rgba(255,255,255,0.55)";
   try { (x as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "7px"; } catch { /* cosmetic */ }
   x.font = "800 23px Arial, sans-serif";
-  x.fillText("QUIVER SCRATCHER", CW / 2, 232);
+  x.fillText("FLETCHER SCRATCHER", CW / 2, 232);
   x.fillStyle = "rgba(198, 255, 58,0.65)";
   x.fillRect(CW / 2 - 270, 224, 70, 2.5);
   x.fillRect(CW / 2 + 200, 224, 70, 2.5);
@@ -1063,7 +1063,7 @@ function paintFoil(x: CanvasRenderingContext2D) {
   x.fillStyle = "rgba(74,78,87,0.22)";
   for (let row = -3; row <= 3; row++) {
     if (row === 0) continue; // keep the center clear for the pill
-    x.fillText("SCRATCH  ·  QUIVER  ·  SCRATCH", (row % 2) * 110, row * 100);
+    x.fillText("SCRATCH  ·  FLETCHER  ·  SCRATCH", (row % 2) * 110, row * 100);
   }
   x.restore();
 

@@ -75,7 +75,7 @@ export default function Nav() {
               <path d="M8.5 6H18V15.5" />
             </svg>
           </span>
-          QUIVER
+          FLETCHER
         </Link>
         <div className="sc-nav-links">
           {LINKS.map(([href, label]) => (
@@ -90,11 +90,11 @@ export default function Nav() {
         <span className="sc-spacer" />
         <a
           className="sc-nav-social"
-          href="https://x.com/quivercards"
+          href="https://x.com/fletchercards"
           target="_blank"
           rel="noopener noreferrer"
-          title="Follow QUIVER on X"
-          aria-label="QUIVER on X"
+          title="Follow FLETCHER on X"
+          aria-label="FLETCHER on X"
         >
           <XLogo size={16} />
         </a>

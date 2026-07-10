@@ -212,7 +212,7 @@ export default function CcCardModal({
       ["Mint", listing.mint ? shortId(listing.mint, 5) : undefined],
       ["Blockchain", d.blockchain ?? "Solana"],
       ["Status", d.status],
-      ["Listed on", isOurs ? "QUIVER (Robinhood Chain)" : "Collector Crypt"],
+      ["Listed on", isOurs ? "FLETCHER (Robinhood Chain)" : "Collector Crypt"],
       ["Escrow", d.marketplace === "ME" ? "Magic Eden (M2)" : d.marketplace],
       ["Owner", d.ownerName],
       ["Owner wallet", d.ownerWallet ? shortId(d.ownerWallet, 4) : undefined],
@@ -298,7 +298,7 @@ export default function CcCardModal({
                   </button>
                 </div>
                 <p className="cc-note">
-                  Listing posts your mirror on the QUIVER marketplace + lists the real card on Collector
+                  Listing posts your mirror on the FLETCHER marketplace + lists the real card on Collector
                   Crypt&apos;s marketplace at your price; buyers can buy now or make an offer.
                 </p>
               </div>
@@ -401,13 +401,13 @@ export default function CcCardModal({
               ) : MARKET_LIVE ? (
                 <p className="cc-note">
                   You pay in USDG on Robinhood Chain; the real card is bought + vaulted on Solana and your mirror is
-                  minted on Robinhood Chain. Funds can take ~2 minutes. QUIVER fronts nothing — your payment funds
+                  minted on Robinhood Chain. Funds can take ~2 minutes. FLETCHER fronts nothing — your payment funds
                   the purchase.
                 </p>
               ) : (
                 <p className="cc-note">
                   Browsing is live. Buying any card with USDG — paid on Robinhood Chain, the real card vaulted on
-                  Solana, your mirror minted on Robinhood Chain — is coming soon. QUIVER fronts nothing; your
+                  Solana, your mirror minted on Robinhood Chain — is coming soon. FLETCHER fronts nothing; your
                   payment funds the purchase.
                 </p>
               )}

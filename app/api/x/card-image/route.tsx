@@ -26,7 +26,7 @@ async function font(weight: number): Promise<ArrayBuffer> {
   return data;
 }
 
-const SITE = "quiver.cards";
+const SITE = "fletcher.cards";
 
 export async function GET(req: Request): Promise<Response> {
   const origin = new URL(req.url).origin;

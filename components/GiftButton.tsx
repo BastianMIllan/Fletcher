@@ -140,8 +140,8 @@ function GiftShareModal({ token, machine, boundTo, onClose }: { token: string; m
   const link = `${origin}/gift/${token}`;
   const art = packArt(machine.slug).front;
   const shareMsg = boundTo
-    ? `${boundTo}, I sent you a QUIVER gift pack. Open it here: ${link}`
-    : `I sent you a QUIVER gift pack. Open it here: ${link}`;
+    ? `${boundTo}, I sent you a FLETCHER gift pack. Open it here: ${link}`
+    : `I sent you a FLETCHER gift pack. Open it here: ${link}`;
 
   const copy = (text: string, which: "link" | "msg") => {
     navigator.clipboard?.writeText(text).then(() => {

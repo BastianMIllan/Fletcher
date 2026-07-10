@@ -54,11 +54,11 @@ export default function XLinkModal({ open, onClose, onProceed }: { open: boolean
             padding: "3px 10px",
           }}
         >
-          QUIVER BOT
+          FLETCHER BOT
         </span>
         <h3 style={{ fontSize: 19, fontWeight: 800, color: "#fff", margin: "16px 0 10px" }}>Rip packs directly on X</h3>
         <p className="dim" style={{ fontSize: 13.5, lineHeight: 1.65, margin: "0 0 20px" }}>
-          If you wish to rip packs directly on X with our QUIVER BOT, sign in with your X account to link your
+          If you wish to rip packs directly on X with our FLETCHER BOT, sign in with your X account to link your
           connected wallet into your personal gacha bot. Then a tweet like {"“"}open a $25 gacha{"”"} rips a real pack
           and the bot replies with your pull.
         </p>

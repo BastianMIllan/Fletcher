@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
 export const metadata: Metadata = {
-  title: "Privacy Policy · QUIVER",
-  description: "What QUIVER collects, what it never collects, and the controls you keep.",
+  title: "Privacy Policy · FLETCHER",
+  description: "What FLETCHER collects, what it never collects, and the controls you keep.",
 };
 
 // Legal pages share one quiet layout: narrow column, plain sections, no decoration.
@@ -38,12 +38,12 @@ export default function PrivacyPage() {
       </span>
       <h1 style={{ fontSize: 30, fontWeight: 800, color: "#fff", margin: "14px 0 6px" }}>Privacy Policy</h1>
       <p className="dim" style={{ ...p, marginBottom: 30 }}>
-        Effective June 11, 2026 · QUIVER (scalpers.cards)
+        Effective June 11, 2026 · FLETCHER (scalpers.cards)
       </p>
 
       <Section title="The short version">
         <p className="dim" style={p}>
-          QUIVER is non-custodial. We never hold your funds, never see your private keys, and never ask for your
+          FLETCHER is non-custodial. We never hold your funds, never see your private keys, and never ask for your
           email or identity to use the product. What we process is the minimum needed to run the service: public
           blockchain data, and — only if you opt in to the X bot — your X account&apos;s public identity. We do not
           sell data, run advertising trackers, or use analytics cookies.
@@ -59,7 +59,7 @@ export default function PrivacyPage() {
           </li>
           <li className="dim" style={li}>
             <strong style={{ color: "#fff" }}>X account identity (opt-in).</strong> If you link your X account for the
-            QUIVER bot, we store your X numeric user id and @handle, mapped to your wallet address. The X sign-in
+            FLETCHER bot, we store your X numeric user id and @handle, mapped to your wallet address. The X sign-in
             happens on x.com — we never see your X password, and the access token is used once to confirm who you are,
             then discarded.
           </li>
@@ -82,7 +82,7 @@ export default function PrivacyPage() {
 
       <Section title="What we never collect">
         <ul style={{ paddingLeft: 18, margin: 0 }}>
-          <li className="dim" style={li}>Private keys or seed phrases — no QUIVER surface ever asks for them.</li>
+          <li className="dim" style={li}>Private keys or seed phrases — no FLETCHER surface ever asks for them.</li>
           <li className="dim" style={li}>Custodial balances — your USDC stays in your wallet until the moment a rip you requested executes.</li>
           <li className="dim" style={li}>Names, emails, or government identity for using the product.</li>
           <li className="dim" style={li}>Browsing trackers, fingerprinting, or third-party ad pixels.</li>

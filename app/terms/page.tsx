@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
 export const metadata: Metadata = {
-  title: "Terms of Service · QUIVER",
-  description: "The rules of using QUIVER — the gacha, the marketplace, and the X bot.",
+  title: "Terms of Service · FLETCHER",
+  description: "The rules of using FLETCHER — the gacha, the marketplace, and the X bot.",
 };
 
 // Legal pages share one quiet layout: narrow column, plain sections, no decoration.
@@ -38,22 +38,22 @@ export default function TermsPage() {
       </span>
       <h1 style={{ fontSize: 30, fontWeight: 800, color: "#fff", margin: "14px 0 6px" }}>Terms of Service</h1>
       <p className="dim" style={{ ...p, marginBottom: 30 }}>
-        Effective June 11, 2026 · QUIVER (scalpers.cards)
+        Effective June 11, 2026 · FLETCHER (scalpers.cards)
       </p>
 
       <Section title="Agreement and eligibility">
         <p className="dim" style={p}>
-          Using QUIVER — the site, the gacha, the marketplace, or the @scalpers_cards X bot — means you accept these
+          Using FLETCHER — the site, the gacha, the marketplace, or the @scalpers_cards X bot — means you accept these
           terms. You must be at least 18 years old and legally permitted to use the service where you live. If your
           local law restricts products like this, do not use it.
         </p>
       </Section>
 
-      <Section title="What QUIVER is">
+      <Section title="What FLETCHER is">
         <p className="dim" style={p}>
-          QUIVER is a non-custodial liquidity layer for Collector Crypt on Robinhood Chain. Packs are Collector Crypt gacha
+          FLETCHER is a non-custodial liquidity layer for Collector Crypt on Robinhood Chain. Packs are Collector Crypt gacha
           machines; cards are authentic graded slabs held in Collector Crypt&apos;s insured vault and tokenized
-          one-to-one. QUIVER routes your orders and mints a mirror NFT on Robinhood Chain — it charges no platform fee and no
+          one-to-one. FLETCHER routes your orders and mints a mirror NFT on Robinhood Chain — it charges no platform fee and no
           markup: you pay Collector Crypt&apos;s exact live price plus the network&apos;s own bridge cost (a few
           cents). The custody model, settlement design, and the contracts enforcing them are documented on the{" "}
           <a href="/docs" style={{ color: "var(--sc-red, #c6ff3a)" }}>Docs page</a>.
@@ -63,7 +63,7 @@ export default function TermsPage() {
       <Section title="Randomness and value">
         <p className="dim" style={p}>
           Gacha packs are randomized: which card you pull is determined by Collector Crypt&apos;s machines, not by
-          QUIVER, and the posted odds are Collector Crypt&apos;s. Insured values are the custodian&apos;s estimates,
+          FLETCHER, and the posted odds are Collector Crypt&apos;s. Insured values are the custodian&apos;s estimates,
           not a promise of resale price — collectible prices move, and a pull can be worth less than the pack cost.
           Open packs for the cards and the fun, with money you can afford to spend. Nothing here is financial advice.
         </p>
@@ -105,7 +105,7 @@ export default function TermsPage() {
 
       <Section title="Points">
         <p className="dim" style={p}>
-          QUIVER POINTS are a loyalty score with no cash value — they cannot be bought, sold, or transferred, and
+          FLETCHER POINTS are a loyalty score with no cash value — they cannot be bought, sold, or transferred, and
           they are not a deposit, security, or investment. Botted, exploitative, or self-dealing activity can be
           disqualified from the leaderboard, and the points rules may change before any snapshot.
         </p>
@@ -113,7 +113,7 @@ export default function TermsPage() {
 
       <Section title="Acceptable use">
         <p className="dim" style={p}>
-          Do not use QUIVER to break the law, launder funds, evade sanctions, exploit bugs, or interfere with the
+          Do not use FLETCHER to break the law, launder funds, evade sanctions, exploit bugs, or interfere with the
           service or other users. We may decline service, rate-limit, or disqualify accounts that abuse the platform —
           this never touches assets you already hold in your own wallet.
         </p>
@@ -121,10 +121,10 @@ export default function TermsPage() {
 
       <Section title="Disclaimers">
         <p className="dim" style={p}>
-          The service is provided as-is, without warranties. QUIVER depends on third parties it does not control —
+          The service is provided as-is, without warranties. FLETCHER depends on third parties it does not control —
           Collector Crypt&apos;s machines, marketplace and vault, the X platform, the Across bridge, and
           public blockchain networks — and an outage or change on their side can delay or interrupt features. To the
-          maximum extent permitted by law, QUIVER&apos; liability is limited to the amount you paid for the
+          maximum extent permitted by law, FLETCHER&apos; liability is limited to the amount you paid for the
           transaction giving rise to the claim. Blockchain transactions are irreversible; review every order before
           you sign it.
         </p>
@@ -132,9 +132,9 @@ export default function TermsPage() {
 
       <Section title="Independence and governing law">
         <p className="dim" style={p}>
-          QUIVER is an independent project and is not affiliated with, endorsed by, or sponsored by Robinhood or any of
+          FLETCHER is an independent project and is not affiliated with, endorsed by, or sponsored by Robinhood or any of
           its subsidiaries. References to any chain or brand are descriptive only. Official notices may be sent to{" "}
-          <a href="mailto:team@quiver.cards" style={{ color: "var(--sc-red, #c6ff3a)" }}>team@quiver.cards</a>. These
+          <a href="mailto:team@fletcher.cards" style={{ color: "var(--sc-red, #c6ff3a)" }}>team@fletcher.cards</a>. These
           Terms are governed by the laws of the State of Delaware, United States, without regard to its
           conflict-of-laws principles.
         </p>
@@ -143,7 +143,7 @@ export default function TermsPage() {
       <Section title="Changes and contact">
         <p className="dim" style={p}>
           We may update these terms; material changes move the effective date above, and continuing to use the service
-          means you accept the updated terms. Questions: the Support button in the navigation bar, or @quivercards
+          means you accept the updated terms. Questions: the Support button in the navigation bar, or @fletchercards
           on X.
         </p>
       </Section>

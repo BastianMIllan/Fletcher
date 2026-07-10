@@ -103,7 +103,7 @@ export default function RecentPulls({ recent }: { recent: Opening[] }) {
                   </span>
                 )}
                 {o.via === "x" && (
-                  <span className="gacha-open-via" title="Pulled via the QUIVER X bot">
+                  <span className="gacha-open-via" title="Pulled via the FLETCHER X bot">
                     via <XGlyph size={9} />
                   </span>
                 )}
