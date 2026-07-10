@@ -36,7 +36,7 @@ export async function GET(req: Request): Promise<Response> {
   const rarity = (p.get("rarity") || "rare").toLowerCase();
   const insured = p.get("insured"); // dollars, e.g. "56"
   const grade = p.get("grade") || "—";
-  const token = p.get("token") || ""; // the Base MirrorCard token id — what the user holds
+  const token = p.get("token") || ""; // the Robinhood MirrorCard token id — what the user holds
   const img = p.get("img") || "";
   const soldUsd = p.get("sold"); // set => turbo auto-sold; show the cash-out instead of ownership
 
@@ -57,7 +57,7 @@ export async function GET(req: Request): Promise<Response> {
     fields.push(["Sold for", `$${Number(soldUsd).toLocaleString()} USDC`, false]);
   } else {
     fields.push(["You hold", "Robinhood · Mirror NFT", false], ["Backed by", "Collector Crypt Vault", false]);
-    if (token) fields.push(["Base token", `#${token}`, true]);
+    if (token) fields.push(["Robinhood token", `#${token}`, true]);
   }
 
   const [reg, semi, bold] = await Promise.all([font(400), font(600), font(700)]);

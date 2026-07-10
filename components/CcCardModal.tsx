@@ -162,7 +162,7 @@ export default function CcCardModal({
 
   const d = listing.detail ?? {};
   const isOurs = listing.source === "scalpers";
-  // Buyable = member resales (internal Base settlement: mirror transfer + direct payout,
+  // Buyable = member resales (internal Robinhood Chain settlement: mirror transfer + direct payout,
   // settles in seconds) OR external CC cards that are USDC-priced and CC-escrowed.
   const usdcPriced = (listing.currency || "USDC").toUpperCase() === "USDC";
   const ccEscrowed = !d.marketplace || d.marketplace === "CC";

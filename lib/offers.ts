@@ -10,7 +10,7 @@ export interface CardOffer {
 
 // REAL offers only. The old deterministic mock here fabricated 1-3 bids on ~45% of cards —
 // which ALSO made those cards default to "Listed" in the inventory (a lie a real user hit).
-// Until real offer reads (CC standing offers / Base Marketplace events) are wired: empty.
+// Until real offer reads (CC standing offers / Robinhood Marketplace events) are wired: empty.
 export function offersForCard(_card: Card): CardOffer[] {
   return [];
 }

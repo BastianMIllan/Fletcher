@@ -213,7 +213,7 @@ export default function SellConfirm({ card, onClose, onSold }: { card: Card; onC
               Sold — {usd(quoteUsd, 2)} USDC paid
             </h3>
             <p className="dim" style={{ fontSize: 13, lineHeight: 1.6, margin: "0 0 18px" }}>
-              The funds are in your Base wallet and your balance is updated.
+              The funds are in your Robinhood Chain wallet and your balance is updated.
             </p>
             <button
               className="sc-btn-primary"

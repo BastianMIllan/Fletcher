@@ -326,7 +326,7 @@ export function useRipLive() {
     [address, publicClient, writeContractAsync]
   );
 
-  // MEMBER-BUY — Base-only settlement: deposit the EXACT ask, the worker cancels the CC
+  // MEMBER-BUY — Robinhood-only settlement: deposit the EXACT ask, the worker cancels the CC
   // listing, transfers the mirror seller -> buyer, and pays the seller from the deposit.
   // Settles in seconds (no bridge). Same deposit rail; its own saga + poll.
   const memberBuyLive = useCallback(

@@ -274,7 +274,7 @@ export default function RevealOverlay() {
             </div>
             {!card.autoSoldUsd && (
               <div className="rt-hold">
-                <span>Base mirror NFT · Collector Crypt Vault · {short(card.mint)}</span>
+                <span>Robinhood mirror NFT · Collector Crypt Vault · {short(card.mint)}</span>
                 <a href={onchainUrl} target="_blank" rel="noreferrer">
                   View on-chain ↗
                 </a>

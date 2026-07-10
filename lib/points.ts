@@ -43,7 +43,7 @@ export function pointsFromRips(rips: RipStatus[]): number {
 }
 
 export type LeaderboardEntry = {
-  user: string; // Base address, lowercased by the worker
+  user: string; // Robinhood Chain address, lowercased by the worker
   handle?: string; // linked X @handle (omitted when the user hid their tag)
   points: number; // ripPoints + hyperPoints + grailPoints — the airdrop ranks on this
   ripPoints: number;

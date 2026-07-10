@@ -1,6 +1,6 @@
 // SLABZ frontend glue: the worker's /slabz snapshot + the on-chain calls the player makes
 // from their own wallet (approve USDC, buyTicket, claimPrize). The game state lives on
-// Base (SlabzScratch.sol); the worker serves a cached read model — see wrapper/src/slabz.ts.
+// Robinhood Chain (SlabzScratch.sol); the worker serves a cached read model — see wrapper/src/slabz.ts.
 //
 // The scratch grid itself is pure reveal theater: the chain resolves won/lost (and the
 // roll doubles as the grid's layout seed) before the first scratch — see ScratchTicket3D.

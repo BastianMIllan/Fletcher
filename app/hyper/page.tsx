@@ -381,7 +381,7 @@ export default function HyperPackPage() {
                   <div className={styles.confirmSpecRow}><span>You pay</span><b>{usdcWhole(t.entryCostUsdc)}</b></div>
                   <div className={styles.confirmSpecRow}><span>Win chance</span><b>{winPct(t.winChancePpm)} ({oddsIn(t.winChancePpm)})</b></div>
                   <div className={styles.confirmSpecRow}><span>Prize</span><b>{usdcWhole(t.packCostUsdc)} pack rip</b></div>
-                  <div className={styles.confirmSpecRow}><span>You receive</span><b>Real graded card · Base mirror</b></div>
+                  <div className={styles.confirmSpecRow}><span>You receive</span><b>Real graded card · Robinhood mirror</b></div>
                   <div className={styles.confirmSpecRow}><span>Randomness</span><b>Chainlink VRF, after payment</b></div>
                 </div>
                 <p className={styles.confirmCopy}>

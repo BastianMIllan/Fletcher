@@ -82,7 +82,7 @@ export interface CcListing {
   ccId?: string; // CC's internal card_db_id — required to place an offer
   mirrorTokenId?: string; // member resales: the mirror that transfers on an internal buy
   ripAt?: number; // member resales: original rip time (drives the 72h buyback window)
-  sellerBase?: string; // member resales: the Base address paid on settlement
+  sellerBase?: string; // member resales: the Robinhood Chain address paid on settlement
   source: Source; // "cc" = on Collector Crypt · "scalpers" = a member's mirror resale
   offers: number; // standing bids/offers on the card
   name: string;

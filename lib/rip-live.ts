@@ -402,7 +402,7 @@ export function toUsdcBase(dollars: number): bigint {
 // ---------------------------------------------------------------------------
 // INSTANT SELL (live): quote -> start sell saga -> poll until paid.
 // The worker escrows the mirror, sells the real card back to CC, bridges CC's
-// proceeds to Base, and pays the user from THOSE funds (no float).
+// proceeds to Robinhood Chain, and pays the user from THOSE funds (no float).
 // ---------------------------------------------------------------------------
 
 export type SellStatus = {
@@ -704,7 +704,7 @@ export async function fetchGiftsForUser(workerUrl: string, wallet: `0x${string}`
   }
 }
 
-// Minimal ABIs for the two Base writes the browser makes.
+// Minimal ABIs for the two Robinhood Chain writes the browser makes.
 export const ERC20_APPROVE_ABI = [
   { type: "function", name: "approve", stateMutability: "nonpayable", inputs: [{ name: "spender", type: "address" }, { name: "amount", type: "uint256" }], outputs: [{ type: "bool" }] },
   { type: "function", name: "allowance", stateMutability: "view", inputs: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }], outputs: [{ type: "uint256" }] },

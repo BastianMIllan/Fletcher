@@ -157,14 +157,14 @@ export default function DocsPage() {
           <ul className="doc-list">
             <li>
               <strong>Aggregation</strong> — Collector Crypt&apos;s 68,000-card marketplace, surfaced in a single
-              Base-native feed.
+              Robinhood-native feed.
             </li>
             <li>
               <strong>Mirror</strong> — a purchase or rip returns a one-to-one mirror ERC-721 on Robinhood Chain, backed by the
               vaulted slab.
             </li>
             <li>
-              <strong>Exit</strong> — sell back into the aggregated liquidity for USDC: an instant buyback in the first
+              <strong>Exit</strong> — sell back into the aggregated liquidity for USDG: an instant buyback in the first
               72 hours, or a marketplace listing at your price. Physical redemption is rolling out.
             </li>
           </ul>
@@ -296,7 +296,7 @@ export default function DocsPage() {
             </div>
             <div className="doc-card">
               <h4>Marketplace sale</h4>
-              <p>Funded by the buyer: their USDC reaches the vault and is settled to the seller on Robinhood Chain.</p>
+              <p>Funded by the buyer: their USDG reaches the vault and is settled to the seller on Robinhood Chain.</p>
             </div>
           </div>
           <p>
@@ -345,7 +345,7 @@ export default function DocsPage() {
             The QUIVER bot (<code className="doc-inline">@scalpers_cards</code>) turns a tweet into a real pack rip.
             A linked user tags the bot in plain language — <em>&quot;open a $25 gacha&quot;</em>,{" "}
             <em>&quot;rip a starter pack&quot;</em>, <em>&quot;open a one piece pack turbo&quot;</em> — and the bot
-            sources the pack from Collector Crypt with the user&apos;s own USDC, then replies with the exact card
+            sources the pack from Collector Crypt with the user&apos;s own USDG, then replies with the exact card
             pulled: image, grade, market value, and the 85% instant buyback.
           </p>
           <h4 className="doc-subh">Setting it up — once, at /link</h4>
@@ -355,7 +355,7 @@ export default function DocsPage() {
               required: nobody can claim a handle they didn&apos;t log into, or a wallet they don&apos;t hold.
             </li>
             <li>
-              <strong>Set a cap</strong> — approve USDC to the XBotIntake contract. The allowance <em>is</em> the
+              <strong>Set a cap</strong> — approve USDG to the XBotIntake contract. The allowance <em>is</em> the
               spending limit; raise, lower, or revoke it any time with a plain approval.
             </li>
             <li>
@@ -368,7 +368,7 @@ export default function DocsPage() {
           <ul className="doc-list">
             <li>
               <strong>Ask</strong> — tag the bot with a pack, by price, name, or franchise. Stock is probed before any
-              money moves; a machine low on commons suggests adding <em>turbo</em> (a common auto-sells for USDC), and
+              money moves; a machine low on commons suggests adding <em>turbo</em> (a common auto-sells for USDG), and
               a dead machine answers &quot;try again in a few minutes&quot;.
             </li>
             <li>
@@ -393,7 +393,7 @@ export default function DocsPage() {
           <Code label="wrapper/contracts/XBotIntake.sol — allowance-bounded pull" code={CODE_XBOT} />
           <ul className="doc-list">
             <li>
-              <strong>Your cap, on-chain</strong> — the contract physically cannot spend past your USDC allowance.
+              <strong>Your cap, on-chain</strong> — the contract physically cannot spend past your USDG allowance.
               Approve 0 and tweet-rips stop instantly.
             </li>
             <li>
@@ -447,7 +447,7 @@ export default function DocsPage() {
             (<code className="doc-inline">CcmRKTuZ…SQUr</code>) — an on-chain Solana order book, settled in USDC.{" "}
             <strong>QUIVER adds no fee on top</strong>; the owner&apos;s asking price is what the listing shows.
             Listing places the card directly into Collector Crypt&apos;s own buyer liquidity. On a fill, proceeds
-            settle to the owner&apos;s Base wallet and the mirror is retired.
+            settle to the owner&apos;s Robinhood Chain wallet and the mirror is retired.
           </p>
           <p>
             Collector Crypt&apos;s marketplace is <em>escrowless</em> by design — a listed card stays in the

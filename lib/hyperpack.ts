@@ -1,6 +1,6 @@
 // HYPER PACK frontend glue: the worker's /hyperpack snapshot + the two on-chain calls the
 // user makes from their own wallet (approve USDC, enter a tier). The game state lives on
-// Base (HyperPack.sol); the worker serves a cached read model + fulfills wins as real pack
+// Robinhood Chain (HyperPack.sol); the worker serves a cached read model + fulfills wins as real pack
 // rips — see wrapper/src/hyperpack.ts.
 
 export type HyperStatus = "none" | "pending" | "lost" | "won" | "collected" | "cashed_out";

@@ -118,7 +118,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   // economy (rip/buy/sell) then adjusts locally. Disconnect restores the mock.
   const wallet = useWalletUsdc();
   const { signMessageAsync } = useSignMessage(); // gasless auth signatures (sell/list/delist)
-  const { ripLive, buyLive, offerLive, memberBuyLive, giftLive, openGiftLive, ensureMirrorApproval, ready: ripLiveReady } = useRipLive(); // real Base payment + worker poll (no float)
+  const { ripLive, buyLive, offerLive, memberBuyLive, giftLive, openGiftLive, ensureMirrorApproval, ready: ripLiveReady } = useRipLive(); // real Robinhood payment + worker poll (no float)
   const [liveActive, setLiveActive] = useState(false); // a real rip is in-flight -> boot screen holds
   const [ripError, setRipError] = useState<string | null>(null); // live-rip notice message
   const [ripNoticeOk, setRipNoticeOk] = useState(false); // notice is POSITIVE (cash credited), not an error
@@ -628,7 +628,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   // phantom money from it on the reveal screen. Every sell path now goes through sellLive.)
 
   /** REAL instant sell: escrow the mirror -> CC buyback of the real card -> CC's proceeds
-   *  bridged to Base and paid to the user. Returns the paid amount in USD. Throws with an
+   *  bridged to Robinhood Chain and paid to the user. Returns the paid amount in USD. Throws with an
    *  honest message on failure (nothing is lost — the saga escalates, never strands). */
   const sellLive = useCallback(
     async (card: Card): Promise<number> => {

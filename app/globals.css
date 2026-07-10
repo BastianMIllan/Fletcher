@@ -1,6 +1,6 @@
 /* ============================================================
-   QUIVER — gacha-on-Base design system
-   Dark, premium, holographic-foil. Base-blue primary.
+   QUIVER — gacha-on-Robinhood design system
+   Dark, premium, holographic-foil. acid-green primary.
    Fonts wired via next/font in layout (--font-display/body/mono).
    ============================================================ */
 
@@ -34,7 +34,7 @@
   --sc-text-mute: #626c85;
   --sc-text-faint: #3a4258;
 
-  /* brand — Base blue */
+  /* brand — acid green */
   --sc-blue: #4f8bff;
   --sc-blue-hi: #6ea0ff;
   --sc-base: #0052ff;
