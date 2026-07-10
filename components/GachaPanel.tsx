@@ -21,7 +21,7 @@ export default function GachaPanel({
 }) {
   const bigWin =
     (machine.odds.find((o) => o.rarity === "Epic")?.pct ?? 0) + (machine.odds.find((o) => o.rarity === "Rare")?.pct ?? 0);
-  const machineImg = "/machine-grail.jpg";
+  const machineImg = "/fletcher-machine.jpg";
 
   return (
     <aside className="gacha-panel">
