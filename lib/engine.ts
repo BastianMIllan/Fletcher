@@ -128,8 +128,7 @@ export const MACHINES: Machine[] = [
 export const CATEGORIES: { key: string; label: string; logo: string }[] = [
   { key: "Pokemon", label: "Pokémon", logo: "/logo-pokemon.png" },
   { key: "One Piece", label: "One Piece", logo: "/logo-onepiece.png" },
-  // No single brand logo for a category — empty logo renders a styled text tab (see GachaPage).
-  { key: "Sports", label: "Sports", logo: "" },
+  { key: "Sports", label: "Sports", logo: "/logo-sports.png" },
 ];
 
 export function getMachine(slug: string): Machine | undefined {

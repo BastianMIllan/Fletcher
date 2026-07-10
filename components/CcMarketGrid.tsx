@@ -13,6 +13,7 @@ const money = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 
 const LOGOS: Record<string, string> = {
   Pokemon: "/logo-pokemon.png",
   "One Piece": "/logo-onepiece.png",
+  Sports: "/logo-sports.png",
 };
 
 // Source tabs: where the listing lives.
