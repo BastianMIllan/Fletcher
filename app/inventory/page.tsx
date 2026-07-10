@@ -142,7 +142,7 @@ export default function InventoryPage() {
               </span>
               <div>
                 <div className="v mono">{mounted && walletConnected ? usd(user.balanceUsdc, 2) : "—"}</div>
-                <div className="k">USDC Balance</div>
+                <div className="k">USDG Balance</div>
               </div>
             </div>
             <div className="sc-stat inv-stat">

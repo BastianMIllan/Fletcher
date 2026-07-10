@@ -24,7 +24,7 @@ function cardBackTexture(w: number, h: number): THREE.Texture {
   return tex;
 }
 
-// solid-gold pack silhouette (alpha shape, no art) for the foil edge
+// green foil-edge silhouette (alpha shape, no art) — the glowing pack edge (was gold)
 function goldSilhouette(img: HTMLImageElement, w: number, h: number): THREE.Texture {
   const cv = document.createElement("canvas");
   cv.width = w;
@@ -33,9 +33,9 @@ function goldSilhouette(img: HTMLImageElement, w: number, h: number): THREE.Text
   ctx.drawImage(img, 0, 0, w, h);
   ctx.globalCompositeOperation = "source-in";
   const g = ctx.createLinearGradient(0, 0, w, h);
-  g.addColorStop(0, "#d8b35e");
-  g.addColorStop(0.5, "#a87f34");
-  g.addColorStop(1, "#6e5320");
+  g.addColorStop(0, "#c6ff5a");
+  g.addColorStop(0.5, "#7fb02e");
+  g.addColorStop(1, "#3f5418");
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
   const tex = new THREE.CanvasTexture(cv);
