@@ -83,6 +83,17 @@ export default function Nav() {
         <span className="sc-spacer" />
         <a
           className="sc-nav-social"
+          href="https://dexscreener.com"
+          target="_blank"
+          rel="noopener noreferrer"
+          title="FLETCHER on Dexscreener"
+          aria-label="FLETCHER on Dexscreener"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src="/dexscreener-logo.png" width={16} height={16} alt="Dexscreener" className="sc-nav-social-img" />
+        </a>
+        <a
+          className="sc-nav-social"
           href="https://x.com/Fletcher_cards"
           target="_blank"
           rel="noopener noreferrer"

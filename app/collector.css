@@ -220,6 +220,15 @@ body {
   color: var(--sc-text-hi);
   background: var(--sc-surface-hi);
 }
+/* image-based social icons (Dexscreener) — dim at rest, full on hover, matching
+   the SVG icons' currentColor dim/brighten behavior */
+.sc-nav-social-img {
+  opacity: 0.72;
+  transition: opacity 0.15s;
+}
+.sc-nav-social:hover .sc-nav-social-img {
+  opacity: 1;
+}
 .sc-nav-links a.active {
   color: var(--sc-gold);
   background: transparent;
