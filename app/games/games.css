@@ -2,22 +2,53 @@
    dimmed background; hovering lifts the dim and floods the panel with the FLETCHER red. */
 
 .gh-wrap {
-  display: grid;
-  grid-template-columns: 1fr 1fr 1fr;
+  position: relative;
+  display: block;
   height: calc(100vh - 58px); /* under the sticky nav */
   min-height: 560px;
+  overflow: hidden;
 }
 
 .gh-panel {
-  position: relative;
+  position: absolute;
+  inset: 0;
   overflow: hidden;
-  display: block;
-  border-right: 1px solid rgba(255, 255, 255, 0.05);
   text-decoration: none;
   color: inherit;
 }
-.gh-panel:last-child {
-  border-right: none;
+
+/* DIAGONAL SPLIT — two full-bleed panels clipped along a shared diagonal seam
+   (56% at the top, 44% at the bottom). clip-path also clips hit-testing, so each
+   half only reacts to hover within its own visible wedge. */
+.gh-diag .gh-left {
+  clip-path: polygon(0 0, 56% 0, 44% 100%, 0 100%);
+}
+.gh-diag .gh-right {
+  clip-path: polygon(56% 0, 100% 0, 100% 100%, 44% 100%);
+}
+/* a thin green seam glowing along the diagonal */
+.gh-diag::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  pointer-events: none;
+  background: linear-gradient(to bottom, rgba(154, 255, 0, 0) 0%, rgba(154, 255, 0, 0.55) 50%, rgba(154, 255, 0, 0) 100%);
+  clip-path: polygon(56% 0, 56.35% 0, 44.35% 100%, 44% 100%);
+  filter: drop-shadow(0 0 6px rgba(154, 255, 0, 0.6));
+}
+/* pull each title into the centre of its own wedge (not the panel centre) */
+.gh-diag .gh-left .gh-center {
+  right: 48%;
+}
+.gh-diag .gh-right .gh-center {
+  left: 48%;
+}
+.gh-diag .gh-left .gh-play {
+  left: 26%;
+}
+.gh-diag .gh-right .gh-play {
+  left: 74%;
 }
 
 /* the live 3D scene — dimmed + desaturated until hover; never intercepts the click */
@@ -186,14 +217,32 @@
 
 @media (max-width: 900px) {
   .gh-wrap {
-    grid-template-columns: 1fr;
-    grid-template-rows: repeat(3, minmax(300px, 1fr));
+    display: block;
     height: auto;
+    min-height: 0;
   }
   .gh-panel {
-    border-right: none;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    position: relative;
+    inset: auto;
     min-height: 46vh;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  }
+  /* no diagonal on phones — straight stacked panels */
+  .gh-diag .gh-left,
+  .gh-diag .gh-right {
+    clip-path: none;
+  }
+  .gh-diag::after {
+    display: none;
+  }
+  .gh-diag .gh-left .gh-center,
+  .gh-diag .gh-right .gh-center {
+    left: 0;
+    right: 0;
+  }
+  .gh-diag .gh-left .gh-play,
+  .gh-diag .gh-right .gh-play {
+    left: 50%;
   }
 }
 
