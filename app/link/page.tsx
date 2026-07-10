@@ -13,7 +13,7 @@ import { ROBINHOOD_CHAIN_ID } from "@/lib/chain";
 import { ripLiveConfig, ERC20_APPROVE_ABI } from "@/lib/rip-live";
 
 const XBOT_INTAKE = (process.env.NEXT_PUBLIC_XBOT_INTAKE_ADDR ?? "") as `0x${string}`;
-const BOT_HANDLE = process.env.NEXT_PUBLIC_X_BOT_HANDLE ?? "scalpers_cards";
+const BOT_HANDLE = process.env.NEXT_PUBLIC_X_BOT_HANDLE ?? "Fletcher_cards";
 
 // Byte-match wrapper/src/xbot.ts (the worker verifies these exact strings).
 const linkMessage = (handle: string, wallet: string, ts: number) =>
@@ -210,8 +210,8 @@ export default function LinkPage() {
     borderRadius: 10,
     fontSize: 13,
     fontWeight: 700,
-    border: `1px solid ${selected ? "var(--sc-red, #c6ff3a)" : "var(--sc-border-hi, #283150)"}`,
-    background: selected ? "rgba(198, 255, 58,0.14)" : "rgba(255,255,255,0.03)",
+    border: `1px solid ${selected ? "var(--sc-red, #9aff00)" : "var(--sc-border-hi, #283150)"}`,
+    background: selected ? "rgba(154, 255, 0,0.14)" : "rgba(255,255,255,0.03)",
     color: "#fff",
   });
 
@@ -227,8 +227,8 @@ export default function LinkPage() {
     fontWeight: 800,
     letterSpacing: 1.4,
     textTransform: "uppercase",
-    color: "var(--sc-red, #c6ff3a)",
-    border: "1px solid rgba(198, 255, 58,0.38)",
+    color: "var(--sc-red, #9aff00)",
+    border: "1px solid rgba(154, 255, 0,0.38)",
     borderRadius: 999,
     padding: "3px 10px",
   };
@@ -330,7 +330,7 @@ export default function LinkPage() {
               <button
                 disabled={busy !== null}
                 onClick={() => setCap(0n, "revoke")}
-                style={{ ...capBtn(activeCap === "revoke"), color: activeCap === "revoke" ? "#fff" : "var(--sc-text-dim)", background: activeCap === "revoke" ? "rgba(198, 255, 58,0.14)" : "transparent" }}
+                style={{ ...capBtn(activeCap === "revoke"), color: activeCap === "revoke" ? "#fff" : "var(--sc-text-dim)", background: activeCap === "revoke" ? "rgba(154, 255, 0,0.14)" : "transparent" }}
               >
                 {busy === "revoke" ? "Confirming…" : "Revoke (Off)"}
               </button>
@@ -380,7 +380,7 @@ export default function LinkPage() {
       </div>
 
       {err && (
-        <p style={{ color: "var(--sc-red, #c6ff3a)", fontSize: 13, margin: "4px 0 0" }}>{err}</p>
+        <p style={{ color: "var(--sc-red, #9aff00)", fontSize: 13, margin: "4px 0 0" }}>{err}</p>
       )}
       {!loaded && <p className="dim" style={{ fontSize: 12.5 }}>Loading…</p>}
     </div>

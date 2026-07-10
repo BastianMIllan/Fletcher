@@ -207,7 +207,7 @@
   border-bottom: 0;
 }
 .pts-row.is-first {
-  background: rgba(198, 255, 58, 0.06);
+  background: rgba(154, 255, 0, 0.06);
 }
 .pts-row.is-you:not(.is-first) {
   box-shadow: inset 2px 0 0 var(--sc-red);
@@ -261,7 +261,7 @@
   margin-left: 9px;
   padding: 1px 7px;
   border-radius: var(--r-pill);
-  border: 1px solid rgba(198, 255, 58, 0.45);
+  border: 1px solid rgba(154, 255, 0, 0.45);
   color: var(--sc-red);
   font-size: 9px;
   font-weight: 800;

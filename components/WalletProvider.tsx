@@ -48,7 +48,7 @@ export default function WalletProvider({ children }: { children: ReactNode }) {
   return (
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>
-        <RainbowKitProvider theme={darkTheme({ accentColor: "#c6ff3a", borderRadius: "medium" })}>
+        <RainbowKitProvider theme={darkTheme({ accentColor: "#9aff00", borderRadius: "medium" })}>
           {children}
         </RainbowKitProvider>
       </QueryClientProvider>

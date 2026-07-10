@@ -89,8 +89,8 @@ export default function SupportModal({ onClose }: { onClose: () => void }) {
               fontWeight: 800,
               letterSpacing: 1.4,
               textTransform: "uppercase",
-              color: "var(--sc-red, #c6ff3a)",
-              border: "1px solid rgba(198, 255, 58,0.38)",
+              color: "var(--sc-red, #9aff00)",
+              border: "1px solid rgba(154, 255, 0,0.38)",
               borderRadius: 999,
               padding: "3px 10px",
             }}
@@ -129,8 +129,8 @@ export default function SupportModal({ onClose }: { onClose: () => void }) {
                     borderRadius: 999,
                     fontSize: 12.5,
                     fontWeight: 700,
-                    border: `1px solid ${category === key ? "var(--sc-red, #c6ff3a)" : "var(--sc-border-hi, #283150)"}`,
-                    background: category === key ? "rgba(198, 255, 58,0.12)" : "transparent",
+                    border: `1px solid ${category === key ? "var(--sc-red, #9aff00)" : "var(--sc-border-hi, #283150)"}`,
+                    background: category === key ? "rgba(154, 255, 0,0.12)" : "transparent",
                     color: category === key ? "#fff" : "var(--sc-text-dim)",
                   }}
                 >
@@ -181,7 +181,7 @@ export default function SupportModal({ onClose }: { onClose: () => void }) {
             </p>
 
             {err && (
-              <p style={{ color: "var(--sc-red, #c6ff3a)", fontSize: 12.5, margin: "0 0 12px" }}>{err}</p>
+              <p style={{ color: "var(--sc-red, #9aff00)", fontSize: 12.5, margin: "0 0 12px" }}>{err}</p>
             )}
 
             <button

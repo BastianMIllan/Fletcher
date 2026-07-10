@@ -8,7 +8,7 @@ import { ImageResponse } from "next/og";
 export const runtime = "nodejs";
 
 const SIZE = { width: 1200, height: 675 };
-const RED = "#c6ff3a";
+const RED = "#9aff00";
 const GREEN = "#2fe2a0";
 const DIM = "#8b93a7";
 
@@ -72,7 +72,7 @@ export async function GET(req: Request): Promise<Response> {
           background: "#070810",
           // crimson bokeh field, like the reveal backdrop
           backgroundImage:
-            "radial-gradient(380px 380px at 22% 42%, rgba(198, 255, 58,0.34), transparent 70%), radial-gradient(300px 300px at 70% 78%, rgba(198, 255, 58,0.18), transparent 70%), radial-gradient(220px 220px at 85% 22%, rgba(255,120,60,0.14), transparent 70%)",
+            "radial-gradient(380px 380px at 22% 42%, rgba(154, 255, 0,0.34), transparent 70%), radial-gradient(300px 300px at 70% 78%, rgba(154, 255, 0,0.18), transparent 70%), radial-gradient(220px 220px at 85% 22%, rgba(255,120,60,0.14), transparent 70%)",
           padding: 56,
           fontFamily: "Inter",
         }}
@@ -87,7 +87,7 @@ export async function GET(req: Request): Promise<Response> {
               height={540}
               style={{
                 transform: "rotate(-4deg)",
-                filter: "drop-shadow(0 26px 48px rgba(0,0,0,0.6)) drop-shadow(0 0 46px rgba(198, 255, 58,0.22))",
+                filter: "drop-shadow(0 26px 48px rgba(0,0,0,0.6)) drop-shadow(0 0 46px rgba(154, 255, 0,0.22))",
                 // contain (not cover) shows the WHOLE slab — label + card — never cropped
                 objectFit: "contain",
               }}

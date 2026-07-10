@@ -98,7 +98,7 @@ export default function TurboModal({
               padding: "11px 13px",
             }}
           >
-            <span style={{ color: "#c6ff3a", fontWeight: 800, fontSize: 15, lineHeight: 1.3 }}>•</span>
+            <span style={{ color: "#9aff00", fontWeight: 800, fontSize: 15, lineHeight: 1.3 }}>•</span>
             <div style={{ fontSize: 12.5, lineHeight: 1.55, color: "var(--sc-text-dim, #9aa3b8)" }}>
               Pull <b style={{ color: "#fff" }}>Uncommon or better</b> → the card is yours, kept in your vault.
             </div>

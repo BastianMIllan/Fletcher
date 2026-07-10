@@ -342,7 +342,7 @@ export default function DocsPage() {
         <section id="xbot">
           <H2>Tweet-to-rip</H2>
           <p>
-            The FLETCHER bot (<code className="doc-inline">@scalpers_cards</code>) turns a tweet into a real pack rip.
+            The FLETCHER bot (<code className="doc-inline">@Fletcher_cards</code>) turns a tweet into a real pack rip.
             A linked user tags the bot in plain language — <em>&quot;open a $25 gacha&quot;</em>,{" "}
             <em>&quot;rip a starter pack&quot;</em>, <em>&quot;open a one piece pack turbo&quot;</em> — and the bot
             sources the pack from Collector Crypt with the user&apos;s own USDG, then replies with the exact card

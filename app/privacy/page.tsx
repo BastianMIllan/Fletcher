@@ -28,8 +28,8 @@ export default function PrivacyPage() {
           fontWeight: 800,
           letterSpacing: 1.4,
           textTransform: "uppercase",
-          color: "var(--sc-red, #c6ff3a)",
-          border: "1px solid rgba(198, 255, 58,0.38)",
+          color: "var(--sc-red, #9aff00)",
+          border: "1px solid rgba(154, 255, 0,0.38)",
           borderRadius: 999,
           padding: "3px 10px",
         }}
@@ -38,7 +38,7 @@ export default function PrivacyPage() {
       </span>
       <h1 style={{ fontSize: 30, fontWeight: 800, color: "#fff", margin: "14px 0 6px" }}>Privacy Policy</h1>
       <p className="dim" style={{ ...p, marginBottom: 30 }}>
-        Effective June 11, 2026 · FLETCHER (scalpers.cards)
+        Effective June 11, 2026 · FLETCHER (fletcher.cards)
       </p>
 
       <Section title="The short version">
@@ -65,7 +65,7 @@ export default function PrivacyPage() {
           </li>
           <li className="dim" style={li}>
             <strong style={{ color: "#fff" }}>Public tweets that mention the bot.</strong> The bot reads mentions of
-            @scalpers_cards to detect pack requests. Tweet text may be processed by an AI service (Anthropic) solely to
+            @Fletcher_cards to detect pack requests. Tweet text may be processed by an AI service (Anthropic) solely to
             classify the request. These are public posts; we do not read private messages.
           </li>
           <li className="dim" style={li}>
@@ -130,7 +130,7 @@ export default function PrivacyPage() {
       <Section title="Changes and contact">
         <p className="dim" style={p}>
           If this policy changes materially, the effective date above changes with it. Questions or requests: use the
-          Support button in the navigation bar, or reach us on X at @scalpers_cards.
+          Support button in the navigation bar, or reach us on X at @Fletcher_cards.
         </p>
       </Section>
     </div>

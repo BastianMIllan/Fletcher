@@ -9,7 +9,7 @@ export async function GET(req: Request): Promise<NextResponse> {
   const clientId = process.env.X_OAUTH_CLIENT_ID;
   if (!clientId) return NextResponse.json({ error: "X linking not configured (X_OAUTH_CLIENT_ID unset)" }, { status: 503 });
 
-  const origin = publicOrigin(req); // proxy-aware: scalpers.cards, never Render's localhost:10000
+  const origin = publicOrigin(req); // proxy-aware: fletcher.cards, never Render's localhost:10000
   const redirectUri = `${origin}/api/x/callback`;
   const { verifier, challenge } = pkcePair();
   const state = randomBytes(16).toString("hex");

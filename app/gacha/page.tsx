@@ -15,7 +15,7 @@ const COLORS: Record<string, string> = {
   Common: "#868c97",
   Uncommon: "#b3b8c2",
   Rare: "#e7e9ef",
-  Epic: "#c6ff3a",
+  Epic: "#9aff00",
 };
 
 export default async function GachaPage({

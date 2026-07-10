@@ -30,8 +30,8 @@ export default function Footer() {
           <span>FLETCHER is an independent project and is not affiliated with, endorsed by, or sponsored by Robinhood.</span>
           <span>
             Official X:{" "}
-            <a href="https://x.com/fletchercards" target="_blank" rel="noopener noreferrer">
-              @fletchercards
+            <a href="https://x.com/Fletcher_cards" target="_blank" rel="noopener noreferrer">
+              @Fletcher_cards
             </a>{" "}
             · Contact: <a href="mailto:team@fletcher.cards">team@fletcher.cards</a>
           </span>

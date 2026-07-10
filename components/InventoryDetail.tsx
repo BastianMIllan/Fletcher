@@ -382,8 +382,8 @@ export default function InventoryDetail({
                   fontWeight: 800,
                   letterSpacing: 1.4,
                   textTransform: "uppercase",
-                  color: "var(--sc-red, #c6ff3a)",
-                  border: "1px solid rgba(198, 255, 58,0.38)",
+                  color: "var(--sc-red, #9aff00)",
+                  border: "1px solid rgba(154, 255, 0,0.38)",
                   borderRadius: 999,
                   padding: "3px 10px",
                 }}

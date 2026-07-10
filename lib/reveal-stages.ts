@@ -24,7 +24,7 @@ const RARITY_COLORS: Record<Rarity, string> = {
   Common: "#9aa1ac",
   Uncommon: "#c9cdd6",
   Rare: "#f2f3f7",
-  Epic: "#c6ff3a",
+  Epic: "#9aff00",
 };
 
 const GRADING_LOGOS: Record<string, string> = {

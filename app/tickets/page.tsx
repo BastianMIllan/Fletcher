@@ -148,7 +148,7 @@ export default function TicketsPage() {
                 letterSpacing: 1.2,
                 textTransform: "uppercase",
                 color: "var(--sc-red)",
-                border: "1px solid rgba(198, 255, 58,0.35)",
+                border: "1px solid rgba(154, 255, 0,0.35)",
                 borderRadius: 999,
                 padding: "2px 9px",
               }}

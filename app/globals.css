@@ -41,7 +41,7 @@
   --sc-cyan: #38e0ff;
   --sc-violet: #9b6bff;
   --sc-magenta: #ff5cc8;
-  --sc-gold: #c6ff3a;
+  --sc-gold: #9aff00;
   --sc-green: #2fe2a0;
   --sc-red: #ff5470;
 
@@ -50,11 +50,11 @@
   --r-uncommon: #2fe2a0;
   --r-rare: #4f8bff;
   --r-epic: #b06bff;
-  --r-legendary: #c6ff3a;
+  --r-legendary: #9aff00;
 
   /* signature gradients */
-  --sc-grad: linear-gradient(100deg, #4f8bff 0%, #9b6bff 45%, #ff5cc8 75%, #c6ff3a 100%);
-  --sc-holo: linear-gradient(115deg, #38e0ff 0%, #4f8bff 22%, #9b6bff 44%, #ff5cc8 66%, #c6ff3a 88%, #38e0ff 100%);
+  --sc-grad: linear-gradient(100deg, #4f8bff 0%, #9b6bff 45%, #ff5cc8 75%, #9aff00 100%);
+  --sc-holo: linear-gradient(115deg, #38e0ff 0%, #4f8bff 22%, #9b6bff 44%, #ff5cc8 66%, #9aff00 88%, #38e0ff 100%);
   --sc-glow-blue: 0 0 40px rgba(79, 139, 255, 0.18);
 
   /* shape + motion */
@@ -129,7 +129,7 @@ svg {
   max-width: 100%;
 }
 ::selection {
-  background: rgba(198, 255, 58, 0.32);
+  background: rgba(154, 255, 0, 0.32);
   color: #000;
 }
 
@@ -156,9 +156,9 @@ h4 {
   z-index: 0;
   pointer-events: none;
   background:
-    radial-gradient(900px 500px at 50% -10%, rgba(198, 255, 58, 0.12), transparent 60%),
-    radial-gradient(700px 420px at 88% 4%, rgba(198, 255, 58, 0.05), transparent 55%),
-    radial-gradient(600px 500px at 6% 12%, rgba(162, 224, 0, 0.06), transparent 55%);
+    radial-gradient(900px 500px at 50% -10%, rgba(154, 255, 0, 0.12), transparent 60%),
+    radial-gradient(700px 420px at 88% 4%, rgba(154, 255, 0, 0.05), transparent 55%),
+    radial-gradient(600px 500px at 6% 12%, rgba(111, 184, 0, 0.06), transparent 55%);
 }
 .sc-bg-particles {
   position: fixed;
@@ -962,7 +962,7 @@ button:disabled {
   margin-bottom: 18px;
   font-size: 13px;
   font-weight: 600;
-  color: #c6ff3a;
+  color: #9aff00;
 }
 .reveal-link:hover {
   text-decoration: underline;
@@ -1280,7 +1280,7 @@ button:disabled {
   display: inline-flex;
   width: 132px;
   color: var(--sc-red);
-  filter: drop-shadow(0 8px 26px rgba(198, 255, 58, 0.22));
+  filter: drop-shadow(0 8px 26px rgba(154, 255, 0, 0.22));
   margin-bottom: 4px;
 }
 .inv-empty-art svg { width: 100%; height: auto; }
@@ -1396,8 +1396,8 @@ a, button, [role="button"], input, select, textarea {
     width: 36px;
     height: 2px;
     border-radius: 999px;
-    background: #c6ff3a;
-    box-shadow: 0 0 12px rgba(198, 255, 58, 0.7);
+    background: #9aff00;
+    box-shadow: 0 0 12px rgba(154, 255, 0, 0.7);
   }
 
   /* ---------- top nav: compact, notch-safe ---------- */
@@ -1489,7 +1489,7 @@ a, button, [role="button"], input, select, textarea {
   font-weight: 700;
   letter-spacing: 0.34em;
   text-transform: uppercase;
-  color: #c6ff3a;
+  color: #9aff00;
   padding: 11px 0 10px;
   border-top: 1px solid rgba(255, 255, 255, 0.12);
 }
@@ -1523,7 +1523,7 @@ a, button, [role="button"], input, select, textarea {
 }
 .rt-value .rt-cur {
   /* the $ sign carries the brand acid green */
-  color: #c6ff3a;
+  color: #9aff00;
   margin-right: 1px;
 }
 .rt-line {
@@ -1551,7 +1551,7 @@ a, button, [role="button"], input, select, textarea {
   margin-bottom: 8px;
 }
 .rt-hold a {
-  color: #c6ff3a;
+  color: #9aff00;
 }
 
 /* ---------- touch devices: replace hover-gated effects with press states ---------- */

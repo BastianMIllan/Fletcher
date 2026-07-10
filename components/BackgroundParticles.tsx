@@ -53,7 +53,7 @@ export default function BackgroundParticles() {
       for (const p of parts) {
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(198,255,58,${p.a.toFixed(3)})`;
+        ctx.fillStyle = `rgba(154, 255, 0,${p.a.toFixed(3)})`;
         ctx.fill();
       }
     };
@@ -76,7 +76,7 @@ export default function BackgroundParticles() {
         const alpha = p.a * (0.55 + 0.45 * Math.sin(p.tp));
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(198,255,58,${alpha.toFixed(3)})`;
+        ctx.fillStyle = `rgba(154, 255, 0,${alpha.toFixed(3)})`;
         ctx.fill();
       }
     };

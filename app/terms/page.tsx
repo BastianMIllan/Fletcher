@@ -28,8 +28,8 @@ export default function TermsPage() {
           fontWeight: 800,
           letterSpacing: 1.4,
           textTransform: "uppercase",
-          color: "var(--sc-red, #c6ff3a)",
-          border: "1px solid rgba(198, 255, 58,0.38)",
+          color: "var(--sc-red, #9aff00)",
+          border: "1px solid rgba(154, 255, 0,0.38)",
           borderRadius: 999,
           padding: "3px 10px",
         }}
@@ -38,12 +38,12 @@ export default function TermsPage() {
       </span>
       <h1 style={{ fontSize: 30, fontWeight: 800, color: "#fff", margin: "14px 0 6px" }}>Terms of Service</h1>
       <p className="dim" style={{ ...p, marginBottom: 30 }}>
-        Effective June 11, 2026 · FLETCHER (scalpers.cards)
+        Effective June 11, 2026 · FLETCHER (fletcher.cards)
       </p>
 
       <Section title="Agreement and eligibility">
         <p className="dim" style={p}>
-          Using FLETCHER — the site, the gacha, the marketplace, or the @scalpers_cards X bot — means you accept these
+          Using FLETCHER — the site, the gacha, the marketplace, or the @Fletcher_cards X bot — means you accept these
           terms. You must be at least 18 years old and legally permitted to use the service where you live. If your
           local law restricts products like this, do not use it.
         </p>
@@ -56,7 +56,7 @@ export default function TermsPage() {
           one-to-one. FLETCHER routes your orders and mints a mirror NFT on Robinhood Chain — it charges no platform fee and no
           markup: you pay Collector Crypt&apos;s exact live price plus the network&apos;s own bridge cost (a few
           cents). The custody model, settlement design, and the contracts enforcing them are documented on the{" "}
-          <a href="/docs" style={{ color: "var(--sc-red, #c6ff3a)" }}>Docs page</a>.
+          <a href="/docs" style={{ color: "var(--sc-red, #9aff00)" }}>Docs page</a>.
         </p>
       </Section>
 
@@ -134,7 +134,7 @@ export default function TermsPage() {
         <p className="dim" style={p}>
           FLETCHER is an independent project and is not affiliated with, endorsed by, or sponsored by Robinhood or any of
           its subsidiaries. References to any chain or brand are descriptive only. Official notices may be sent to{" "}
-          <a href="mailto:team@fletcher.cards" style={{ color: "var(--sc-red, #c6ff3a)" }}>team@fletcher.cards</a>. These
+          <a href="mailto:team@fletcher.cards" style={{ color: "var(--sc-red, #9aff00)" }}>team@fletcher.cards</a>. These
           Terms are governed by the laws of the State of Delaware, United States, without regard to its
           conflict-of-laws principles.
         </p>
@@ -143,7 +143,7 @@ export default function TermsPage() {
       <Section title="Changes and contact">
         <p className="dim" style={p}>
           We may update these terms; material changes move the effective date above, and continuing to use the service
-          means you accept the updated terms. Questions: the Support button in the navigation bar, or @fletchercards
+          means you accept the updated terms. Questions: the Support button in the navigation bar, or @Fletcher_cards
           on X.
         </p>
       </Section>

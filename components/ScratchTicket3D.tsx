@@ -59,7 +59,7 @@ const FOIL_Y = GRID_CY - GRID_DY - CELL_R - 26;
 const FOIL_W = (GRID_DX + CELL_R + 26) * 2;
 const FOIL_H = (GRID_DY + CELL_R + 26) * 2;
 
-const RED = "#c6ff3a";
+const RED = "#9aff00";
 const RED_DEEP = "#7d0f1c";
 
 type SymbolKind = "pikachu" | "charizard" | "logo";
@@ -128,7 +128,7 @@ export default function ScratchTicket3D({ session, onOutcome, centered = false }
     // the crimson under-glow — the game's color signature in the room
     const redPool = new THREE.Mesh(
       new THREE.PlaneGeometry(7.5, 7.5),
-      new THREE.MeshBasicMaterial({ map: makeGlowTexture("rgba(198, 255, 58,0.55)"), transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false })
+      new THREE.MeshBasicMaterial({ map: makeGlowTexture("rgba(154, 255, 0,0.55)"), transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false })
     );
     redPool.rotation.x = -Math.PI / 2;
     redPool.position.y = 0.02;
@@ -197,7 +197,7 @@ export default function ScratchTicket3D({ session, onOutcome, centered = false }
     const SYM_SIZE = (CELL_R * 1.66 * TICKET_W) / CW;
     const symbolMeshes: THREE.Mesh[] = [];
     const symbolGlows: THREE.Sprite[] = [];
-    const glowTex = makeGlowTexture("rgba(198, 255, 58,0.9)");
+    const glowTex = makeGlowTexture("rgba(154, 255, 0,0.9)");
     const grid = layoutGrid(0, false); // placeholder until a session arrives
     for (let i = 0; i < 9; i++) {
       const c = grid[i];
@@ -808,8 +808,8 @@ function drawFace(x: CanvasRenderingContext2D, art: FaceArt | null) {
 
   // crimson wash pooling from the bottom + soft top sheen
   const wash = x.createRadialGradient(CW / 2, CH + 150, 80, CW / 2, CH + 150, 900);
-  wash.addColorStop(0, "rgba(198, 255, 58,0.30)");
-  wash.addColorStop(1, "rgba(198, 255, 58,0)");
+  wash.addColorStop(0, "rgba(154, 255, 0,0.30)");
+  wash.addColorStop(1, "rgba(154, 255, 0,0)");
   x.fillStyle = wash;
   x.fillRect(0, 0, CW, CH);
   const sheen = x.createLinearGradient(0, 0, 0, 240);
@@ -838,7 +838,7 @@ function drawFace(x: CanvasRenderingContext2D, art: FaceArt | null) {
   x.lineWidth = 2;
   roundRect(x, 36, 36, CW - 72, CH - 72, 30);
   x.stroke();
-  x.strokeStyle = "rgba(198, 255, 58,0.3)";
+  x.strokeStyle = "rgba(154, 255, 0,0.3)";
   x.lineWidth = 2;
   roundRect(x, 56, 56, CW - 112, CH - 112, 24);
   x.stroke();
@@ -853,7 +853,7 @@ function drawFace(x: CanvasRenderingContext2D, art: FaceArt | null) {
   title.addColorStop(0.62, RED);
   title.addColorStop(1, RED_DEEP);
   x.font = "900 96px 'Arial Black', Arial, sans-serif";
-  x.shadowColor = "rgba(198, 255, 58,0.6)";
+  x.shadowColor = "rgba(154, 255, 0,0.6)";
   x.shadowBlur = 30;
   x.fillStyle = title;
   x.fillText("SCRATCH", CW / 2, 178);
@@ -868,7 +868,7 @@ function drawFace(x: CanvasRenderingContext2D, art: FaceArt | null) {
   try { (x as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "7px"; } catch { /* cosmetic */ }
   x.font = "800 23px Arial, sans-serif";
   x.fillText("FLETCHER SCRATCHER", CW / 2, 232);
-  x.fillStyle = "rgba(198, 255, 58,0.65)";
+  x.fillStyle = "rgba(154, 255, 0,0.65)";
   x.fillRect(CW / 2 - 270, 224, 70, 2.5);
   x.fillRect(CW / 2 + 200, 224, 70, 2.5);
 
@@ -884,7 +884,7 @@ function drawFace(x: CanvasRenderingContext2D, art: FaceArt | null) {
   x.lineWidth = 2;
   roundRect(x, pa.x, pa.y, pa.w, pa.h, 30);
   x.stroke();
-  x.strokeStyle = "rgba(198, 255, 58,0.35)";
+  x.strokeStyle = "rgba(154, 255, 0,0.35)";
   x.lineWidth = 1.5;
   roundRect(x, pa.x + 7, pa.y + 7, pa.w - 14, pa.h - 14, 24);
   x.stroke();
@@ -912,7 +912,7 @@ function drawFace(x: CanvasRenderingContext2D, art: FaceArt | null) {
       x.beginPath();
       x.arc(cx, cy, CELL_R + 2, 0, Math.PI * 2);
       x.stroke();
-      x.strokeStyle = "rgba(198, 255, 58,0.4)";
+      x.strokeStyle = "rgba(154, 255, 0,0.4)";
       x.lineWidth = 2;
       x.beginPath();
       x.arc(cx, cy, CELL_R - 6, 0, Math.PI * 2);
@@ -930,7 +930,7 @@ function drawFace(x: CanvasRenderingContext2D, art: FaceArt | null) {
   try { (x as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "6px"; } catch { /* cosmetic */ }
   x.font = "900 23px Arial, sans-serif";
   x.fillStyle = RED;
-  x.shadowColor = "rgba(198, 255, 58,0.5)";
+  x.shadowColor = "rgba(154, 255, 0,0.5)";
   x.shadowBlur = 16;
   x.fillText("WIN THE SLAB", CW / 2, 1012);
   x.shadowBlur = 0;
@@ -963,13 +963,13 @@ function makeBackCanvas(): HTMLCanvasElement {
   x.clip();
   x.fillStyle = "#0c0b10";
   x.fillRect(0, 0, CW, CH);
-  x.strokeStyle = "rgba(198, 255, 58,0.55)";
+  x.strokeStyle = "rgba(154, 255, 0,0.55)";
   x.lineWidth = 12;
   roundRect(x, 24, 24, CW - 48, CH - 48, 38);
   x.stroke();
   x.textAlign = "center";
   x.font = "900 360px 'Arial Black', Arial, sans-serif";
-  x.fillStyle = "rgba(198, 255, 58,0.14)";
+  x.fillStyle = "rgba(154, 255, 0,0.14)";
   x.fillText("S", CW / 2, CH / 2 + 130);
   x.font = "900 44px Arial, sans-serif";
   try { (x as CanvasRenderingContext2D & { letterSpacing: string }).letterSpacing = "8px"; } catch { /* cosmetic */ }
@@ -1049,7 +1049,7 @@ function paintFoil(x: CanvasRenderingContext2D) {
 
   // crimson tint hugging the edges (the brand on the foil)
   const edge = x.createRadialGradient(FOIL_W / 2, FOIL_H / 2, FOIL_H * 0.36, FOIL_W / 2, FOIL_H / 2, FOIL_H * 0.74);
-  edge.addColorStop(0, "rgba(198, 255, 58,0)");
+  edge.addColorStop(0, "rgba(154, 255, 0,0)");
   edge.addColorStop(1, "rgba(173,16,33,0.30)");
   x.fillStyle = edge;
   x.fillRect(0, 0, FOIL_W, FOIL_H);
@@ -1073,7 +1073,7 @@ function paintFoil(x: CanvasRenderingContext2D) {
   x.fillStyle = "rgba(16,16,20,0.82)";
   roundRect(x, FOIL_W / 2 - pw / 2, FOIL_H / 2 - ph / 2, pw, ph, 28);
   x.fill();
-  x.strokeStyle = "rgba(198, 255, 58,0.75)";
+  x.strokeStyle = "rgba(154, 255, 0,0.75)";
   x.lineWidth = 2.5;
   roundRect(x, FOIL_W / 2 - pw / 2, FOIL_H / 2 - ph / 2, pw, ph, 28);
   x.stroke();

@@ -33,9 +33,9 @@ function goldSilhouette(img: HTMLImageElement, w: number, h: number): THREE.Text
   ctx.drawImage(img, 0, 0, w, h);
   ctx.globalCompositeOperation = "source-in";
   const g = ctx.createLinearGradient(0, 0, w, h);
-  g.addColorStop(0, "#c6ff5a");
-  g.addColorStop(0.5, "#7fb02e");
-  g.addColorStop(1, "#3f5418");
+  g.addColorStop(0, "#beff5a");
+  g.addColorStop(0.5, "#6fb800");
+  g.addColorStop(1, "#2c4a00");
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, w, h);
   const tex = new THREE.CanvasTexture(cv);

@@ -268,8 +268,8 @@ export function Providers({ children }: { children: React.ReactNode }) {
       const confetti = (await import("canvas-confetti")).default;
       const colors =
         rarity === "Epic"
-          ? ["#c6ff3a", "#b6f24a", "#ffffff", "#c9ccd3"]
-          : ["#c6ff3a", "#ffffff", "#b3b8c2", "#b6f24a"];
+          ? ["#9aff00", "#9aff00", "#ffffff", "#c9ccd3"]
+          : ["#9aff00", "#ffffff", "#b3b8c2", "#9aff00"];
       confetti({ particleCount: rarity === "Epic" ? 220 : 120, spread: 90, origin: { y: 0.4 }, colors });
       if (rarity === "Epic") {
         timers.current.push(

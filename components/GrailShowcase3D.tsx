@@ -776,7 +776,7 @@ function makePlateTexture(): THREE.CanvasTexture {
   x.strokeStyle = "rgba(200,210,230,0.18)";
   x.lineWidth = 3;
   x.strokeRect(10, 10, 1004, 236);
-  x.strokeStyle = "rgba(198, 255, 58,0.22)";
+  x.strokeStyle = "rgba(154, 255, 0,0.22)";
   x.lineWidth = 1.5;
   x.strokeRect(18, 18, 988, 220);
   const rng = mulberry(23);
@@ -802,8 +802,8 @@ function makeHaloTexture(): THREE.CanvasTexture {
   const x = c.getContext("2d")!;
   const ring = x.createRadialGradient(256, 256, 120, 256, 256, 250);
   ring.addColorStop(0, "rgba(0,0,0,0)");
-  ring.addColorStop(0.62, "rgba(198, 255, 58,0.28)");
-  ring.addColorStop(0.78, "rgba(198, 255, 58,0.1)");
+  ring.addColorStop(0.62, "rgba(154, 255, 0,0.28)");
+  ring.addColorStop(0.78, "rgba(154, 255, 0,0.1)");
   ring.addColorStop(1, "rgba(0,0,0,0)");
   x.fillStyle = ring;
   x.fillRect(0, 0, 512, 512);
@@ -819,7 +819,7 @@ function makeTaglineTexture(): THREE.CanvasTexture {
   x.clearRect(0, 0, 1024, 72);
   x.textAlign = "center";
   x.textBaseline = "middle";
-  x.fillStyle = "rgba(198, 255, 58,0.95)";
+  x.fillStyle = "rgba(154, 255, 0,0.95)";
   x.font = "700 34px system-ui, sans-serif";
   // letter-spaced by hand — canvas has no letterSpacing in all browsers
   x.fillText("F I N D .   G R A D E .   O W N   L E G E N D S .", 512, 38);
@@ -861,7 +861,7 @@ function makeDemoSlabTexture(name: string, grade: string): THREE.CanvasTexture {
   x.fillRect(26, 146, 460, 544);
   for (let i = 0; i < 2; i++) {
     const g = x.createRadialGradient(150 + i * 210, 320 + i * 160, 10, 150 + i * 210, 320 + i * 160, 150);
-    g.addColorStop(0, ["rgba(198, 255, 58,0.55)", "rgba(80,90,255,0.5)"][i]);
+    g.addColorStop(0, ["rgba(154, 255, 0,0.55)", "rgba(80,90,255,0.5)"][i]);
     g.addColorStop(1, "transparent");
     x.fillStyle = g;
     x.fillRect(26, 146, 460, 544);
@@ -889,11 +889,11 @@ function makeBrandedBackTexture(): THREE.CanvasTexture {
   g.addColorStop(1, "#0a0c12");
   x.fillStyle = g;
   x.fillRect(0, 0, 512, 716);
-  x.strokeStyle = "rgba(198, 255, 58,0.55)";
+  x.strokeStyle = "rgba(154, 255, 0,0.55)";
   x.lineWidth = 5;
   x.strokeRect(22, 22, 468, 672);
   x.textAlign = "center";
-  x.fillStyle = "#a2e000";
+  x.fillStyle = "#6fb800";
   x.font = "900 58px system-ui, sans-serif";
   x.fillText("FLETCHER", 256, 350);
   x.fillStyle = "rgba(255,255,255,0.45)";

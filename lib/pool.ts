@@ -129,7 +129,7 @@ function mockPool(): PoolCard[] {
 
 // Featured-pool tier display config. Drop % = the Elite (pokemon_50) machine odds.
 export const POOL_TIERS: { rarity: Rarity; label: string; color: string; pct: number }[] = [
-  { rarity: "Epic", label: "EPIC", color: "#c6ff3a", pct: 1 },
+  { rarity: "Epic", label: "EPIC", color: "#9aff00", pct: 1 },
   { rarity: "Rare", label: "RARE", color: "#e7e9ef", pct: 4 },
   { rarity: "Uncommon", label: "UNCOMMON", color: "#b3b8c2", pct: 15 },
   { rarity: "Common", label: "COMMON", color: "#868c97", pct: 80 },

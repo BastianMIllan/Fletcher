@@ -37,7 +37,7 @@ function lerpColor(a: number, b: number, t: number): number {
 }
 
 // spark color — a saturated green (the theme chartreuse read too gold/yellow on the sparks)
-const GOLD = 0x5aff2e;
+const GOLD = 0x9aff00;
 const WHITE = 0xffffff;
 
 // Depth model (camera at z=0, card sits at z=Z_CARD).

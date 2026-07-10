@@ -146,7 +146,7 @@ export default function SellConfirm({ card, onClose, onSold }: { card: Card; onC
             marginBottom: 14,
           }}
         >
-          FLETCHER <span style={{ color: "var(--sc-red, #c6ff3a)" }}>·</span> instant sell
+          FLETCHER <span style={{ color: "var(--sc-red, #9aff00)" }}>·</span> instant sell
         </div>
 
         {step === "quote" && (

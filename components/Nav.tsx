@@ -85,7 +85,7 @@ export default function Nav() {
         <span className="sc-spacer" />
         <a
           className="sc-nav-social"
-          href="https://x.com/fletchercards"
+          href="https://x.com/Fletcher_cards"
           target="_blank"
           rel="noopener noreferrer"
           title="Follow FLETCHER on X"
