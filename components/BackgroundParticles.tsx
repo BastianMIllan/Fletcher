@@ -30,7 +30,7 @@ export default function BackgroundParticles() {
     const spawn = (): P => ({
       x: Math.random() * w,
       y: Math.random() * h,
-      r: Math.random() * 1.7 + 0.4,
+      r: Math.random() * 2.4 + 0.7,
       vx: (Math.random() - 0.5) * 0.12,
       vy: -(Math.random() * 0.26 + 0.05), // drift gently upward
       a: Math.random() * 0.4 + 0.1,
