@@ -50,6 +50,15 @@
 .gh-diag .gh-right .gh-play {
   left: 74%;
 }
+/* the 3D scene fills the whole panel, so it centres on the SCREEN, not on the
+   visible wedge — shift each scene into its wedge's centre so the game sits
+   correctly inside its half instead of crowding the diagonal seam. */
+.gh-diag .gh-left .gh-bg {
+  transform: translateX(-24%);
+}
+.gh-diag .gh-right .gh-bg {
+  transform: translateX(24%);
+}
 
 /* the live 3D scene — dimmed + desaturated until hover; never intercepts the click */
 .gh-bg {
@@ -243,6 +252,10 @@
   .gh-diag .gh-left .gh-play,
   .gh-diag .gh-right .gh-play {
     left: 50%;
+  }
+  .gh-diag .gh-left .gh-bg,
+  .gh-diag .gh-right .gh-bg {
+    transform: none;
   }
 }
 
