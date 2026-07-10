@@ -576,15 +576,17 @@ export function Providers({ children }: { children: React.ReactNode }) {
   // sample card (real CC art) — no wallet, no money. Compiled out of production builds.
   useEffect(() => {
     if (process.env.NODE_ENV !== "development") return;
-    (window as unknown as Record<string, unknown>).__scalpersTestReveal = (rarity?: Rarity) => {
+    (window as unknown as Record<string, unknown>).__scalpersTestReveal = (rarity?: Rarity, slug?: string) => {
       const r: Rarity = rarity && (RARITIES as readonly string[]).includes(rarity) ? rarity : "Rare";
+      // which machine (=> which foil pack art) the test reveal rips; defaults to elite.
+      const testMachine = getMachine(slug ?? "pokemon_50") ?? getMachine("pokemon_50")!;
       // Mirror the LIVE rip mapping exactly: only the worker-provided fields are real
       // (mint/name/value/art); grade/year/num are DERIVED from the name via parseGradedName,
       // never inherited from a mock. Uses the card that exposed the bug (PSA 10, name only).
       const name = "2023 #080 Slowbro PSA 10 Japanese Pokemon Card 151";
       const g = parseGradedName(name);
       const card: Card = {
-        ...openPack(getMachine("pokemon_50")!).card, // mock base (cosmetic fields only)
+        ...openPack(testMachine).card, // mock base (cosmetic fields only)
         mint: "JD5XLDoArY61wqFEXw8WMc2SiF273e9v7Y1i4rvFifhs",
         name,
         set: "",
@@ -606,7 +608,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       const res: PackResult = { memo: "dev-test", card, rarity: r, roll: "dev", points: 0, ts: Date.now() };
       pendingRes.current = res;
       setResult(res);
-      setRipMachine(getMachine("pokemon_50") ?? null);
+      setRipMachine(testMachine);
       setRipError(null);
       setPhase("booting"); // terminal -> cinematic -> staged reveal
     };
