@@ -3720,7 +3720,7 @@ a.cc-link-x {
 /* ============ Rip boot sequence (pre-reveal engine startup) ============ */
 .boot-overlay {
   position: fixed; inset: 0; z-index: 60; display: grid; place-items: center;
-  background: radial-gradient(120% 120% at 50% 18%, #190810, #07070b 62%);
+  background: radial-gradient(120% 120% at 50% 18%, #0e1c06, #07080b 62%);
   overflow: hidden; animation: bootFade .25s ease both;
 }
 .boot-grid {
