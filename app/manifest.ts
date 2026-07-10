@@ -6,7 +6,7 @@ export default function manifest(): MetadataRoute.Manifest {
   return {
     name: "FLETCHER",
     short_name: "FLETCHER",
-    description: "Rip packs, win real graded cards, backed 1:1 by the slab in the vault.",
+    description: "Robinhood's first real-asset TCG gacha. Bringing collector liquidity on-chain.",
     start_url: "/gacha",
     display: "standalone",
     orientation: "portrait",

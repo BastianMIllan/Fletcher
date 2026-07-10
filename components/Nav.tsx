@@ -26,8 +26,6 @@ const LINKS: [string, string][] = [
   ["/gacha", "Gacha"],
   ["/market", "Market"],
   ["/games", "Games"], // the arcade hub — Grail Break, Hyper Pack, and what's next
-  // Scanner is a WIP — dev-only so it never shows on the deployed/production site.
-  ...((process.env.NODE_ENV !== "production" ? [["/scanner", "Scan"]] : []) as [string, string][]),
   ["/points", "Points"],
   ["/inventory", "Inventory"],
   ["/docs", "Docs"],

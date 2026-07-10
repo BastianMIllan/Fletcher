@@ -30,24 +30,24 @@ const body = Inter({ subsets: ["latin"], variable: "--font-body", display: "swap
 const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono", display: "swap" });
 
 export const metadata: Metadata = {
-  title: "FLETCHER — Rip packs, win real graded cards",
+  title: "FLETCHER | Robinhood's first real-asset TCG gacha",
   description:
-    "Open digital packs and win authentic PSA & CGC graded cards, each one backed 1:1 by the real slab held in the vault. Pay in USDG, hold your card as an NFT, or instant-sell it back for cash in minutes.",
+    "Fletcher brings collector liquidity on-chain — the first real-asset trading-card gacha on Robinhood Chain. Rip packs and win authentic graded cards, each backed 1:1 by the real slab in the vault.",
   metadataBase: new URL("https://fletcher.cards"),
   openGraph: {
-    title: "FLETCHER — Rip packs, win real graded cards",
+    title: "FLETCHER | Robinhood's first real-asset TCG gacha",
     description:
-      "Win authentic PSA & CGC graded cards, backed 1:1 by the real slab. Pay in USDG, keep it or instant-sell back for cash.",
+      "The first real-asset TCG gacha on Robinhood Chain, bringing collector liquidity on-chain. Win authentic graded cards, backed 1:1 by the real slab.",
     url: "/",
     siteName: "FLETCHER",
     type: "website",
-    images: [{ url: "/og.png", width: 1536, height: 1024, alt: "FLETCHER — authentic PSA & CGC graded cards and sealed packs" }],
+    images: [{ url: "/og.png", width: 1536, height: 1024, alt: "FLETCHER — real-asset TCG gacha on Robinhood Chain" }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "FLETCHER — Rip packs, win real graded cards",
+    title: "FLETCHER | Robinhood's first real-asset TCG gacha",
     description:
-      "Win authentic PSA & CGC graded cards, backed 1:1 by the real slab. Pay in USDG, keep it or instant-sell back for cash.",
+      "The first real-asset TCG gacha on Robinhood Chain, bringing collector liquidity on-chain. Win authentic graded cards, backed 1:1 by the real slab.",
     images: ["/og.png"],
   },
   /* installed-to-home-screen behavior (iOS reads these, Android reads the manifest) */
