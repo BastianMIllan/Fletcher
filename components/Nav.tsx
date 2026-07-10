@@ -69,9 +69,13 @@ export default function Nav() {
     <nav className="sc-nav">
       <div className="sc-container sc-nav-in">
         <Link href="/gacha" className="sc-logo">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/scalper-logo.png" alt="SCALPERS" className="sc-logo-img" />
-          SCALPERS
+          <span className="sc-logo-mark" aria-hidden="true">
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#000" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M6 18L18 6" />
+              <path d="M8.5 6H18V15.5" />
+            </svg>
+          </span>
+          QUIVER
         </Link>
         <div className="sc-nav-links">
           {LINKS.map(([href, label]) => (
@@ -86,11 +90,11 @@ export default function Nav() {
         <span className="sc-spacer" />
         <a
           className="sc-nav-social"
-          href="https://x.com/scalpers_cards"
+          href="https://x.com/quivercards"
           target="_blank"
           rel="noopener noreferrer"
-          title="Follow SCALPERS on X"
-          aria-label="SCALPERS on X"
+          title="Follow QUIVER on X"
+          aria-label="QUIVER on X"
         >
           <XLogo size={16} />
         </a>

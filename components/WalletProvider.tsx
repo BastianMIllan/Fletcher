@@ -34,7 +34,7 @@ const transports = { [base.id]: fallback(RPCS.map((u) => http(u, { batch: true }
 
 const wagmiConfig = WC_PROJECT_ID
   ? getDefaultConfig({
-      appName: "SCALPERS",
+      appName: "QUIVER",
       projectId: WC_PROJECT_ID,
       chains: [base],
       transports,
@@ -42,7 +42,7 @@ const wagmiConfig = WC_PROJECT_ID
     })
   : createConfig({
       chains: [base],
-      connectors: [injected(), coinbaseWallet({ appName: "SCALPERS" })],
+      connectors: [injected(), coinbaseWallet({ appName: "QUIVER" })],
       transports,
       ssr: true,
     });
@@ -52,7 +52,7 @@ export default function WalletProvider({ children }: { children: ReactNode }) {
   return (
     <WagmiProvider config={wagmiConfig}>
       <QueryClientProvider client={queryClient}>
-        <RainbowKitProvider theme={darkTheme({ accentColor: "#ee1c2e", borderRadius: "medium" })}>
+        <RainbowKitProvider theme={darkTheme({ accentColor: "#c6ff3a", borderRadius: "medium" })}>
           {children}
         </RainbowKitProvider>
       </QueryClientProvider>

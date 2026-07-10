@@ -1,7 +1,7 @@
 "use client";
 
 // First-connect invite: the moment a wallet connects for the first time, offer to link an X
-// account so the user can tweet-rip with the SCALPERS BOT. Shows once (localStorage), never
+// account so the user can tweet-rip with the QUIVER BOT. Shows once (localStorage), never
 // for already-linked wallets. The modal itself is shared with the nav's "Link X" button.
 
 import { useEffect, useState } from "react";

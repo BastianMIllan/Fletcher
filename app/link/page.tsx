@@ -210,8 +210,8 @@ export default function LinkPage() {
     borderRadius: 10,
     fontSize: 13,
     fontWeight: 700,
-    border: `1px solid ${selected ? "var(--sc-red, #ee1c2e)" : "var(--sc-border-hi, #283150)"}`,
-    background: selected ? "rgba(238,28,46,0.14)" : "rgba(255,255,255,0.03)",
+    border: `1px solid ${selected ? "var(--sc-red, #c6ff3a)" : "var(--sc-border-hi, #283150)"}`,
+    background: selected ? "rgba(198, 255, 58,0.14)" : "rgba(255,255,255,0.03)",
     color: "#fff",
   });
 
@@ -227,15 +227,15 @@ export default function LinkPage() {
     fontWeight: 800,
     letterSpacing: 1.4,
     textTransform: "uppercase",
-    color: "var(--sc-red, #ee1c2e)",
-    border: "1px solid rgba(238,28,46,0.38)",
+    color: "var(--sc-red, #c6ff3a)",
+    border: "1px solid rgba(198, 255, 58,0.38)",
     borderRadius: 999,
     padding: "3px 10px",
   };
 
   return (
     <div style={{ maxWidth: 660, margin: "0 auto", padding: "36px 20px 60px" }}>
-      <span style={tag}>SCALPERS BOT</span>
+      <span style={tag}>QUIVER BOT</span>
       <h1 style={{ fontSize: 30, fontWeight: 800, color: "#fff", margin: "14px 0 8px" }}>Rip packs straight from X</h1>
       <p className="dim" style={{ fontSize: 14, lineHeight: 1.65, margin: "0 0 26px" }}>
         Link your X account to your wallet and tweet {`@${BOT_HANDLE}`} things like {"“"}open a $25 gacha{"”"} — the bot
@@ -330,7 +330,7 @@ export default function LinkPage() {
               <button
                 disabled={busy !== null}
                 onClick={() => setCap(0n, "revoke")}
-                style={{ ...capBtn(activeCap === "revoke"), color: activeCap === "revoke" ? "#fff" : "var(--sc-text-dim)", background: activeCap === "revoke" ? "rgba(238,28,46,0.14)" : "transparent" }}
+                style={{ ...capBtn(activeCap === "revoke"), color: activeCap === "revoke" ? "#fff" : "var(--sc-text-dim)", background: activeCap === "revoke" ? "rgba(198, 255, 58,0.14)" : "transparent" }}
               >
                 {busy === "revoke" ? "Confirming…" : "Revoke (Off)"}
               </button>
@@ -380,7 +380,7 @@ export default function LinkPage() {
       </div>
 
       {err && (
-        <p style={{ color: "var(--sc-red, #ee1c2e)", fontSize: 13, margin: "4px 0 0" }}>{err}</p>
+        <p style={{ color: "var(--sc-red, #c6ff3a)", fontSize: 13, margin: "4px 0 0" }}>{err}</p>
       )}
       {!loaded && <p className="dim" style={{ fontSize: 12.5 }}>Loading…</p>}
     </div>

@@ -49,7 +49,7 @@ export interface Machine {
   name: string; // CC `name`
   category: string;
   basePriceUsd: number; // CC `price`
-  feeUsd: number; // flat SCALPERS markup
+  feeUsd: number; // flat QUIVER markup
   priceUsd: number; // what the user pays = basePriceUsd + feeUsd
   evUsd: number; // CC `ev`
   buybackPct: number; // CC `instantBuyback` (e.g. 85)

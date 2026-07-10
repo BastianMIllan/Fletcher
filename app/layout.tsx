@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Space_Grotesk, Inter, JetBrains_Mono } from "next/font/google";
+import { Archivo_Black, Inter, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import "./collector.css";
 import { Providers } from "@/components/providers";
@@ -18,36 +18,39 @@ export const viewport: Viewport = {
   maximumScale: 1,
   userScalable: false,
   viewportFit: "cover",
-  themeColor: "#06070d",
+  themeColor: "#000000",
 };
 
-const display = Space_Grotesk({ subsets: ["latin"], variable: "--font-display", display: "swap" });
+/* Heavy black grotesque wordmark (Robinhood-chain look) for display + logo; clean
+   Inter for body; JetBrains for tabular/mono. Archivo Black is single-weight (400)
+   but reads as a 900 — every --font-display heading inherits that heft. */
+const display = Archivo_Black({ subsets: ["latin"], weight: "400", variable: "--font-display", display: "swap" });
 const body = Inter({ subsets: ["latin"], variable: "--font-body", display: "swap" });
 const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono", display: "swap" });
 
 export const metadata: Metadata = {
-  title: "SCALPERS — Rip packs, win real graded cards",
+  title: "QUIVER — Rip packs, win real graded cards",
   description:
-    "Open digital packs and win authentic PSA & CGC graded cards — each one backed 1:1 by the real slab held in the vault. Pay in USDC, hold your card as an NFT, or instant-sell it back for cash in minutes.",
-  metadataBase: new URL("https://scalpers.rip"),
+    "Open digital packs and win authentic PSA & CGC graded cards, each one backed 1:1 by the real slab held in the vault. Pay in USDC, hold your card as an NFT, or instant-sell it back for cash in minutes.",
+  metadataBase: new URL("https://quiver.cards"),
   openGraph: {
-    title: "SCALPERS — Rip packs, win real graded cards",
+    title: "QUIVER — Rip packs, win real graded cards",
     description:
       "Win authentic PSA & CGC graded cards, backed 1:1 by the real slab. Pay in USDC, keep it or instant-sell back for cash.",
     url: "/",
-    siteName: "SCALPERS",
+    siteName: "QUIVER",
     type: "website",
-    images: [{ url: "/og.png", width: 1536, height: 1024, alt: "SCALPERS — authentic PSA & CGC graded cards and sealed packs" }],
+    images: [{ url: "/og.png", width: 1536, height: 1024, alt: "QUIVER — authentic PSA & CGC graded cards and sealed packs" }],
   },
   twitter: {
     card: "summary_large_image",
-    title: "SCALPERS — Rip packs, win real graded cards",
+    title: "QUIVER — Rip packs, win real graded cards",
     description:
       "Win authentic PSA & CGC graded cards, backed 1:1 by the real slab. Pay in USDC, keep it or instant-sell back for cash.",
     images: ["/og.png"],
   },
   /* installed-to-home-screen behavior (iOS reads these, Android reads the manifest) */
-  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "SCALPERS" },
+  appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "QUIVER" },
   formatDetection: { telephone: false },
 };
 

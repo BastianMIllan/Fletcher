@@ -1,7 +1,7 @@
 "use client";
 
 // The Grail Break showcase — a full three.js stage: pitch-black room, a circular dais
-// with red underglow, a stacked rectangular pedestal with chrome SCALPERS lettering, and
+// with red underglow, a stacked rectangular pedestal with chrome QUIVER lettering, and
 // a smoked-glass display case with warm-lit edges and its own interior ceiling light.
 // The slab inside spins slowly (front + back faces, same treatment as Card3D); the case
 // and pedestal are STATIC. Drag orbits the camera within limits, the wheel dollies toward
@@ -42,7 +42,7 @@ const TARGET = new THREE.Vector3(1.9, 3.45, 0);
 
 type Props = {
   front?: string | null; //  prize slab photo (live rounds); null => stylized demo slab
-  back?: string | null; //   card back; null => branded SCALPERS back
+  back?: string | null; //   card back; null => branded QUIVER back
   demoName?: string;
   demoGrade?: string;
   damage: number; //         0..1 — totalHits / maxHits
@@ -184,10 +184,10 @@ export default function GrailShowcase3D({ front, back, demoName = "GRAIL SLAB", 
     // metal surfaces (linear falloff, no sprites, no hotspots). The only visible red
     // "object" is the soft floor halo around the dais.
     ensureRectArea();
-    const lipLed = new THREE.RectAreaLight(0xff1e2e, 7, 5.2, 0.3);
+    const lipLed = new THREE.RectAreaLight(0xc6ff3a, 7, 5.2, 0.3);
     lipLed.position.set(0, 1.6, 1.78);
     lipLed.lookAt(0, 0.1, 3.4); // washes down over the brand plate
-    const baseLed = new THREE.RectAreaLight(0xff1e2e, 4, 4.8, 0.25);
+    const baseLed = new THREE.RectAreaLight(0xc6ff3a, 4, 4.8, 0.25);
     baseLed.position.set(0, 0.32, 1.66);
     baseLed.lookAt(0, -0.6, 3.6); // washes the dais in front of the base
     scene.add(lipLed, baseLed);
@@ -200,10 +200,10 @@ export default function GrailShowcase3D({ front, back, demoName = "GRAIL SLAB", 
     plate.position.set(0, 0.97, 1.63);
     scene.add(plate);
 
-    // chrome SCALPERS + red tagline on the plate
+    // chrome QUIVER + red tagline on the plate
     try {
       const font = new FontLoader().parse(helvetikerBold as unknown as Parameters<FontLoader["parse"]>[0]);
-      const textGeo = new TextGeometry("SCALPERS", {
+      const textGeo = new TextGeometry("QUIVER", {
         font,
         size: 0.44,
         depth: 0.1,
@@ -776,7 +776,7 @@ function makePlateTexture(): THREE.CanvasTexture {
   x.strokeStyle = "rgba(200,210,230,0.18)";
   x.lineWidth = 3;
   x.strokeRect(10, 10, 1004, 236);
-  x.strokeStyle = "rgba(255,46,58,0.22)";
+  x.strokeStyle = "rgba(198, 255, 58,0.22)";
   x.lineWidth = 1.5;
   x.strokeRect(18, 18, 988, 220);
   const rng = mulberry(23);
@@ -802,8 +802,8 @@ function makeHaloTexture(): THREE.CanvasTexture {
   const x = c.getContext("2d")!;
   const ring = x.createRadialGradient(256, 256, 120, 256, 256, 250);
   ring.addColorStop(0, "rgba(0,0,0,0)");
-  ring.addColorStop(0.62, "rgba(255,32,48,0.28)");
-  ring.addColorStop(0.78, "rgba(255,32,48,0.1)");
+  ring.addColorStop(0.62, "rgba(198, 255, 58,0.28)");
+  ring.addColorStop(0.78, "rgba(198, 255, 58,0.1)");
   ring.addColorStop(1, "rgba(0,0,0,0)");
   x.fillStyle = ring;
   x.fillRect(0, 0, 512, 512);
@@ -819,7 +819,7 @@ function makeTaglineTexture(): THREE.CanvasTexture {
   x.clearRect(0, 0, 1024, 72);
   x.textAlign = "center";
   x.textBaseline = "middle";
-  x.fillStyle = "rgba(255,46,58,0.95)";
+  x.fillStyle = "rgba(198, 255, 58,0.95)";
   x.font = "700 34px system-ui, sans-serif";
   // letter-spaced by hand — canvas has no letterSpacing in all browsers
   x.fillText("F I N D .   G R A D E .   O W N   L E G E N D S .", 512, 38);
@@ -861,7 +861,7 @@ function makeDemoSlabTexture(name: string, grade: string): THREE.CanvasTexture {
   x.fillRect(26, 146, 460, 544);
   for (let i = 0; i < 2; i++) {
     const g = x.createRadialGradient(150 + i * 210, 320 + i * 160, 10, 150 + i * 210, 320 + i * 160, 150);
-    g.addColorStop(0, ["rgba(232,65,66,0.55)", "rgba(80,90,255,0.5)"][i]);
+    g.addColorStop(0, ["rgba(198, 255, 58,0.55)", "rgba(80,90,255,0.5)"][i]);
     g.addColorStop(1, "transparent");
     x.fillStyle = g;
     x.fillRect(26, 146, 460, 544);
@@ -889,13 +889,13 @@ function makeBrandedBackTexture(): THREE.CanvasTexture {
   g.addColorStop(1, "#0a0c12");
   x.fillStyle = g;
   x.fillRect(0, 0, 512, 716);
-  x.strokeStyle = "rgba(232,65,66,0.55)";
+  x.strokeStyle = "rgba(198, 255, 58,0.55)";
   x.lineWidth = 5;
   x.strokeRect(22, 22, 468, 672);
   x.textAlign = "center";
-  x.fillStyle = "#e84142";
+  x.fillStyle = "#a2e000";
   x.font = "900 58px system-ui, sans-serif";
-  x.fillText("SCALPERS", 256, 350);
+  x.fillText("QUIVER", 256, 350);
   x.fillStyle = "rgba(255,255,255,0.45)";
   x.font = "700 22px system-ui, sans-serif";
   x.fillText("GRAIL BREAK", 256, 392);

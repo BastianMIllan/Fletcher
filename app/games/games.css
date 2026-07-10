@@ -1,5 +1,5 @@
 /* GAMES hub — full-viewport triptych. Each panel runs its game's real three.js scene as a
-   dimmed background; hovering lifts the dim and floods the panel with the SCALPERS red. */
+   dimmed background; hovering lifts the dim and floods the panel with the QUIVER red. */
 
 .gh-wrap {
   display: grid;
@@ -39,8 +39,8 @@
   pointer-events: none;
   opacity: 0;
   background:
-    radial-gradient(120% 90% at 50% 110%, rgba(238, 28, 46, 0.42), transparent 60%),
-    linear-gradient(180deg, rgba(238, 28, 46, 0.1), rgba(238, 28, 46, 0.22));
+    radial-gradient(120% 90% at 50% 110%, rgba(198, 255, 58, 0.42), transparent 60%),
+    linear-gradient(180deg, rgba(198, 255, 58, 0.1), rgba(198, 255, 58, 0.22));
   transition: opacity 0.45s ease;
 }
 .gh-panel:hover .gh-red {
@@ -72,7 +72,7 @@
 }
 .gh-panel:hover .gh-title {
   color: #fff;
-  text-shadow: 0 0 34px rgba(238, 28, 46, 0.55);
+  text-shadow: 0 0 34px rgba(198, 255, 58, 0.55);
 }
 .gh-tag {
   font-size: 12.5px;
@@ -132,13 +132,13 @@
   gap: 9px;
   padding: 13px 26px;
   border-radius: 12px;
-  background: var(--sc-red, #ee1c2e);
+  background: var(--sc-red, #c6ff3a);
   color: #fff;
   font-weight: 800;
   font-size: 13.5px;
   letter-spacing: 1.6px;
   text-transform: uppercase;
-  box-shadow: 0 10px 36px rgba(238, 28, 46, 0.45);
+  box-shadow: 0 10px 36px rgba(198, 255, 58, 0.45);
   transition: opacity 0.3s ease, transform 0.3s ease;
 }
 .gh-panel:hover .gh-play {
@@ -203,7 +203,7 @@
   .gh-bg { filter: grayscale(0.25) brightness(0.62) saturate(0.95); }
   .gh-red { opacity: 0.55; }
   .gh-play { opacity: 1; transform: translate(-50%, 0); }
-  .gh-title { color: #fff; text-shadow: 0 0 34px rgba(238, 28, 46, 0.45); }
+  .gh-title { color: #fff; text-shadow: 0 0 34px rgba(198, 255, 58, 0.45); }
   .gh-tag { color: rgba(255, 255, 255, 0.75); }
   .gh-locked .gh-bg { filter: grayscale(1) brightness(0.3); }
   .gh-locked .gh-red { opacity: 0.25; }

@@ -1,5 +1,5 @@
 /* ============================================================
-   SCALPERS — gacha-on-Base design system
+   QUIVER — gacha-on-Base design system
    Dark, premium, holographic-foil. Base-blue primary.
    Fonts wired via next/font in layout (--font-display/body/mono).
    ============================================================ */
@@ -41,7 +41,7 @@
   --sc-cyan: #38e0ff;
   --sc-violet: #9b6bff;
   --sc-magenta: #ff5cc8;
-  --sc-gold: #ffc24b;
+  --sc-gold: #c6ff3a;
   --sc-green: #2fe2a0;
   --sc-red: #ff5470;
 
@@ -50,11 +50,11 @@
   --r-uncommon: #2fe2a0;
   --r-rare: #4f8bff;
   --r-epic: #b06bff;
-  --r-legendary: #ffc24b;
+  --r-legendary: #c6ff3a;
 
   /* signature gradients */
-  --sc-grad: linear-gradient(100deg, #4f8bff 0%, #9b6bff 45%, #ff5cc8 75%, #ffc24b 100%);
-  --sc-holo: linear-gradient(115deg, #38e0ff 0%, #4f8bff 22%, #9b6bff 44%, #ff5cc8 66%, #ffc24b 88%, #38e0ff 100%);
+  --sc-grad: linear-gradient(100deg, #4f8bff 0%, #9b6bff 45%, #ff5cc8 75%, #c6ff3a 100%);
+  --sc-holo: linear-gradient(115deg, #38e0ff 0%, #4f8bff 22%, #9b6bff 44%, #ff5cc8 66%, #c6ff3a 88%, #38e0ff 100%);
   --sc-glow-blue: 0 0 40px rgba(79, 139, 255, 0.18);
 
   /* shape + motion */
@@ -129,8 +129,8 @@ svg {
   max-width: 100%;
 }
 ::selection {
-  background: rgba(79, 139, 255, 0.3);
-  color: #fff;
+  background: rgba(198, 255, 58, 0.32);
+  color: #000;
 }
 
 h1,
@@ -156,9 +156,9 @@ h4 {
   z-index: 0;
   pointer-events: none;
   background:
-    radial-gradient(900px 500px at 50% -10%, rgba(79, 139, 255, 0.13), transparent 60%),
-    radial-gradient(700px 420px at 88% 4%, rgba(255, 92, 200, 0.06), transparent 55%),
-    radial-gradient(600px 500px at 6% 12%, rgba(155, 107, 255, 0.07), transparent 55%);
+    radial-gradient(900px 500px at 50% -10%, rgba(198, 255, 58, 0.12), transparent 60%),
+    radial-gradient(700px 420px at 88% 4%, rgba(198, 255, 58, 0.05), transparent 55%),
+    radial-gradient(600px 500px at 6% 12%, rgba(162, 224, 0, 0.06), transparent 55%);
 }
 .sc-bg-grid {
   position: fixed;
@@ -954,7 +954,7 @@ button:disabled {
   margin-bottom: 18px;
   font-size: 13px;
   font-weight: 600;
-  color: #e3b95f;
+  color: #c6ff3a;
 }
 .reveal-link:hover {
   text-decoration: underline;
@@ -1272,7 +1272,7 @@ button:disabled {
   display: inline-flex;
   width: 132px;
   color: var(--sc-red);
-  filter: drop-shadow(0 8px 26px rgba(238, 28, 46, 0.22));
+  filter: drop-shadow(0 8px 26px rgba(198, 255, 58, 0.22));
   margin-bottom: 4px;
 }
 .inv-empty-art svg { width: 100%; height: auto; }
@@ -1388,8 +1388,8 @@ a, button, [role="button"], input, select, textarea {
     width: 36px;
     height: 2px;
     border-radius: 999px;
-    background: #ee1c2e;
-    box-shadow: 0 0 12px rgba(238, 28, 46, 0.7);
+    background: #c6ff3a;
+    box-shadow: 0 0 12px rgba(198, 255, 58, 0.7);
   }
 
   /* ---------- top nav: compact, notch-safe ---------- */
@@ -1481,7 +1481,7 @@ a, button, [role="button"], input, select, textarea {
   font-weight: 700;
   letter-spacing: 0.34em;
   text-transform: uppercase;
-  color: #ee1c2e;
+  color: #c6ff3a;
   padding: 11px 0 10px;
   border-top: 1px solid rgba(255, 255, 255, 0.12);
 }
@@ -1514,9 +1514,8 @@ a, button, [role="button"], input, select, textarea {
   margin-bottom: 13px;
 }
 .rt-value .rt-cur {
-  /* literal blue — collector.css retints --sc-blue to crimson, but the $ must stay
-     the X-bot-card blue from the brand renders */
-  color: #4f8bff;
+  /* the $ sign carries the brand acid green */
+  color: #c6ff3a;
   margin-right: 1px;
 }
 .rt-line {
@@ -1544,7 +1543,7 @@ a, button, [role="button"], input, select, textarea {
   margin-bottom: 8px;
 }
 .rt-hold a {
-  color: #e3b95f;
+  color: #c6ff3a;
 }
 
 /* ---------- touch devices: replace hover-gated effects with press states ---------- */

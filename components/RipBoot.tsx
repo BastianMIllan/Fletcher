@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from "react";
 // moat). In production this paces to the real backend latency; in the demo it's a tight
 // scripted run, then hands off to the pack-opening cinematic via onDone().
 const STEPS = [
-  "Booting SCALPERS engine",
+  "Booting QUIVER engine",
   "Establishing secure session",
   "Spinning up the vault link",
   "Reserving your pack",
@@ -59,7 +59,7 @@ export default function RipBoot({ onDone, hold = false }: { onDone: () => void; 
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/scalper-logo.png" alt="" className="boot-logo" />
           <span className="boot-title">
-            SCALPERS<span className="boot-sub">ENGINE</span>
+            QUIVER<span className="boot-sub">ENGINE</span>
           </span>
           <span className="boot-pct">{pct}%</span>
         </div>

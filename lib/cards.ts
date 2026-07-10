@@ -38,7 +38,7 @@ const G = {
   psychic: "linear-gradient(150deg,#c77bff,#7b3dff 55%,#3a1d7a)",
   dark: "linear-gradient(150deg,#5a6172,#2a2f3d 55%,#0f1118)",
   gold: "linear-gradient(150deg,#ffd76b,#ffae35 50%,#b5731d)",
-  rainbow: "linear-gradient(150deg,#38e0ff,#9b6bff 40%,#ff5cc8 70%,#ffc24b)",
+  rainbow: "linear-gradient(150deg,#38e0ff,#9b6bff 40%,#ff5cc8 70%,#c6ff3a)",
 };
 
 export const CARD_POOL: Card[] = [

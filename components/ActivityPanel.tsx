@@ -127,7 +127,7 @@ export default function ActivityPanel({
           sold: false,
           label: "Listed for sale",
           sub: name,
-          meta: `Asking ${usd(l.priceUsd)} · live on SCALPERS + Collector Crypt`,
+          meta: `Asking ${usd(l.priceUsd)} · live on QUIVER + Collector Crypt`,
           got: 0,
         },
       ];

@@ -146,7 +146,7 @@ export default function SellConfirm({ card, onClose, onSold }: { card: Card; onC
             marginBottom: 14,
           }}
         >
-          SCALPERS <span style={{ color: "var(--sc-red, #ee1c2e)" }}>·</span> instant sell
+          QUIVER <span style={{ color: "var(--sc-red, #c6ff3a)" }}>·</span> instant sell
         </div>
 
         {step === "quote" && (

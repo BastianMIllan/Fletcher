@@ -146,7 +146,7 @@ export async function postDelist(
   }
 }
 
-/** All live member listings (the marketplace SCALPERS tab + the user's own listed state). */
+/** All live member listings (the marketplace QUIVER tab + the user's own listed state). */
 export async function fetchMemberListings(workerUrl: string): Promise<MemberListing[]> {
   try {
     const r = await fetch(`${workerUrl}/member-listings`, { cache: "no-store" });
@@ -379,7 +379,7 @@ export type RecentOpening = {
   via?: string; // "x" => opened through the X bot
 };
 
-/** The global "Recent Openings" feed — packs ripped on SCALPERS across all users (OURS only,
+/** The global "Recent Openings" feed — packs ripped on QUIVER across all users (OURS only,
  *  never CC's global activity). Best-effort; returns [] if the worker is unreachable. */
 export async function fetchRecentOpenings(workerUrl: string): Promise<RecentOpening[]> {
   try {

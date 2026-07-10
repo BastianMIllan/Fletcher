@@ -3,7 +3,7 @@
 // SCRATCH — the scratcher. Pay a flat $10 USDC for a ticket that plays for the front
 // card of the prize rack: a REAL vaulted slab (~$150 max) escrowed in the PrizeVault
 // before the ticket exists. Chainlink VRF resolves the ticket AFTER payment; the
-// three.js scratch-off (ScratchTicket3D — the SCALPERS logo as the coin, foil over a
+// three.js scratch-off (ScratchTicket3D — the QUIVER logo as the coin, foil over a
 // 3x3 grid) is the reveal theater over that roll: three Pikachu OR three Charizard
 // stickers = the slab is yours, claimable straight from the vault.
 //

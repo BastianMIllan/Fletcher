@@ -7,9 +7,13 @@ export default function Footer() {
       <div className="sc-container">
         <div className="sc-footer-in">
           <Link href="/gacha" className="sc-logo" style={{ fontSize: 16 }}>
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/scalper-logo.png" alt="SCALPERS" className="sc-logo-img" style={{ width: 26, height: 26 }} />
-            SCALPERS
+            <span className="sc-logo-mark" aria-hidden="true" style={{ width: 24, height: 24 }}>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#000" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M6 18L18 6" />
+                <path d="M8.5 6H18V15.5" />
+              </svg>
+            </span>
+            QUIVER
           </Link>
           <span className="sc-spacer" />
           <nav className="sc-footer-links">
@@ -25,25 +29,16 @@ export default function Footer() {
         </div>
         <div className="sc-footer-base">
           <span>Real graded cards. Every pull is backed 1:1 by an authentic PSA or CGC slab held in custody.</span>
-          <span className="sc-footer-fine">© 2026 SCALPERS · 18+ · Not financial advice</span>
+          <span className="sc-footer-fine">© 2026 QUIVER · 18+ · Not financial advice</span>
         </div>
         <div className="sc-footer-legal">
-          <span>
-            <strong>Scalpers Cards LLC</strong> · Wyoming LLC ·{" "}
-            <a
-              href="https://wyobiz.wyo.gov/business/FilingDetails.aspx?eFNum=053169221185076051038216217044162215214181084177"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Filing ID: 2026-002004441 ↗
-            </a>
-          </span>
+          <span>QUIVER is an independent project and is not affiliated with, endorsed by, or sponsored by Robinhood.</span>
           <span>
             Official X:{" "}
-            <a href="https://x.com/scalpers_cards" target="_blank" rel="noopener noreferrer">
-              @scalpers_cards
+            <a href="https://x.com/quivercards" target="_blank" rel="noopener noreferrer">
+              @quivercards
             </a>{" "}
-            · Contact: <a href="mailto:team@scalpers.cards">team@scalpers.cards</a>
+            · Contact: <a href="mailto:team@quiver.cards">team@quiver.cards</a>
           </span>
         </div>
       </div>

@@ -20,7 +20,7 @@ export default function InventoryPage() {
   const [delistTarget, setDelistTarget] = useState<Card | null>(null);
 
   // REAL listed + sold state from the worker's durable listing store, polled every 20s so a
-  // sale (on SCALPERS or CC) removes the card from the SELLER's view within seconds — they
+  // sale (on QUIVER or CC) removes the card from the SELLER's view within seconds — they
   // were paid; the card isn't theirs anymore.
   const [listedMints, setListedMints] = useState<Set<string>>(new Set());
   const [myListings, setMyListings] = useState<MemberListing[]>([]); // full records — the activity feed shows listed/sold events
@@ -193,7 +193,7 @@ export default function InventoryPage() {
                     <rect x="22" y="20" width="34" height="46" rx="4" transform="rotate(-14 39 43)" stroke="currentColor" strokeWidth="2" />
                     <rect x="64" y="20" width="34" height="46" rx="4" transform="rotate(14 81 43)" stroke="currentColor" strokeWidth="2" />
                   </g>
-                  <rect x="43" y="12" width="34" height="48" rx="4.5" fill="rgba(238,28,46,0.06)" stroke="currentColor" strokeWidth="2.2" />
+                  <rect x="43" y="12" width="34" height="48" rx="4.5" fill="rgba(198, 255, 58,0.06)" stroke="currentColor" strokeWidth="2.2" />
                   <rect x="49" y="18" width="22" height="3" rx="1.5" fill="currentColor" opacity="0.7" />
                   <rect x="49" y="27" width="22" height="26" rx="2.5" stroke="currentColor" strokeWidth="1.6" opacity="0.55" />
                   {/* sparkles */}

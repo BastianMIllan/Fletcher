@@ -1,7 +1,7 @@
 // ============================================================
 // Collector Crypt Gacha API client.
 // Gacha host:  https://gacha.collectorcrypt.com  (devnet: dev-gacha.collectorcrypt.com)
-// SCALPERS resells the real public Pokémon machines with a flat fee.
+// QUIVER resells the real public Pokémon machines with a flat fee.
 // Base prices, odds, stock, EV and pack outcomes all come from CC;
 // we add SCALPERS_FEE_USD on top:  user pays = ccBase + $5.
 //

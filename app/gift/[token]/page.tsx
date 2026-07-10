@@ -103,7 +103,7 @@ export default function GiftClaimPage() {
       <img src={art} alt="" className="gift-claim-art" />
       <h1 className="gift-claim-title">Someone sent you a pack</h1>
       <p className="gift-claim-sub">
-        {machine?.name ?? "A SCALPERS pack"} · worth <UsdcLogo size={13} /> {usd(gift.amountUsd ?? 0, 0)}. Open it whenever you want.
+        {machine?.name ?? "A QUIVER pack"} · worth <UsdcLogo size={13} /> {usd(gift.amountUsd ?? 0, 0)}. Open it whenever you want.
         The card is yours, backed 1:1 and vaulted. You pay nothing.
       </p>
       {reservedFor && !done && !reclaimed && (

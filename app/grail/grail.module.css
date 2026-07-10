@@ -66,7 +66,7 @@
   font-weight: 900;
   letter-spacing: 0.34em;
   text-transform: uppercase;
-  color: var(--sc-red, #e84142);
+  color: var(--sc-red, #a2e000);
 }
 .panelTitle {
   margin: 6px 0 14px;
@@ -99,7 +99,7 @@
   transition: border-color 0.15s ease, color 0.15s ease;
 }
 .infoBtn:hover {
-  border-color: var(--sc-red, #e84142);
+  border-color: var(--sc-red, #a2e000);
   color: #fff;
 }
 
@@ -120,7 +120,7 @@
   font-weight: 900;
   letter-spacing: 0.3em;
   text-transform: uppercase;
-  color: var(--sc-red, #e84142);
+  color: var(--sc-red, #a2e000);
 }
 .valueRow {
   display: flex;
@@ -164,9 +164,9 @@
   font-family: var(--font-mono, monospace);
   font-size: 12px;
   font-weight: 800;
-  color: var(--sc-red, #e84142);
-  border: 1px solid rgba(232, 65, 66, 0.55);
-  background: rgba(232, 65, 66, 0.08);
+  color: var(--sc-red, #a2e000);
+  border: 1px solid rgba(198, 255, 58, 0.55);
+  background: rgba(198, 255, 58, 0.08);
   white-space: nowrap;
 }
 
@@ -203,7 +203,7 @@
   gap: 14px;
   padding: 15px 20px;
   border-radius: 12px;
-  border: 1px solid rgba(255, 70, 86, 0.45);
+  border: 1px solid rgba(198, 255, 58, 0.45);
   background: linear-gradient(180deg, #8c1422, #5c0d18);
   color: #fff;
   cursor: pointer;
@@ -275,7 +275,7 @@
 .damageFill {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #e84142, #ff7d6e);
+  background: linear-gradient(90deg, #a2e000, #ff7d6e);
   transition: width 0.6s ease;
 }
 
@@ -366,7 +366,7 @@
   font-size: 13px;
 }
 .infoClose:hover {
-  border-color: var(--sc-red, #e84142);
+  border-color: var(--sc-red, #a2e000);
   color: #fff;
 }
 .infoSteps {

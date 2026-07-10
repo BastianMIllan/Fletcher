@@ -1,44 +1,49 @@
 /* ============================================================
-   COLLECTOR theme — dark navy + gold premium gacha.
+   QUIVER theme — pure black + acid green (Robinhood-chain look).
    Loaded AFTER globals.css; overrides --sc-* tokens and adds the
    capsule / live-drops / featured-pool components.
    Home fills the viewport (centered) and scales on larger screens.
    ============================================================ */
 :root {
-  /* neutral charcoal surfaces (no blue/purple tint) */
-  --sc-bg: #0d0d10;
-  --sc-bg-2: #121216;
-  --sc-surface: #17171c;
-  --sc-surface-solid: #1c1c22;
-  --sc-surface-hi: #232329;
-  --sc-surface-row: #141417;
-  --sc-border: #2a2a32;
-  --sc-border-hi: #3a3a45;
+  /* pure-black surfaces with a faint green-black tint */
+  --sc-bg: #000000;
+  --sc-bg-2: #070807;
+  --sc-surface: #0c0e0b;
+  --sc-surface-solid: #101310;
+  --sc-surface-hi: #171b15;
+  --sc-surface-row: #0d0f0c;
+  --sc-border: #20261c;
+  --sc-border-hi: #2f382a;
 
-  --sc-text: #f3f4f6;
+  --sc-text: #f2f5ef;
   --sc-text-hi: #ffffff;
-  --sc-text-dim: #a9afba;
-  --sc-text-mute: #71767f;
-  --sc-text-faint: #474952;
+  --sc-text-dim: #a7b0a0;
+  --sc-text-mute: #6f776a;
+  --sc-text-faint: #464d42;
 
-  /* Pokémon red is the only accent; old blue/gold vars repurposed -> red */
-  --sc-red: #ee1c2e;
-  --sc-red-deep: #c5101f;
-  --sc-blue: #ee1c2e;
-  --sc-gold: #ee1c2e;
-  --sc-gold-deep: #c5101f;
+  /* acid green is the only accent; old red/blue/gold vars repurposed -> green */
+  --sc-red: #c6ff3a;
+  --sc-red-deep: #a2e000;
+  --sc-blue: #c6ff3a;
+  --sc-gold: #c6ff3a;
+  --sc-gold-deep: #a2e000;
+  /* a true red kept only for genuine loss/negative semantics */
+  --sc-loss: #ff5470;
 
-  /* rarity -> gray · silver · white · red */
-  --r-common: #868c97;
-  --r-uncommon: #b3b8c2;
-  --r-rare: #e7e9ef;
-  --r-epic: #ee1c2e;
+  /* rarity -> gray · silver · white · acid green */
+  --r-common: #868c82;
+  --r-uncommon: #b6bdae;
+  --r-rare: #e9efe3;
+  --r-epic: #c6ff3a;
 
-  --sc-grad: linear-gradient(95deg, #ff3b46 0%, #ee1c2e 55%, #c5101f 100%);
-  --sc-holo: linear-gradient(120deg, #ffffff 0%, #ff6068 28%, #ee1c2e 52%, #c9ccd3 78%, #ffffff 100%);
+  --sc-grad: linear-gradient(95deg, #dbff74 0%, #c6ff3a 55%, #a2e000 100%);
+  --sc-holo: linear-gradient(120deg, #ffffff 0%, #dbff74 28%, #c6ff3a 52%, #eaffb0 78%, #ffffff 100%);
 
   --maxw: 1720px;
 }
+
+/* keep true losses red even though the brand accent is now green */
+.inv-activity-net.is-down { color: var(--sc-loss); }
 
 body {
   background: var(--sc-bg);
@@ -537,10 +542,10 @@ a.cc-link-x {
   cursor: not-allowed;
 }
 .cap-red {
-  --tier: #ff5057;
+  --tier: #b6f24a;
   --tier-edge: #6e2228;
   --tier-glow: transparent;
-  --tier-light: rgba(238, 28, 46, 0.22);
+  --tier-light: rgba(198, 255, 58, 0.22);
 }
 .cap-blue {
   --tier: #eef0f3;
@@ -592,7 +597,7 @@ a.cc-link-x {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: #ee1c2e;
+  background: #c6ff3a;
 }
 
 /* live drops */
@@ -1255,7 +1260,7 @@ a.cc-link-x {
 }
 .cc-amt:focus-within {
   border-color: var(--sc-red);
-  box-shadow: 0 0 0 3px rgba(238, 28, 46, 0.14);
+  box-shadow: 0 0 0 3px rgba(198, 255, 58, 0.14);
 }
 .cc-amt-input {
   flex: 1;
@@ -1607,7 +1612,7 @@ a.cc-link-x {
   white-space: nowrap;
 }
 .gacha-open-turbo {
-  color: #ff5b69;
+  color: #c6ff3a;
   font-size: 10px;
   font-weight: 700;
   letter-spacing: 0.07em;
@@ -1795,7 +1800,7 @@ a.cc-link-x {
 }
 .gift-mode.on {
   border-color: var(--sc-red);
-  background: rgba(238, 28, 46, 0.08);
+  background: rgba(198, 255, 58, 0.08);
   color: #fff;
 }
 .gift-bind-input {
@@ -2162,9 +2167,9 @@ a.cc-link-x {
 .dev-reveal-test button {
   padding: 8px 13px;
   border-radius: 10px;
-  border: 1px dashed rgba(238, 28, 46, 0.55);
+  border: 1px dashed rgba(198, 255, 58, 0.55);
   background: rgba(13, 13, 16, 0.9);
-  color: #ff5b69;
+  color: #c6ff3a;
   font-size: 12px;
   font-weight: 700;
   cursor: pointer;
@@ -2274,7 +2279,7 @@ a.cc-link-x {
 }
 .mkt-offers-badge {
   right: 8px;
-  background: rgba(238, 28, 46, 0.92);
+  background: rgba(198, 255, 58, 0.92);
   color: #fff;
 }
 .mkt-actions {
@@ -2531,7 +2536,7 @@ a.cc-link-x {
   color: #46c66a;
 }
 .off-pct.mid {
-  color: #e0a33a;
+  color: #c6ff3a;
 }
 .off-pct.low {
   color: var(--sc-text-mute);
@@ -3382,8 +3387,8 @@ a.cc-link-x {
 /* ---------- inventory detail: HUD frame + premium panels ---------- */
 .inv-detail-stage,
 .cm-stage {
-  border-color: rgba(238, 28, 46, 0.22);
-  box-shadow: 0 0 36px rgba(238, 28, 46, 0.07), inset 0 0 70px rgba(238, 28, 46, 0.045);
+  border-color: rgba(198, 255, 58, 0.22);
+  box-shadow: 0 0 36px rgba(198, 255, 58, 0.07), inset 0 0 70px rgba(198, 255, 58, 0.045);
 }
 .inv-detail-stage::before,
 .inv-detail-stage::after,
@@ -3445,7 +3450,7 @@ a.cc-link-x {
   left: 22px;
   right: 22px;
   height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(238, 28, 46, 0.5), transparent);
+  background: linear-gradient(90deg, transparent, rgba(198, 255, 58, 0.5), transparent);
   pointer-events: none;
 }
 
@@ -3608,7 +3613,7 @@ a.cc-link-x {
 .doc-side nav { display: flex; flex-direction: column; gap: 2px; }
 .doc-side a { display: block; padding: 7px 12px; border-radius: 8px; border: 1px solid transparent; font-size: 13.5px; color: var(--sc-text-dim); text-decoration: none; transition: color .14s, background .14s, border-color .14s; }
 .doc-side a:hover { color: var(--sc-text-hi); background: var(--sc-surface); }
-.doc-side a.active { color: #fff; background: rgba(238,28,46,.10); border-color: rgba(238,28,46,.28); }
+.doc-side a.active { color: #fff; background: rgba(198, 255, 58,.10); border-color: rgba(198, 255, 58,.28); }
 
 /* right rail (Reference) shares the same grouped-pill design as the left */
 .doc-side-r { /* inherits .doc-side */ }
@@ -3631,7 +3636,7 @@ a.cc-link-x {
 .doc-body p strong, .doc-body li strong { color: var(--sc-text-hi); font-weight: 700; }
 .doc-body em { color: var(--sc-text-hi); font-style: italic; }
 .doc-body p a { color: var(--sc-red); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
-.doc-body p a:hover { color: #ff5563; }
+.doc-body p a:hover { color: #c6ff3a; }
 .doc-inline { font-family: var(--font-mono, monospace); font-size: 0.88em; padding: 1px 6px; border-radius: 5px; background: var(--sc-surface-row); border: 1px solid var(--sc-border); color: var(--sc-text-hi); white-space: nowrap; }
 .doc-list { list-style: none; display: flex; flex-direction: column; gap: 9px; margin: 0 0 14px; padding: 0; }
 .doc-list li { position: relative; padding-left: 22px; font-size: 15px; line-height: 1.6; color: var(--sc-text-dim); }
@@ -3709,8 +3714,8 @@ a.cc-link-x {
 .boot-grid {
   position: absolute; inset: -2px; pointer-events: none; opacity: .45;
   background-image:
-    linear-gradient(rgba(238,28,46,.06) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(238,28,46,.06) 1px, transparent 1px);
+    linear-gradient(rgba(198, 255, 58,.06) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(198, 255, 58,.06) 1px, transparent 1px);
   background-size: 40px 40px;
   -webkit-mask-image: radial-gradient(closest-side at 50% 45%, #000, transparent);
   mask-image: radial-gradient(closest-side at 50% 45%, #000, transparent);
@@ -3720,7 +3725,7 @@ a.cc-link-x {
   border: 1px solid var(--sc-border-hi); border-radius: 16px;
   background: rgba(11,11,15,.86); backdrop-filter: blur(8px);
   padding: 22px 24px 24px;
-  box-shadow: 0 0 70px rgba(238,28,46,.16), inset 0 1px 0 rgba(255,255,255,.03);
+  box-shadow: 0 0 70px rgba(198, 255, 58,.16), inset 0 1px 0 rgba(255,255,255,.03);
 }
 .boot-head {
   display: flex; align-items: center; gap: 10px;
@@ -3742,7 +3747,7 @@ a.cc-link-x {
 .boot-ic { width: 14px; display: inline-grid; place-items: center; flex: none; }
 .boot-spin {
   width: 11px; height: 11px; border-radius: 50%;
-  border: 2px solid rgba(238,28,46,.28); border-top-color: var(--sc-red);
+  border: 2px solid rgba(198, 255, 58,.28); border-top-color: var(--sc-red);
   animation: bootSpin .6s linear infinite;
 }
 .boot-bar { margin-top: 18px; height: 4px; border-radius: 999px; background: rgba(255,255,255,.06); overflow: hidden; }

@@ -3,7 +3,7 @@ import { POOL_BY_RARITY, CARD_POOL } from "./cards";
 import { ripPoints } from "./points";
 
 // ============================================================
-// SCALPERS (Solana) — resell Collector Crypt's real Pokémon gacha
+// QUIVER (Solana) — resell Collector Crypt's real Pokémon gacha
 // machines (source: gacha.collectorcrypt.com/api/machines) at CC's
 // base price, with NO added markup: user pays exactly the CC base.
 //   $25->$25 · $50->$50 · $100->$100 · $250->$250 · $1000->$1000
@@ -100,8 +100,8 @@ export const MACHINES: Machine[] = [
   { ...machine("sealed_80", "Sealed Pokémon Pack", 80, 85, "", "linear-gradient(150deg,#d8c9a8,#8a7a4a 55%,#3a3320)", "#d8c9a8", 256, odds(0.8, 0.15, 0.04, 0.01)), buybackPct: 90 },
   { ...machine("firegrass_100", "Fire & Grass Pack", 100, 112, "🔥", "linear-gradient(150deg,#ff7a3d,#5fe39b)", "#ff7a3d", 612, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
   { ...machine("water_100", "Water Pack", 100, 107, "💧", "linear-gradient(150deg,#38e0ff,#3b6bff)", "#38e0ff", 588, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
-  { ...machine("pokemon_250", "Legendary Pokémon Pack", 250, 262, "👑", "linear-gradient(150deg,#ffc24b,#ff7a3d 55%,#ff5cc8)", "#ffc24b", 326, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
-  { ...machine("pokemon_1000", "Grail Pokémon Pack", 1000, 1015, "💎", "linear-gradient(150deg,#38e0ff,#9b6bff 50%,#ffc24b)", "#38e0ff", 41, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 93 },
+  { ...machine("pokemon_250", "Legendary Pokémon Pack", 250, 262, "👑", "linear-gradient(150deg,#c6ff3a,#ff7a3d 55%,#ff5cc8)", "#c6ff3a", 326, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
+  { ...machine("pokemon_1000", "Grail Pokémon Pack", 1000, 1015, "💎", "linear-gradient(150deg,#38e0ff,#9b6bff 50%,#c6ff3a)", "#38e0ff", 41, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 93 },
   // Mythic — CC's top Pokémon pack ($2,500): grail-tier epics (Base Set Charizard, PSA 10
   // Lugia, CGC 10 Gengar). Public + stocked; numbers refresh live via listMachines().
   { ...machine("pokemon_2500", "Mythic Pokémon Pack", 2500, 2550, "", "linear-gradient(150deg,#ff5cc8,#9b6bff 50%,#38e0ff)", "#ff5cc8", 594, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 93 },

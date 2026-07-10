@@ -382,8 +382,8 @@ export default function InventoryDetail({
                   fontWeight: 800,
                   letterSpacing: 1.4,
                   textTransform: "uppercase",
-                  color: "var(--sc-red, #ee1c2e)",
-                  border: "1px solid rgba(238,28,46,0.38)",
+                  color: "var(--sc-red, #c6ff3a)",
+                  border: "1px solid rgba(198, 255, 58,0.38)",
                   borderRadius: 999,
                   padding: "3px 10px",
                 }}
@@ -402,7 +402,7 @@ export default function InventoryDetail({
             <p className="dim" style={{ fontSize: 12.5, lineHeight: 1.6, margin: "-8px 0 18px" }}>
               Your card also sells on <b style={{ color: "#fff" }}>Collector Crypt&apos;s marketplace</b> — if it fills
               there, CC charges 2% (a ${money(Number(price))} ask pays you ${(Number(price) * 0.98).toFixed(2)}).
-              Sales on SCALPERS pay your <b style={{ color: "#fff" }}>full ask</b>. Either way the USDC lands in this
+              Sales on QUIVER pay your <b style={{ color: "#fff" }}>full ask</b>. Either way the USDC lands in this
               wallet automatically.
             </p>
             <div style={{ display: "flex", gap: 10 }}>

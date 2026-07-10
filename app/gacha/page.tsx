@@ -9,13 +9,13 @@ import PoolGrid from "@/components/PoolGrid";
 import GachaPanel, { type RarityStat, type Opening } from "@/components/GachaPanel";
 import DevRevealTest from "@/components/DevRevealTest";
 
-export const metadata: Metadata = { title: "Gacha · SCALPERS" };
+export const metadata: Metadata = { title: "Gacha · QUIVER" };
 
 const COLORS: Record<string, string> = {
   Common: "#868c97",
   Uncommon: "#b3b8c2",
   Rare: "#e7e9ef",
-  Epic: "#ee1c2e",
+  Epic: "#c6ff3a",
 };
 
 export default async function GachaPage({
@@ -52,7 +52,7 @@ export default async function GachaPage({
     };
   });
 
-  // REAL recent openings — packs ripped on SCALPERS across all users (ours only, never CC's
+  // REAL recent openings — packs ripped on QUIVER across all users (ours only, never CC's
   // global feed). Empty until the first rip; the panel shows a friendly empty state.
   const recent: Opening[] = await fetchRecentOpenings(process.env.NEXT_PUBLIC_WORKER_URL ?? "");
 
