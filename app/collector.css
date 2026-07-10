@@ -66,6 +66,17 @@ body {
   display: block;
   flex: none;
 }
+.sc-logo-wordmark {
+  height: 34px;
+  width: auto;
+  display: block;
+  flex: none;
+}
+@media (max-width: 720px) {
+  .sc-logo-wordmark {
+    height: 27px;
+  }
+}
 /* bigger wordmark next to the bigger logo */
 .sc-logo {
   font-size: 22px;

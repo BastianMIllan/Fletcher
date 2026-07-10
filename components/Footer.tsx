@@ -6,10 +6,9 @@ export default function Footer() {
     <footer className="sc-footer">
       <div className="sc-container">
         <div className="sc-footer-in">
-          <Link href="/gacha" className="sc-logo" style={{ fontSize: 16 }}>
+          <Link href="/gacha" className="sc-logo" aria-label="FLETCHER">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src="/fletcher-logo.png" alt="FLETCHER" className="sc-logo-img" style={{ width: 24, height: 24 }} />
-            FLETCHER
+            <img src="/fletcher-wordmark.png" alt="FLETCHER" className="sc-logo-wordmark" style={{ height: 26 }} />
           </Link>
           <span className="sc-spacer" />
           <nav className="sc-footer-links">

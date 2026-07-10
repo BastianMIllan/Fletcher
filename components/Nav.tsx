@@ -68,10 +68,9 @@ export default function Nav() {
   return (
     <nav className="sc-nav">
       <div className="sc-container sc-nav-in">
-        <Link href="/gacha" className="sc-logo">
+        <Link href="/gacha" className="sc-logo" aria-label="FLETCHER">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/fletcher-logo.png" alt="FLETCHER" className="sc-logo-img" style={{ width: 30, height: 30 }} />
-          FLETCHER
+          <img src="/fletcher-wordmark.png" alt="FLETCHER" className="sc-logo-wordmark" />
         </Link>
         <div className="sc-nav-links">
           {LINKS.map(([href, label]) => (
