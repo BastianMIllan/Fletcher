@@ -1,22 +1,23 @@
-// Real rip flow (NO float): the browser pays USDC into the Intake contract on Base tagged
-// by a sagaId, tells the worker to run the rip, then polls until the mirror is minted.
-// Pure helpers here (no wallet/hooks) — the wagmi payment lives in useRipLive.ts.
+// Real rip flow (NO float): the browser pays USDG into the Intake contract on Robinhood
+// Chain tagged by a sagaId, tells the worker to run the rip, then polls until the mirror is
+// minted. Pure helpers here (no wallet/hooks) — the wagmi payment lives in useRipLive.ts.
 //
 // Activates only when the deploy env is present (see ripLiveConfig). Until then the UI stays
-// gated ("Launching soon").
+// gated ("Launching soon"). NOTE: MirrorCard + Intake must be REDEPLOYED on Robinhood Chain
+// (chainId 4663); the defaults below are placeholders until those addresses exist.
 
-/** MirrorCard (ERC-721) on Base — the contract the user's mirror NFTs live on. */
-export const MIRROR_CARD_ADDRESS = process.env.NEXT_PUBLIC_MIRROR_ADDRESS || "0x11614F24Ac29F0a58D286BeC102026d8D31f8194";
+/** MirrorCard (ERC-721) on Robinhood Chain — the contract the user's mirror NFTs live on. */
+export const MIRROR_CARD_ADDRESS = process.env.NEXT_PUBLIC_MIRROR_ADDRESS || "0x0000000000000000000000000000000000000000";
 
 // PRICING MODEL (no markup, no float): the user pays CC's LIVE pack price + a tiny bridge-fee
-// buffer (a few cents). The buffer guarantees the full pack price survives the fast CCTP bridge
-// (Circle's fee comes OUT of the bridged amount); any leftover dust stays in the treasury and
-// offsets gas. The price is fetched from CC AT RIP TIME — never trusted from the UI grid.
+// buffer (a few cents). The buffer guarantees the full pack price survives the fast Across
+// bridge (Solana USDC <-> Robinhood USDG); any leftover dust stays in the treasury and offsets
+// gas. The price is fetched from CC AT RIP TIME — never trusted from the UI grid.
 
 export type RipLiveConfig = {
   workerUrl: string; // NEXT_PUBLIC_WORKER_URL — the deployed worker host
-  intakeAddress: `0x${string}`; // NEXT_PUBLIC_INTAKE_ADDRESS
-  usdcAddress: `0x${string}`; // Base USDC
+  intakeAddress: `0x${string}`; // NEXT_PUBLIC_INTAKE_ADDRESS (Robinhood Chain deploy)
+  usdcAddress: `0x${string}`; // USDG on Robinhood Chain (the stablecoin users deposit)
   vaultRecipient: string; // NEXT_PUBLIC_VAULT_RECIPIENT — our Solana vault (CC altRecipient)
 };
 
@@ -25,7 +26,8 @@ export function ripLiveConfig(): RipLiveConfig | null {
   const workerUrl = process.env.NEXT_PUBLIC_WORKER_URL;
   const intakeAddress = process.env.NEXT_PUBLIC_INTAKE_ADDRESS as `0x${string}` | undefined;
   const vaultRecipient = process.env.NEXT_PUBLIC_VAULT_RECIPIENT;
-  const usdcAddress = (process.env.NEXT_PUBLIC_USDC_ADDRESS || "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913") as `0x${string}`;
+  // USDG (Global Dollar) on Robinhood Chain — the stablecoin the user pays in.
+  const usdcAddress = (process.env.NEXT_PUBLIC_USDC_ADDRESS || "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168") as `0x${string}`;
   if (!workerUrl || !intakeAddress || !vaultRecipient) return null;
   return { workerUrl, intakeAddress, usdcAddress, vaultRecipient };
 }
@@ -159,7 +161,7 @@ export async function fetchMemberListings(workerUrl: string): Promise<MemberList
 }
 
 // ---------------------------------------------------------------------------
-// MEMBER-BUY — buying a member's resale settles entirely on Base: the real card never moves
+// MEMBER-BUY — buying a member's resale settles entirely on Robinhood Chain: the real card never moves
 // (its CC listing is cancelled), the MIRROR transfers seller -> buyer, and the seller is paid
 // directly from the buyer's deposit. No bridge, no fees — the deposit is the EXACT ask.
 // ---------------------------------------------------------------------------
@@ -249,7 +251,7 @@ export async function fetchUserListings(workerUrl: string, user: `0x${string}`):
 }
 
 // ---------------------------------------------------------------------------
-// OFFERS — escrow-backed bids on CC-listed cards. The user's USDC deposits on Base (the
+// OFFERS — escrow-backed bids on CC-listed cards. The user's USDC deposits on Robinhood Chain (the
 // deposit IS the authorization, like a rip), bridges, and backs the on-chain CC offer.
 // ---------------------------------------------------------------------------
 
@@ -460,7 +462,7 @@ export async function waitForSell(workerUrl: string, id: string): Promise<SellSt
   return { ...last, error: last.error ?? "sell timed out — check your wallet; the payout may still land" };
 }
 
-/** Bridge-fee buffer: the worker burns with maxFee = amount/1000 + 1 (0.1% cap; Circle's actual
+/** Bridge-fee buffer: the worker burns with maxFee = amount/1000 + 1 (0.1% cap; the bridge's actual
  *  fast fee is ~1bp). buffer = ccPrice/999 + 2 guarantees minted-on-Solana >= ccPrice even at
  *  the worst-case fee: 999*buffer >= ccPrice + 1000  =>  buffer >= maxFee(ccPrice + buffer). */
 export function bridgeFeeBuffer(ccBase: bigint): bigint {
@@ -488,7 +490,7 @@ export function genSagaId(): `0x${string}` {
 
 /** Build the RipInput + the exact USDC deposit, from CC's LIVE price (never the UI grid's).
  *  deposit = pack price + bridge-fee buffer (a few cents) — the buffer is what keeps the FULL
- *  pack price intact after Circle's fast-bridge fee. If CC's live price came in ABOVE what the
+ *  pack price intact after the Across fast-bridge fee. If CC's live price came in ABOVE what the
  *  UI displayed, we abort (never charge more than the user saw). */
 export async function buildRip(
   cfg: RipLiveConfig,
@@ -521,7 +523,7 @@ export async function buildRip(
 
 /** Build the RipInput for a MARKETPLACE BUY (a specific CC listing, not a random pack). The
  *  deposit = listing ask + the same few-cent bridge-fee buffer, so the full ask survives the
- *  CCTP fee and lands on Solana to pay the seller. Same no-float shape as buildRip; the worker
+ *  Across fee and lands on Solana to pay the seller. Same no-float shape as buildRip; the worker
  *  branches on `listing` to buy this exact card. */
 export function buildBuy(
   cfg: RipLiveConfig,

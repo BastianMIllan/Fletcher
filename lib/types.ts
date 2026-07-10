@@ -32,7 +32,7 @@ export interface Card {
   acquiredAt?: number; // epoch ms the card entered the collection
   buybackPct?: number; // CC machine's instantBuyback % at rip time (e.g. 85 / 90)
   // Turbo auto-sell: the card was instantly sold back to CC for this many USDC (credited to
-  // the user on Base). Set => the reveal shows the cash-out, and the card is NOT kept in vault.
+  // the user on Robinhood Chain). Set => the reveal shows the cash-out, and the card is NOT kept in vault.
   autoSoldUsd?: number;
   // The Base mirror NFT's tokenId (ERC-721 on MirrorCard) — what the user actually holds.
   mirrorTokenId?: string;

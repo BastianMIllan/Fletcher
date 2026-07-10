@@ -13,7 +13,7 @@
 import { useCallback, useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import { useAccount, usePublicClient, useWriteContract } from "wagmi";
-import { base } from "wagmi/chains";
+import { ROBINHOOD_CHAIN_ID } from "@/lib/chain";
 import { parseEventLogs } from "viem";
 import UsdcLogo from "@/components/UsdcLogo";
 import { getMachine, packArt } from "@/lib/engine";
@@ -55,7 +55,7 @@ const PREVIEW_TIERS: HyperTier[] = [
 
 export default function HyperPackPage() {
   const { address } = useAccount();
-  const publicClient = usePublicClient({ chainId: base.id });
+  const publicClient = usePublicClient({ chainId: ROBINHOOD_CHAIN_ID });
   const { writeContractAsync } = useWriteContract();
 
   const [snap, setSnap] = useState<HyperSnapshot | null>(null);
@@ -161,7 +161,7 @@ export default function HyperPackPage() {
             abi: USDC_ABI,
             functionName: "approve",
             args: [snap.gameAddress, (1n << 256n) - 1n],
-            chainId: base.id,
+            chainId: ROBINHOOD_CHAIN_ID,
           });
           await publicClient.waitForTransactionReceipt({ hash: approveHash });
           for (let i = 0; i < 15 && (await readAllowance()) < cost; i++) {
@@ -176,7 +176,7 @@ export default function HyperPackPage() {
           abi: HYPERPACK_ABI,
           functionName: "enter",
           args: [tier.id],
-          chainId: base.id,
+          chainId: ROBINHOOD_CHAIN_ID,
         });
         const receipt = await publicClient.waitForTransactionReceipt({ hash });
         const placed = parseEventLogs({ abi: HYPERPACK_ABI, logs: receipt.logs, eventName: "EntryPlaced" })[0];
@@ -225,7 +225,7 @@ export default function HyperPackPage() {
         if (/user rejected|user denied|rejected the request/i.test(msg)) return;
         if (/pool refilling/i.test(msg)) setError("This tier's prize pool is refilling — it re-opens as entries build it back up.");
         else if (/daily limit/i.test(msg)) setError("You've hit this tier's daily entry limit. It resets at midnight UTC.");
-        else if (/transfer amount exceeds|insufficient/i.test(msg)) setError("Not enough USDC on Base for this entry.");
+        else if (/transfer amount exceeds|insufficient/i.test(msg)) setError("Not enough USDG on Robinhood Chain for this entry.");
         else if (/paused/i.test(msg)) setError("This tier is paused right now.");
         else setError(msg.slice(0, 200));
       }
@@ -322,7 +322,7 @@ export default function HyperPackPage() {
                   <p>
                     Your pack is ripping automatically — the card lands in your <a href="/inventory">Inventory</a> in
                     about a minute. If fulfillment ever stalls past 24h, the contract lets you withdraw the full pack
-                    cost in USDC yourself.
+                    cost in USDG yourself.
                   </p>
                 </>
               ) : (
@@ -415,12 +415,12 @@ export default function HyperPackPage() {
               <button className={styles.infoClose} aria-label="Close" onClick={() => setShowInfo(false)}>✕</button>
             </div>
             <ol className={styles.infoSteps}>
-              <li>Pick a tier and pay the entry in USDC. The odds you see are frozen onto your ticket on-chain.</li>
+              <li>Pick a tier and pay the entry in USDG. The odds you see are frozen onto your ticket on-chain.</li>
               <li>Before your roll even starts, the contract locks the pack&apos;s <b>full cost</b> from the prize pool. If the pool can&apos;t cover a prize, entries are refused — never the other way around.</li>
               <li>Chainlink VRF rolls your number AFTER payment. Under the threshold = you win the pack. Nobody — us included — can see or steer a roll.</li>
               <li>A win rips the real CC machine automatically with you as the recipient: full pack-opening, real graded card, normal 72h instant-sell window.</li>
-              <li>If a machine runs low on inventory at CC, its tier shows UNAVAILABLE and takes no entries — exactly like the gacha — until it restocks. A win caught by a restock simply waits for it; if the machine stays down, the win pays out in USDC instead.</li>
-              <li>If we ever fail to deliver within 24h, the contract lets you withdraw the locked pack cost in USDC yourself. A won prize cannot be stranded.</li>
+              <li>If a machine runs low on inventory at CC, its tier shows UNAVAILABLE and takes no entries — exactly like the gacha — until it restocks. A win caught by a restock simply waits for it; if the machine stays down, the win pays out in USDG instead.</li>
+              <li>If we ever fail to deliver within 24h, the contract lets you withdraw the locked pack cost in USDG yourself. A won prize cannot be stranded.</li>
             </ol>
             <div className={styles.oddsTable}>
               {tiers.map((t) => (
@@ -454,7 +454,7 @@ export default function HyperPackPage() {
             )}
 
             <p className={styles.legal}>
-              Odds, entries, prize locks, and randomness are enforced and verifiable on-chain (HyperPack on Base,
+              Odds, entries, prize locks, and randomness are enforced and verifiable on-chain (HyperPack on Robinhood Chain,
               Chainlink VRF v2.5). Losing tickets receive nothing. Pack contents follow the machine&apos;s posted CC
               odds. 18+ only. Void where prohibited; a free-entry route is available where required. Play responsibly.
             </p>

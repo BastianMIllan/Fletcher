@@ -1,14 +1,14 @@
 "use client";
 
-// Reads the connected wallet's REAL USDC balance on Base (6-decimals ERC-20),
-// so the app can show the user's actual on-chain balance on connect instead of a
-// hardcoded mock. Read-only: the gacha demo economy still spends locally.
+// Reads the connected wallet's REAL USDG balance on Robinhood Chain (6-decimals
+// ERC-20), so the app can show the user's actual on-chain balance on connect instead
+// of a hardcoded mock. Read-only: the gacha demo economy still spends locally.
 
 import { useAccount, useReadContract } from "wagmi";
-import { base } from "wagmi/chains";
+import { ROBINHOOD_CHAIN_ID, ROBINHOOD_USDG } from "@/lib/chain";
 
-/** Native USDC on Base. */
-export const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913" as const;
+/** USDG (Global Dollar) on Robinhood Chain — 6 decimals. */
+export const USDG = ROBINHOOD_USDG;
 
 const ERC20_BALANCE_ABI = [
   {
@@ -23,7 +23,7 @@ const ERC20_BALANCE_ABI = [
 export type WalletUsdc = {
   address?: `0x${string}`;
   isConnected: boolean;
-  /** USDC balance in whole dollars (undefined until loaded). */
+  /** USDG balance in whole dollars (undefined until loaded). */
   usdc?: number;
   isLoading: boolean;
 };
@@ -31,11 +31,11 @@ export type WalletUsdc = {
 export function useWalletUsdc(): WalletUsdc {
   const { address, isConnected } = useAccount();
   const { data, isLoading } = useReadContract({
-    address: BASE_USDC,
+    address: USDG,
     abi: ERC20_BALANCE_ABI,
     functionName: "balanceOf",
     args: address ? [address] : undefined,
-    chainId: base.id,
+    chainId: ROBINHOOD_CHAIN_ID,
     query: { enabled: !!address },
   });
   const usdc = typeof data === "bigint" ? Number(data) / 1_000_000 : undefined;

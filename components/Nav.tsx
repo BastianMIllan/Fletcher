@@ -100,7 +100,7 @@ export default function Nav() {
         </a>
         <GiftBell />
         {mounted && walletConnected && (
-          <span className="cc-balance" title="Your Base USDC balance">
+          <span className="cc-balance" title="Your Robinhood USDG balance">
             <UsdcLogo size={16} />
             {usd(user.balanceUsdc, 2)}
           </span>

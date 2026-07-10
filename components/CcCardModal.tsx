@@ -212,7 +212,7 @@ export default function CcCardModal({
       ["Mint", listing.mint ? shortId(listing.mint, 5) : undefined],
       ["Blockchain", d.blockchain ?? "Solana"],
       ["Status", d.status],
-      ["Listed on", isOurs ? "QUIVER (Base)" : "Collector Crypt"],
+      ["Listed on", isOurs ? "QUIVER (Robinhood Chain)" : "Collector Crypt"],
       ["Escrow", d.marketplace === "ME" ? "Magic Eden (M2)" : d.marketplace],
       ["Owner", d.ownerName],
       ["Owner wallet", d.ownerWallet ? shortId(d.ownerWallet, 4) : undefined],
@@ -389,7 +389,7 @@ export default function CcCardModal({
                 <p className="cc-note" style={{ color: "var(--sc-red)" }}>{buyErr ?? offerErr}</p>
               ) : bought ? (
                 <p className="cc-note cc-note-ok">
-                  ✓ Bought — the real card is vaulted on Solana and your mirror is minted on Base. It’s
+                  ✓ Bought — the real card is vaulted on Solana and your mirror is minted on Robinhood Chain. It’s
                   in your inventory now.
                 </p>
               ) : placed ? (
@@ -400,14 +400,14 @@ export default function CcCardModal({
                 </p>
               ) : MARKET_LIVE ? (
                 <p className="cc-note">
-                  You pay in USDC on Base; the real card is bought + vaulted on Solana and your mirror is
-                  minted on Base. Funds can take ~2 minutes. QUIVER fronts nothing — your payment funds
+                  You pay in USDG on Robinhood Chain; the real card is bought + vaulted on Solana and your mirror is
+                  minted on Robinhood Chain. Funds can take ~2 minutes. QUIVER fronts nothing — your payment funds
                   the purchase.
                 </p>
               ) : (
                 <p className="cc-note">
-                  Browsing is live. Buying any card with USDC — paid on Base, the real card vaulted on
-                  Solana, your mirror minted on Base — is coming soon. QUIVER fronts nothing; your
+                  Browsing is live. Buying any card with USDG — paid on Robinhood Chain, the real card vaulted on
+                  Solana, your mirror minted on Robinhood Chain — is coming soon. QUIVER fronts nothing; your
                   payment funds the purchase.
                 </p>
               )}

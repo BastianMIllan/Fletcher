@@ -4,11 +4,12 @@ import "@rainbow-me/rainbowkit/styles.css";
 import { useState, type ReactNode } from "react";
 import { RainbowKitProvider, darkTheme, getDefaultConfig } from "@rainbow-me/rainbowkit";
 import { WagmiProvider, createConfig, http, fallback } from "wagmi";
-import { base } from "wagmi/chains";
 import { injected, coinbaseWallet } from "wagmi/connectors";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { robinhoodChain } from "@/lib/chain";
 
-// Base is the chain users pay USDC on. Connection:
+// Robinhood Chain (chainId 4663, ETH gas) is the chain users pay USDG on.
+// Connection:
 //   - With NEXT_PUBLIC_WC_PROJECT_ID set (a free WalletConnect/Reown projectId),
 //     getDefaultConfig wires WalletConnect + injected + Coinbase + the popular
 //     wallet list. This is what makes MOBILE work: on a phone browser there is no
@@ -17,31 +18,26 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 //   - Without it, we fall back to injected + Coinbase only (desktop / in-app
 //     browsers), so dev and builds still work before the id is provisioned.
 //
-// READS: a FALLBACK list of public Base RPCs — the bare default (mainnet.base.org alone)
-// rate-limits under real traffic ("over rate limit" on allowance/balance reads); with a
-// fallback, a throttled endpoint just hands off to the next. NEXT_PUBLIC_BASE_RPC (an
-// optional paid, domain-restricted endpoint) goes first when configured.
+// READS: NEXT_PUBLIC_ROBINHOOD_RPC (an Alchemy/QuickNode key-gated endpoint) first when
+// set, then the public rate-limited RPC as a fallback.
 const RPCS = [
-  process.env.NEXT_PUBLIC_BASE_RPC,
-  "https://base-rpc.publicnode.com",
-  "https://base.llamarpc.com",
-  "https://1rpc.io/base",
-  "https://mainnet.base.org",
+  process.env.NEXT_PUBLIC_ROBINHOOD_RPC,
+  "https://rpc.mainnet.chain.robinhood.com",
 ].filter((u): u is string => !!u);
 
 const WC_PROJECT_ID = process.env.NEXT_PUBLIC_WC_PROJECT_ID;
-const transports = { [base.id]: fallback(RPCS.map((u) => http(u, { batch: true }))) };
+const transports = { [robinhoodChain.id]: fallback(RPCS.map((u) => http(u, { batch: true }))) };
 
 const wagmiConfig = WC_PROJECT_ID
   ? getDefaultConfig({
       appName: "QUIVER",
       projectId: WC_PROJECT_ID,
-      chains: [base],
+      chains: [robinhoodChain],
       transports,
       ssr: true,
     })
   : createConfig({
-      chains: [base],
+      chains: [robinhoodChain],
       connectors: [injected(), coinbaseWallet({ appName: "QUIVER" })],
       transports,
       ssr: true,

@@ -5,7 +5,7 @@
 //   -> { total, totalPages, cardsQtyByCategory, filterNFtCard:[ {itemName, frontImage,
 //        gradingCompany, gradeNum, insuredValue, price, currency, nftAddress, category} ] }
 //
-// We surface these in OUR marketplace so a Base user can buy any CC card with USDC and get
+// We surface these in OUR marketplace so a Robinhood Chain user can buy any CC card with USDG and get
 // the mirror — same wrap flow as a rip, just a chosen card. `price`/`currency` is the real
 // ask; QUIVER adds NO fee (FEE_PCT=0 below — the buyer pays exactly the ask).
 // ============================================================

@@ -9,7 +9,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useAccount, usePublicClient, useWriteContract } from "wagmi";
-import { base } from "wagmi/chains";
+import { ROBINHOOD_CHAIN_ID } from "@/lib/chain";
 import UsdcLogo from "@/components/UsdcLogo";
 import GrailWinOverlay from "@/components/GrailWinOverlay";
 import {
@@ -51,7 +51,7 @@ const DEMO = {
 
 export default function GrailPage() {
   const { address } = useAccount();
-  const publicClient = usePublicClient({ chainId: base.id });
+  const publicClient = usePublicClient({ chainId: ROBINHOOD_CHAIN_ID });
   const { writeContractAsync } = useWriteContract();
 
   const [snap, setSnap] = useState<GrailSnapshot | null>(null);
@@ -189,7 +189,7 @@ export default function GrailPage() {
           abi: SCALPERS_TOKEN_ABI,
           functionName: "approve",
           args: [snap.gameAddress, (1n << 256n) - 1n],
-          chainId: base.id,
+          chainId: ROBINHOOD_CHAIN_ID,
         });
         await publicClient.waitForTransactionReceipt({ hash: approveHash });
         // stale-node guard (same as the USDC rail): wait until the allowance reflects
@@ -205,7 +205,7 @@ export default function GrailPage() {
         abi: GRAIL_GAME_ABI,
         functionName: "hit",
         args: [BigInt(game.id)],
-        chainId: base.id,
+        chainId: ROBINHOOD_CHAIN_ID,
       });
       await publicClient.waitForTransactionReceipt({ hash });
       setFlashKey((k) => k + 1);
@@ -233,7 +233,7 @@ export default function GrailPage() {
         abi: GRAIL_GAME_ABI,
         functionName: "claimPrize",
         args: [BigInt(game.id)],
-        chainId: base.id,
+        chainId: ROBINHOOD_CHAIN_ID,
       });
       await publicClient.waitForTransactionReceipt({ hash });
       setPhase("idle");
@@ -515,7 +515,7 @@ export default function GrailPage() {
             )}
 
             <p className={styles.legal}>
-              Odds, hit costs, entries, and randomness are enforced and verifiable on-chain (GrailBreak on Base);
+              Odds, hit costs, entries, and randomness are enforced and verifiable on-chain (GrailBreak on Robinhood Chain);
               the prize is escrowed in the PrizeVault contract before a round opens and cannot be withdrawn by
               anyone after the first hit. Burned $SCALPERS is destroyed, not collected. 18+ only. Void where
               prohibited; a free-entry route is available where required. Play responsibly.

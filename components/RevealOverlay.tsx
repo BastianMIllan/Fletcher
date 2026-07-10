@@ -269,8 +269,8 @@ export default function RevealOverlay() {
             </div>
             <div className="rt-line">
               {card.autoSoldUsd
-                ? `Instantly sold · ${usd(card.autoSoldUsd, 2)} paid in USDC`
-                : `Instant buyback ${usd(sellUsd, 2)} · ${ripMachine?.buybackPct ?? 85}% · paid in USDC`}
+                ? `Instantly sold · ${usd(card.autoSoldUsd, 2)} paid in USDG`
+                : `Instant buyback ${usd(sellUsd, 2)} · ${ripMachine?.buybackPct ?? 85}% · paid in USDG`}
             </div>
             {!card.autoSoldUsd && (
               <div className="rt-hold">
@@ -307,7 +307,7 @@ export default function RevealOverlay() {
               <>
                 <div className="rf">
                   <dt>You hold</dt>
-                  <dd>Base · Mirror NFT</dd>
+                  <dd>Robinhood · Mirror NFT</dd>
                 </div>
                 <div className="rf">
                   <dt>Backed by</dt>
@@ -329,7 +329,7 @@ export default function RevealOverlay() {
 
           {card.autoSoldUsd ? (
             // TURBO auto-sell outcome: this card was instantly sold back to CC; the user is paid
-            // the exact buyback in USDC, credited to their balance shortly after settlement.
+            // the exact buyback in USDG, credited to their balance shortly after settlement.
             <div className="reveal-actions" style={{ flexDirection: "column", alignItems: "stretch", gap: 10 }}>
               <div
                 style={{
@@ -352,7 +352,7 @@ export default function RevealOverlay() {
                   Instantly sold
                 </div>
                 <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55, color: "#c7ccd6" }}>
-                  Sold back to Collector Crypt — <b style={{ color: "#fff" }}>{usd(card.autoSoldUsd)}</b> in USDC lands in
+                  Sold back to Collector Crypt — <b style={{ color: "#fff" }}>{usd(card.autoSoldUsd)}</b> in USDG lands in
                   your balance in about a minute.
                 </p>
               </div>

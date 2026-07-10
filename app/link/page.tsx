@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useAccount, usePublicClient, useSignMessage, useWriteContract } from "wagmi";
-import { base } from "wagmi/chains";
+import { ROBINHOOD_CHAIN_ID } from "@/lib/chain";
 import { ripLiveConfig, ERC20_APPROVE_ABI } from "@/lib/rip-live";
 
 const XBOT_INTAKE = (process.env.NEXT_PUBLIC_XBOT_INTAKE_ADDR ?? "") as `0x${string}`;
@@ -33,7 +33,7 @@ const ERC721_APPROVAL_ABI = [
 
 export default function LinkPage() {
   const { address } = useAccount();
-  const publicClient = usePublicClient({ chainId: base.id });
+  const publicClient = usePublicClient({ chainId: ROBINHOOD_CHAIN_ID });
   const { signMessageAsync } = useSignMessage();
   const { writeContractAsync } = useWriteContract();
   const cfg = ripLiveConfig();
@@ -154,7 +154,7 @@ export default function LinkPage() {
         abi: ERC20_APPROVE_ABI,
         functionName: "approve",
         args: [XBOT_INTAKE, amount],
-        chainId: base.id,
+        chainId: ROBINHOOD_CHAIN_ID,
       });
       await publicClient.waitForTransactionReceipt({ hash });
       await refresh();
@@ -179,7 +179,7 @@ export default function LinkPage() {
         abi: ERC721_APPROVAL_ABI,
         functionName: "setApprovalForAll",
         args: [operator, true],
-        chainId: base.id,
+        chainId: ROBINHOOD_CHAIN_ID,
       });
       await publicClient.waitForTransactionReceipt({ hash });
       await refresh();

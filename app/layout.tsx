@@ -32,12 +32,12 @@ const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono", displ
 export const metadata: Metadata = {
   title: "QUIVER — Rip packs, win real graded cards",
   description:
-    "Open digital packs and win authentic PSA & CGC graded cards, each one backed 1:1 by the real slab held in the vault. Pay in USDC, hold your card as an NFT, or instant-sell it back for cash in minutes.",
+    "Open digital packs and win authentic PSA & CGC graded cards, each one backed 1:1 by the real slab held in the vault. Pay in USDG, hold your card as an NFT, or instant-sell it back for cash in minutes.",
   metadataBase: new URL("https://quiver.cards"),
   openGraph: {
     title: "QUIVER — Rip packs, win real graded cards",
     description:
-      "Win authentic PSA & CGC graded cards, backed 1:1 by the real slab. Pay in USDC, keep it or instant-sell back for cash.",
+      "Win authentic PSA & CGC graded cards, backed 1:1 by the real slab. Pay in USDG, keep it or instant-sell back for cash.",
     url: "/",
     siteName: "QUIVER",
     type: "website",
@@ -47,7 +47,7 @@ export const metadata: Metadata = {
     card: "summary_large_image",
     title: "QUIVER — Rip packs, win real graded cards",
     description:
-      "Win authentic PSA & CGC graded cards, backed 1:1 by the real slab. Pay in USDC, keep it or instant-sell back for cash.",
+      "Win authentic PSA & CGC graded cards, backed 1:1 by the real slab. Pay in USDG, keep it or instant-sell back for cash.",
     images: ["/og.png"],
   },
   /* installed-to-home-screen behavior (iOS reads these, Android reads the manifest) */

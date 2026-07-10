@@ -1,6 +1,6 @@
 // Grail Break frontend glue: the worker's /grail snapshot + the two on-chain calls the
 // user makes from their own wallet (approve $SCALPERS, hit the glass / claim the prize).
-// The game state itself lives on Base (GrailBreak.sol); the worker just serves a cached
+// The game state itself lives on Robinhood Chain (GrailBreak.sol); the worker just serves a cached
 // read model — see wrapper/src/grail.ts.
 
 export type GrailGame = {

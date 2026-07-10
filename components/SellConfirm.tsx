@@ -60,7 +60,7 @@ function SettlementTerminal() {
 }
 
 // Instant-sell confirmation: fetches CC's LIVE quote, asks for explicit confirmation, then
-// drives the real sale (escrow -> buyback -> USDC payout on Base) with honest status copy.
+// drives the real sale (escrow -> buyback -> USDG payout on Robinhood Chain) with honest status copy.
 export default function SellConfirm({ card, onClose, onSold }: { card: Card; onClose: () => void; onSold: () => void }) {
   const { sellLive } = useScalpers();
   const [step, setStep] = useState<Step>("quote");
@@ -178,7 +178,7 @@ export default function SellConfirm({ card, onClose, onSold }: { card: Card; onC
             </div>
             <p className="dim" style={{ fontSize: 13, lineHeight: 1.6, margin: "10px 0 18px" }}>
               The sale is final — your mirror returns to the vault and the card is sold back at the instant-buyback
-              rate. USDC is paid to your wallet on Base, usually within <b style={{ color: "#fff" }}>~2 minutes</b>.
+              rate. USDG is paid to your wallet on Robinhood Chain, usually within <b style={{ color: "#fff" }}>~2 minutes</b>.
             </p>
             <div style={{ display: "flex", gap: 10 }}>
               <button

@@ -7,7 +7,7 @@ import type { Card, GradeCompany, PackResult, Rarity } from "@/lib/types";
 // A rip = a real, weighted pull from THIS machine's live Collector Crypt pool.
 // (CC is keyless.) This is the seam for the on-chain settlement: once the Solana
 // treasury is funded we swap the pool-pick for CC generatePack→submit→openPack,
-// and the rest of the flow — mirror mint on Base, instant-sell — wraps around it.
+// and the rest of the flow — mirror mint on Robinhood Chain, instant-sell — wraps around it.
 export const dynamic = "force-dynamic";
 
 function randHex(n: number): string {

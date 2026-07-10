@@ -15,7 +15,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useAccount, usePublicClient, useWriteContract } from "wagmi";
-import { base } from "wagmi/chains";
+import { ROBINHOOD_CHAIN_ID } from "@/lib/chain";
 import { parseEventLogs } from "viem";
 import UsdcLogo from "@/components/UsdcLogo";
 import { fetchPrizeMeta, metaTrait, type PrizeMeta } from "@/lib/grail";
@@ -48,7 +48,7 @@ const DEMO = { name: "2023 #199 Charizard ex Special Art", valueUsd: 150, grade:
 
 export default function ScratchPage() {
   const { address } = useAccount();
-  const publicClient = usePublicClient({ chainId: base.id });
+  const publicClient = usePublicClient({ chainId: ROBINHOOD_CHAIN_ID });
   const { writeContractAsync } = useWriteContract();
 
   const [snap, setSnap] = useState<SlabzSnapshot | null>(null);
@@ -159,7 +159,7 @@ export default function ScratchPage() {
           abi: USDC_ABI,
           functionName: "approve",
           args: [snap.gameAddress, (1n << 256n) - 1n],
-          chainId: base.id,
+          chainId: ROBINHOOD_CHAIN_ID,
         });
         await publicClient.waitForTransactionReceipt({ hash: approveHash });
         for (let i = 0; i < 15 && (await readAllowance()) < cost; i++) {
@@ -173,7 +173,7 @@ export default function ScratchPage() {
         address: snap.gameAddress,
         abi: SLABZ_ABI,
         functionName: "buyTicket",
-        chainId: base.id,
+        chainId: ROBINHOOD_CHAIN_ID,
       });
       const receipt = await publicClient.waitForTransactionReceipt({ hash });
       const bought = parseEventLogs({ abi: SLABZ_ABI, logs: receipt.logs, eventName: "TicketBought" })[0];
@@ -219,7 +219,7 @@ export default function ScratchPage() {
       if (/user rejected|user denied|rejected the request/i.test(msg)) return;
       if (/rack empty/i.test(msg)) setError("The rack is empty — new slabs are being vaulted. Check back soon.");
       else if (/daily limit/i.test(msg)) setError("You've hit the daily ticket limit. It resets at midnight UTC.");
-      else if (/transfer amount exceeds|insufficient/i.test(msg)) setError("Not enough USDC on Base for a ticket.");
+      else if (/transfer amount exceeds|insufficient/i.test(msg)) setError("Not enough USDG on Robinhood Chain for a ticket.");
       else if (/paused/i.test(msg)) setError("Scratch is paused right now.");
       else setError(msg.slice(0, 200));
     }
@@ -236,7 +236,7 @@ export default function ScratchPage() {
         abi: SLABZ_ABI,
         functionName: "claimPrize",
         args: [BigInt(liveTicket.id)],
-        chainId: base.id,
+        chainId: ROBINHOOD_CHAIN_ID,
       });
       await publicClient.waitForTransactionReceipt({ hash });
       setPhase("idle");
@@ -443,7 +443,7 @@ export default function ScratchPage() {
               <li>Every ticket plays for the front card of the rack — a REAL vaulted slab, escrowed in the PrizeVault contract <b>before</b> your ticket exists.</li>
               <li>Pay {usdcWhole(show.ticketPriceUsdc)} USDC. The card, its value and your odds are frozen onto your ticket on-chain — a re-stock never moves a live ticket.</li>
               <li>Chainlink VRF rolls your number AFTER payment. The scratch grid is the reveal: three matching stickers — Pikachu or Charizard — means the roll won. Nobody — us included — can see or steer a roll.</li>
-              <li>Win and you claim the mirror card straight from the vault: hold it, sell it, or redeem the real slab. No fulfillment step — the card was already on Base, in escrow.</li>
+              <li>Win and you claim the mirror card straight from the vault: hold it, sell it, or redeem the real slab. No fulfillment step — the card was already on Robinhood Chain, in escrow.</li>
               <li>Miss and the card goes back to the front of the rack for the next ticket.</li>
               <li>If the rack is empty, tickets are refused — never the other way around.</li>
             </ol>
@@ -476,7 +476,7 @@ export default function ScratchPage() {
 
             <p className={styles.legal}>
               Odds, ticket prices, prize escrow, and randomness are enforced and verifiable on-chain (the SCRATCH
-              game contract on Base, Chainlink VRF v2.5; prizes escrowed in PrizeVault before sale). The scratch surface is a reveal of
+              game contract on Robinhood Chain, Chainlink VRF v2.5; prizes escrowed in PrizeVault before sale). The scratch surface is a reveal of
               an already-resolved roll — losing tickets receive nothing. 18+ only. Void where prohibited; a free-entry
               route is available where required. Play responsibly.
             </p>

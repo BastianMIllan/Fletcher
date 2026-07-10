@@ -51,9 +51,9 @@ export default function TermsPage() {
 
       <Section title="What QUIVER is">
         <p className="dim" style={p}>
-          QUIVER is a non-custodial liquidity layer for Collector Crypt on Base. Packs are Collector Crypt gacha
+          QUIVER is a non-custodial liquidity layer for Collector Crypt on Robinhood Chain. Packs are Collector Crypt gacha
           machines; cards are authentic graded slabs held in Collector Crypt&apos;s insured vault and tokenized
-          one-to-one. QUIVER routes your orders and mints a mirror NFT on Base — it charges no platform fee and no
+          one-to-one. QUIVER routes your orders and mints a mirror NFT on Robinhood Chain — it charges no platform fee and no
           markup: you pay Collector Crypt&apos;s exact live price plus the network&apos;s own bridge cost (a few
           cents). The custody model, settlement design, and the contracts enforcing them are documented on the{" "}
           <a href="/docs" style={{ color: "var(--sc-red, #c6ff3a)" }}>Docs page</a>.
@@ -122,7 +122,7 @@ export default function TermsPage() {
       <Section title="Disclaimers">
         <p className="dim" style={p}>
           The service is provided as-is, without warranties. QUIVER depends on third parties it does not control —
-          Collector Crypt&apos;s machines, marketplace and vault, the X platform, Circle&apos;s CCTP, Wormhole, and
+          Collector Crypt&apos;s machines, marketplace and vault, the X platform, the Across bridge, and
           public blockchain networks — and an outage or change on their side can delay or interrupt features. To the
           maximum extent permitted by law, QUIVER&apos; liability is limited to the amount you paid for the
           transaction giving rise to the claim. Blockchain transactions are irreversible; review every order before

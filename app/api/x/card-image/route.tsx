@@ -56,7 +56,7 @@ export async function GET(req: Request): Promise<Response> {
   if (soldUsd) {
     fields.push(["Sold for", `$${Number(soldUsd).toLocaleString()} USDC`, false]);
   } else {
-    fields.push(["You hold", "Base · Mirror NFT", false], ["Backed by", "Collector Crypt Vault", false]);
+    fields.push(["You hold", "Robinhood · Mirror NFT", false], ["Backed by", "Collector Crypt Vault", false]);
     if (token) fields.push(["Base token", `#${token}`, true]);
   }
 

@@ -1,12 +1,12 @@
 "use client";
 
-// The real rip, driven from the browser: approve + deposit USDC on Base (tagged by a sagaId),
+// The real rip, driven from the browser: approve + deposit USDG on Robinhood Chain (tagged by a sagaId),
 // tell the worker, then poll until the mirror is minted. Activates only when the deploy env is
 // present (ripLiveConfig != null); otherwise the UI stays gated.
 
 import { useCallback } from "react";
 import { useAccount, usePublicClient, useWriteContract } from "wagmi";
-import { base } from "wagmi/chains";
+import { ROBINHOOD_CHAIN_ID } from "@/lib/chain";
 import {
   ripLiveConfig,
   buildRip,
@@ -43,7 +43,7 @@ export type BuyListingArg = {
 
 export function useRipLive() {
   const { address } = useAccount();
-  const publicClient = usePublicClient({ chainId: base.id });
+  const publicClient = usePublicClient({ chainId: ROBINHOOD_CHAIN_ID });
   const { writeContractAsync } = useWriteContract();
 
   const ready = !!ripLiveConfig() && !!address;
@@ -57,7 +57,7 @@ export function useRipLive() {
       const cfg = ripLiveConfig();
       if (!cfg) throw new Error("rip-live not configured (deploy addresses missing)");
       if (!address) throw new Error("connect your wallet");
-      if (!publicClient) throw new Error("no Base RPC client");
+      if (!publicClient) throw new Error("no Robinhood RPC client");
 
       // 0) PRE-RIP AVAILABILITY GATE: catch a low/empty machine BEFORE any wallet interaction,
       // so the user never deposits into a pack CC can't fulfill. (CC stock fluctuates by the
@@ -94,7 +94,7 @@ export function useRipLive() {
           abi: ERC20_APPROVE_ABI,
           functionName: "approve",
           args: [cfg.intakeAddress, (1n << 256n) - 1n],
-          chainId: base.id,
+          chainId: ROBINHOOD_CHAIN_ID,
         });
         await publicClient.waitForTransactionReceipt({ hash: approveHash });
         // Load-balanced RPCs can serve a node that hasn't seen the approve yet (it spuriously
@@ -116,7 +116,7 @@ export function useRipLive() {
             abi: INTAKE_DEPOSIT_ABI,
             functionName: "deposit",
             args: [input.id, depositBase],
-            chainId: base.id,
+            chainId: ROBINHOOD_CHAIN_ID,
           });
         } catch (e) {
           lastErr = e;
@@ -149,7 +149,7 @@ export function useRipLive() {
     const cfg = ripLiveConfig();
     if (!cfg) throw new Error("rip-live not configured");
     if (!address) throw new Error("connect your wallet");
-    if (!publicClient) throw new Error("no Base RPC client");
+    if (!publicClient) throw new Error("no Robinhood RPC client");
     // The approval target comes from the worker: the SettlementDesk — a VERIFIED CONTRACT
     // whose code constrains what it can do (never a raw EOA, which wallet-security tools
     // rightly flag as a drainer pattern).
@@ -177,7 +177,7 @@ export function useRipLive() {
       abi: ERC721_APPROVAL_ABI,
       functionName: "setApprovalForAll",
       args: [operator, true],
-      chainId: base.id,
+      chainId: ROBINHOOD_CHAIN_ID,
     });
     await publicClient.waitForTransactionReceipt({ hash });
     // Stale-node guard (same as the USDC allowance poll): wait until the approval reflects.
@@ -186,7 +186,7 @@ export function useRipLive() {
     }
   }, [address, publicClient, writeContractAsync]);
 
-  // MARKETPLACE BUY — same no-float rail as a rip (approve + deposit on Base → worker bridges →
+  // MARKETPLACE BUY — same no-float rail as a rip (approve + deposit on Robinhood Chain → worker bridges →
   // CC /marketplace/buy → mirror mint), but for a SPECIFIC card. Deliberately mirrors ripLive's
   // approve/deposit/poll; ripLive is left untouched (it's a proven money path).
   const buyLive = useCallback(
@@ -194,7 +194,7 @@ export function useRipLive() {
       const cfg = ripLiveConfig();
       if (!cfg) throw new Error("rip-live not configured (deploy addresses missing)");
       if (!address) throw new Error("connect your wallet");
-      if (!publicClient) throw new Error("no Base RPC client");
+      if (!publicClient) throw new Error("no Robinhood RPC client");
 
       const { input, depositBase } = buildBuy(cfg, listing, address);
 
@@ -216,7 +216,7 @@ export function useRipLive() {
           abi: ERC20_APPROVE_ABI,
           functionName: "approve",
           args: [cfg.intakeAddress, (1n << 256n) - 1n],
-          chainId: base.id,
+          chainId: ROBINHOOD_CHAIN_ID,
         });
         await publicClient.waitForTransactionReceipt({ hash: approveHash });
         for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) {
@@ -235,7 +235,7 @@ export function useRipLive() {
             abi: INTAKE_DEPOSIT_ABI,
             functionName: "deposit",
             args: [input.id, depositBase],
-            chainId: base.id,
+            chainId: ROBINHOOD_CHAIN_ID,
           });
         } catch (e) {
           lastErr = e;
@@ -269,7 +269,7 @@ export function useRipLive() {
       const cfg = ripLiveConfig();
       if (!cfg) throw new Error("rip-live not configured (deploy addresses missing)");
       if (!address) throw new Error("connect your wallet");
-      if (!publicClient) throw new Error("no Base RPC client");
+      if (!publicClient) throw new Error("no Robinhood RPC client");
 
       const { input, depositBase } = buildOffer(cfg, listing, bidUsd, address);
       await postOffer(cfg.workerUrl, input); // arm the watcher BEFORE the deposit lands
@@ -288,7 +288,7 @@ export function useRipLive() {
           abi: ERC20_APPROVE_ABI,
           functionName: "approve",
           args: [cfg.intakeAddress, (1n << 256n) - 1n],
-          chainId: base.id,
+          chainId: ROBINHOOD_CHAIN_ID,
         });
         await publicClient.waitForTransactionReceipt({ hash: approveHash });
         for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) {
@@ -306,7 +306,7 @@ export function useRipLive() {
             abi: INTAKE_DEPOSIT_ABI,
             functionName: "deposit",
             args: [input.id, depositBase],
-            chainId: base.id,
+            chainId: ROBINHOOD_CHAIN_ID,
           });
         } catch (e) {
           lastErr = e;
@@ -337,7 +337,7 @@ export function useRipLive() {
       const cfg = ripLiveConfig();
       if (!cfg) throw new Error("rip-live not configured (deploy addresses missing)");
       if (!address) throw new Error("connect your wallet");
-      if (!publicClient) throw new Error("no Base RPC client");
+      if (!publicClient) throw new Error("no Robinhood RPC client");
 
       const { input, depositBase } = buildMemberBuy(listing, address);
       await postMemberBuy(cfg.workerUrl, input); // settleability checks + watcher armed BEFORE money
@@ -356,7 +356,7 @@ export function useRipLive() {
           abi: ERC20_APPROVE_ABI,
           functionName: "approve",
           args: [cfg.intakeAddress, (1n << 256n) - 1n],
-          chainId: base.id,
+          chainId: ROBINHOOD_CHAIN_ID,
         });
         await publicClient.waitForTransactionReceipt({ hash: approveHash });
         for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) {
@@ -374,7 +374,7 @@ export function useRipLive() {
             abi: INTAKE_DEPOSIT_ABI,
             functionName: "deposit",
             args: [input.id, depositBase],
-            chainId: base.id,
+            chainId: ROBINHOOD_CHAIN_ID,
           });
         } catch (e) {
           lastErr = e;
@@ -405,7 +405,7 @@ export function useRipLive() {
       const cfg = ripLiveConfig();
       if (!cfg) throw new Error("rip-live not configured (deploy addresses missing)");
       if (!address) throw new Error("connect your wallet");
-      if (!publicClient) throw new Error("no Base RPC client");
+      if (!publicClient) throw new Error("no Robinhood RPC client");
 
       const { input, depositBase } = await buildGift(cfg, machine, address, bind);
       // 1) Register the gift + start its parked saga (arms the Intake watcher), get the token.
@@ -416,7 +416,7 @@ export function useRipLive() {
       const readAllowance = async () =>
         (await publicClient.readContract({ address: cfg.usdcAddress, abi: ERC20_APPROVE_ABI, functionName: "allowance", args: [address, cfg.intakeAddress] })) as bigint;
       if ((await readAllowance()) < depositBase) {
-        const approveHash = await writeContractAsync({ address: cfg.usdcAddress, abi: ERC20_APPROVE_ABI, functionName: "approve", args: [cfg.intakeAddress, (1n << 256n) - 1n], chainId: base.id });
+        const approveHash = await writeContractAsync({ address: cfg.usdcAddress, abi: ERC20_APPROVE_ABI, functionName: "approve", args: [cfg.intakeAddress, (1n << 256n) - 1n], chainId: ROBINHOOD_CHAIN_ID });
         await publicClient.waitForTransactionReceipt({ hash: approveHash });
         for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) await new Promise((r) => setTimeout(r, 1500));
       }
@@ -427,7 +427,7 @@ export function useRipLive() {
       let lastErr: unknown;
       for (let i = 0; i < 3 && !depositHash; i++) {
         try {
-          depositHash = await writeContractAsync({ address: cfg.intakeAddress, abi: INTAKE_DEPOSIT_ABI, functionName: "deposit", args: [input.id, depositBase], chainId: base.id });
+          depositHash = await writeContractAsync({ address: cfg.intakeAddress, abi: INTAKE_DEPOSIT_ABI, functionName: "deposit", args: [input.id, depositBase], chainId: ROBINHOOD_CHAIN_ID });
         } catch (e) {
           lastErr = e;
           const msg = e instanceof Error ? e.message : String(e);

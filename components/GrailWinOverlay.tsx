@@ -66,7 +66,7 @@ export default function GrailWinOverlay({ name, image, back, grade, set, cert, v
           </div>
           <div className="rf">
             <dt>You receive</dt>
-            <dd>Base · Mirror NFT</dd>
+            <dd>Robinhood · Mirror NFT</dd>
           </div>
           <div className="rf">
             <dt>Backed by</dt>

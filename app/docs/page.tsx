@@ -17,27 +17,27 @@ function _update(address to, uint256 tokenId, address auth) internal override {
 }`;
 
 const CODE_SETTLE = `// MirrorCard.sol — the only function that burns or unlocks a mirror
-function settle(bytes calldata vaa) external {
-    (VM memory vm, bool valid, string memory reason) = wormhole.parseAndVerifyVM(vaa);
-    require(valid, reason);                                   // signed by the guardian set
-    require(vm.emitterChainId == SOLANA_CHAIN_ID, "bad chain");
-    require(vm.emitterAddress == solanaEmitter, "bad emitter"); // from the vault, only
-    require(!consumedVAA[vm.hash], "vaa replayed");          // single use
+// Called by Across when it delivers a settlement message from the Solana vault.
+function handleV3AcrossMessage(address, uint256, address, bytes calldata message) external {
+    require(msg.sender == acrossSpokePool, "only Across");    // delivered by the bridge
+    (bytes32 originEmitter, bytes32 msgId, Action a) = abi.decode(message, (bytes32, bytes32, Action));
+    require(originEmitter == solanaVaultEmitter, "bad emitter"); // from the vault, only
+    require(!consumed[msgId], "replayed");                    // single use
     // No operator, owner, or relayer key satisfies these checks. Settlement occurs
     // only as a consequence of a verified action on the Solana vault.
 }`;
 
-const CODE_CCTP = `// scalpers_vault (Solana) — proceeds are routed by the contract, not by an operator
+const CODE_CCTP = `// quiver_vault (Solana) — proceeds are routed by the contract, not by an operator
 pub fn settle_cc_sale(ctx, proceeds_amount: u64) -> Result<()> {
     require!(vault_token.amount == 0, CardStillHeld);  // the card has left the vault
 
-    // Burn proceeds directly to the Base address the seller committed to at list time.
-    // The recipient is fixed in the card's on-chain record and cannot be reassigned.
-    let recipient = cctp::evm_to_recipient(&card.cc_payout);
-    cctp::deposit_for_burn(&a, proceeds_amount, DOMAIN_BASE, recipient, signer)?;
+    // Route proceeds directly to the Robinhood Chain address the seller committed to at list
+    // time. The recipient is fixed in the card's on-chain record and cannot be reassigned.
+    let recipient = across::evm_to_recipient(&card.cc_payout);
+    across::deposit_v3(&a, proceeds_amount, CHAIN_ROBINHOOD, recipient, signer)?;
 
     card.state = CardState::Released;
-    card.pending_ack = ACK_CC_SOLD;  // instructs Base to burn the mirror
+    card.pending_ack = ACK_CC_SOLD;  // instructs Robinhood Chain to burn the mirror
 }`;
 
 const CODE_XBOT = `// XBotIntake.sol — the bot's only money path: pull within the owner's
@@ -128,7 +128,7 @@ export default function DocsPage() {
           <div className="doc-kicker">Documentation</div>
           <h1 className="doc-title">QUIVER documentation</h1>
           <p className="doc-lede">
-            The liquidity layer for Collector Crypt on Base. This guide covers the custody model, the settlement and
+            The liquidity layer for Collector Crypt on Robinhood Chain. This guide covers the custody model, the settlement and
             capital design, the cross-chain rails, and the contract code that enforces each guarantee.
           </p>
         </div>
@@ -139,8 +139,8 @@ export default function DocsPage() {
           <p>
             Collector Crypt (CC) tokenizes professionally-graded trading cards on Solana — each NFT is backed
             one-to-one by an authentic slab held in an insured vault. QUIVER is a{" "}
-            <strong>liquidity aggregator for that inventory on Base</strong>: it surfaces the full catalog, routes each
-            trade, and settles in USDC on Base, so a user never bridges assets, manages a Solana wallet, or leaves Base.
+            <strong>liquidity aggregator for that inventory on Robinhood Chain</strong>: it surfaces the full catalog, routes each
+            trade, and settles in USDG on Robinhood Chain, so a user never bridges assets, manages a Solana wallet, or leaves Robinhood Chain.
           </p>
 
           <div className="doc-note-box">
@@ -160,7 +160,7 @@ export default function DocsPage() {
               Base-native feed.
             </li>
             <li>
-              <strong>Mirror</strong> — a purchase or rip returns a one-to-one mirror ERC-721 on Base, backed by the
+              <strong>Mirror</strong> — a purchase or rip returns a one-to-one mirror ERC-721 on Robinhood Chain, backed by the
               vaulted slab.
             </li>
             <li>
@@ -191,7 +191,7 @@ export default function DocsPage() {
                 refuses transfers from anyone the owner hasn&apos;t explicitly approved. The physical side is held in
                 Collector Crypt&apos;s insured vault; the on-chain card sits in QUIVER custody during the rip and
                 buyback window and settles into the <strong>vault program</strong> on Solana — which acts only on a{" "}
-                <strong>guardian-verified message</strong> proving the owner authorized the action on Base — as that
+                <strong>guardian-verified message</strong> proving the owner authorized the action on Robinhood Chain — as that
                 rollout completes.
               </p>
             </div>
@@ -211,8 +211,8 @@ export default function DocsPage() {
               <span className="doc-flow-n">1</span>
               <h4>Enter</h4>
               <p>
-                A user rips or buys on Base. QUIVER sources the card from <strong>Collector Crypt</strong>, locks it in
-                the vault, and mints the mirror on Base — the payment, the vaulting, and the mint are part of one flow.
+                A user rips or buys on Robinhood Chain. QUIVER sources the card from <strong>Collector Crypt</strong>, locks it in
+                the vault, and mints the mirror on Robinhood Chain — the payment, the vaulting, and the mint are part of one flow.
               </p>
             </div>
             <div className="doc-flow-arrow" aria-hidden>
@@ -235,7 +235,7 @@ export default function DocsPage() {
               <h4>Exit</h4>
               <p>
                 The owner sells back into the aggregated liquidity — an instant buyback within 72 hours of the rip, or
-                a marketplace listing at their price — and is paid in USDC on Base. Physical redemption (burn the
+                a marketplace listing at their price — and is paid in USDG on Robinhood Chain. Physical redemption (burn the
                 mirror, release the slab) is rolling out.
               </p>
             </div>
@@ -256,17 +256,17 @@ export default function DocsPage() {
           </p>
           <Code label="wrapper/contracts/MirrorCard.sol — gated transfers" code={CODE_GATED} />
           <p>
-            The physical card moves only on a <strong>Wormhole VAA</strong> — a message signed by the guardian set —
-            that originates from the owner&apos;s action and from the vault&apos;s registered emitter. No QUIVER key
-            satisfies these checks:
+            The mirror burns or unlocks only on a <strong>verified Across settlement message</strong> that originates
+            from the owner&apos;s action and from the vault&apos;s registered emitter. No QUIVER key satisfies these
+            checks:
           </p>
-          <Code label="wrapper/contracts/MirrorCard.sol — VAA-gated settlement" code={CODE_SETTLE} />
+          <Code label="wrapper/contracts/MirrorCard.sol — bridge-gated settlement" code={CODE_SETTLE} />
           <div className="doc-stat-row">
             <span className="doc-stat">
               <b>11</b> vault unit tests
             </span>
             <span className="doc-stat">
-              <b>30</b> Base contract tests
+              <b>30</b> mirror contract tests
             </span>
             <span className="doc-stat">
               <b>0</b> administrative transfer functions
@@ -296,11 +296,11 @@ export default function DocsPage() {
             </div>
             <div className="doc-card">
               <h4>Marketplace sale</h4>
-              <p>Funded by the buyer: their USDC reaches the vault and is settled to the seller on Base.</p>
+              <p>Funded by the buyer: their USDC reaches the vault and is settled to the seller on Robinhood Chain.</p>
             </div>
           </div>
           <p>
-            The only capital QUIVER provisions is transaction gas (SOL and ETH-on-Base) plus a one-time, recoverable
+            The only capital QUIVER provisions is transaction gas (SOL and ETH-on-Robinhood-Chain) plus a one-time, recoverable
             deploy deposit. There is no float, no buffer, and no fractional reserve: every purchase and payout is funded
             by the user or the counterparty and settles directly across the bridge.
           </p>
@@ -310,24 +310,24 @@ export default function DocsPage() {
         <section id="rails">
           <H2>Cross-chain rails</H2>
           <p>
-            Two established protocols carry messages and value between Base and Solana. QUIVER adds no additional trust
-            assumption on top of them.
+            One intent-based bridge, <strong>Across</strong>, carries both value and settlement messages between
+            Robinhood Chain and Solana. QUIVER adds no additional trust assumption on top of it.
           </p>
           <div className="doc-grid2">
             <div className="doc-card">
-              <h4>Wormhole — messaging</h4>
+              <h4>Across — value</h4>
               <p>
-                A 19-member guardian set signs cross-chain messages. Base to Solana carries owner intents (list, redeem,
-                accept); Solana to Base carries settlement acknowledgements (burn, unlock). Both directions are verified
-                on-chain, pinned to the registered emitter, and guarded against replay.
+                USDG on Robinhood Chain and USDC on Solana move by intent-fill: a relayer fronts the destination funds
+                in about two seconds and is repaid from the source. A rip&apos;s payment reaches Solana to buy the card,
+                and a sale&apos;s proceeds return to Robinhood Chain, near-instantly — no wrapped representation.
               </p>
             </div>
             <div className="doc-card">
-              <h4>Circle CCTP — settlement</h4>
+              <h4>Across — settlement intents</h4>
               <p>
-                Native USDC moves by burn-and-mint rather than a wrapped representation. On a sale, the vault burns the
-                proceeds to the recipient recorded on-chain, and Circle mints native USDC to exactly that address on
-                Base.
+                The same intents carry the action payload — list, redeem, sell acknowledgements — pinned to the
+                recipient the vault committed to on-chain and guarded against replay. Robinhood Chain to Solana carries
+                owner intents; Solana to Robinhood Chain carries settlement acknowledgements.
               </p>
             </div>
           </div>
@@ -335,7 +335,7 @@ export default function DocsPage() {
             The seller&apos;s payout address is committed at list time, so settlement is deterministic — proceeds can
             only reach the seller&apos;s own address:
           </p>
-          <Code label="solana-vault — CCTP settlement" code={CODE_CCTP} />
+          <Code label="solana-vault — Across settlement" code={CODE_CCTP} />
         </section>
 
         {/* 6b ──────────────────────────────────────────── */}
@@ -373,7 +373,7 @@ export default function DocsPage() {
             </li>
             <li>
               <strong>Rip</strong> — the live pack price is pulled from your wallet and rides the exact saga rail a
-              browser rip uses: swept, bridged, bought from CC, mirrored to your wallet on Base. Points included.
+              browser rip uses: swept, bridged, bought from CC, mirrored to your wallet on Robinhood Chain. Points included.
             </li>
             <li>
               <strong>Decide</strong> — the result reply shows the card; answer <strong>SELL</strong> for the instant
@@ -471,12 +471,12 @@ export default function DocsPage() {
           </p>
           <div className="doc-addr">
             <div className="doc-addr-row">
-              <span className="doc-addr-k">QUIVER MirrorCard (Base, source-verified)</span>
-              <code>0x11614F24Ac29F0a58D286BeC102026d8D31f8194</code>
+              <span className="doc-addr-k">QUIVER MirrorCard (Robinhood Chain)</span>
+              <code>pending mainnet deployment</code>
             </div>
             <div className="doc-addr-row">
-              <span className="doc-addr-k">QUIVER XBotIntake (Base)</span>
-              <code>0xC36dBF50756Bc3b082ec203f7c973cde898Def57</code>
+              <span className="doc-addr-k">QUIVER XBotIntake (Robinhood Chain)</span>
+              <code>pending mainnet deployment</code>
             </div>
             <div className="doc-addr-row">
               <span className="doc-addr-k">QUIVER vault program (Solana)</span>
@@ -491,25 +491,22 @@ export default function DocsPage() {
               <code>CCSwaptcDXtfjyRMYBqavqBwiW162yXFAJrXN53UuENC</code>
             </div>
             <div className="doc-addr-row">
-              <span className="doc-addr-k">Wormhole core bridge (Solana)</span>
-              <code>worm2ZoG2kUd4vFXhvjh93UUH596ayRfgQ2MgjNMTth</code>
-            </div>
-            <div className="doc-addr-row">
-              <span className="doc-addr-k">Circle CCTP V2 — TokenMessengerMinter</span>
-              <code>CCTPV2vPZJS2u2BBsUoscuikbYjnpFmbFsvVuJdgUMQe</code>
+              <span className="doc-addr-k">Across — Solana ↔ Robinhood Chain bridge</span>
+              <code>app.across.to</code>
             </div>
             <div className="doc-addr-row">
               <span className="doc-addr-k">USDC (Solana)</span>
               <code>EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v</code>
             </div>
             <div className="doc-addr-row">
-              <span className="doc-addr-k">USDC (Base)</span>
-              <code>0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913</code>
+              <span className="doc-addr-k">USDG (Robinhood Chain)</span>
+              <code>0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168</code>
             </div>
           </div>
           <p className="doc-foot-line">
             Each guarantee described here is enforced by the contract code above; the snippets are condensed from the
-            deployed sources (MirrorCard is source-verified on BaseScan).
+            deployed sources. QUIVER&apos;s MirrorCard and XBotIntake are being redeployed to Robinhood Chain (chainId
+            4663) and will be source-verified on Blockscout at launch.
           </p>
         </section>
       </DocsShell>

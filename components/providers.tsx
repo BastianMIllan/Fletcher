@@ -37,7 +37,7 @@ const CC_RARITY: Record<string, Rarity> = {
 // actions light up only when the contracts are deployed. Flip to true at mainnet launch.
 export const LAUNCHED = true;
 
-// Marketplace BUY switch — separate from LAUNCHED. The full buy pipeline (deposit on Base →
+// Marketplace BUY switch — separate from LAUNCHED. The full buy pipeline (deposit on Robinhood Chain →
 // bridge → CC /marketplace/buy → mirror mint) IS built; this gates whether the Buy button is
 // live. Default OFF so the storefront never half-runs a purchase. Flip via env — set
 // NEXT_PUBLIC_MARKET_LIVE=1 (locally to test, then on Render) AFTER a supervised live test buy
@@ -70,20 +70,20 @@ interface Ctx {
   /** Durable instant-sell history — also feeds the activity panel. */
   userSells: SellEvent[];
   rip: (m: Machine, turbo?: boolean) => Promise<void>;
-  /** REAL instant sell (escrow -> CC buyback -> USDC payout on Base). Resolves to the paid USD. */
+  /** REAL instant sell (escrow -> CC buyback -> USDC payout on Robinhood Chain). Resolves to the paid USD. */
   sellLive: (card: Card) => Promise<number>;
   /** Boot sequence done → roll into the pack-opening cinematic. */
   startReveal: () => void;
   closeReveal: () => void;
   buyCard: (card: Card) => void;
-  /** REAL marketplace buy of a CC listing (deposit on Base → bridge → CC buy → mirror). */
+  /** REAL marketplace buy of a CC listing (deposit on Robinhood Chain → bridge → CC buy → mirror). */
   buyListingLive: (listing: CcListing, onPhase?: (p: RipLivePhase, s?: RipStatus) => void) => Promise<RipStatus & { paidUsd?: number }>;
   /** REAL escrow-backed offer on a CC listing (deposit → bridge → CC offer; open until
    *  accepted or cancelled). Resolves once PLACED. */
   makeOfferLive: (listing: CcListing, bidUsd: number, onPhase?: (p: RipLivePhase, s?: OfferStatus) => void) => Promise<OfferStatus>;
   /** Cancel the user's open offer (signed) — escrow releases and the refund bridges back. */
   cancelOfferLive: (offer: { id: string; cardMint: string }) => Promise<void>;
-  /** GIFT: buy a pack for a friend (deposit on Base, parks until opened). `bind` locks who may
+  /** GIFT: buy a pack for a friend (deposit on Robinhood Chain, parks until opened). `bind` locks who may
    *  claim — a wallet, an X @handle, or nothing (open link). Returns the bearer claim token. */
   giftLive: (
     machine: { slug: string; priceUsd: number; name?: string; image?: string },
@@ -113,7 +113,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     pulls: [],
     points: 0,
   });
-  // Real on-chain USDC balance for the connected wallet (Base). When a wallet
+  // Real on-chain USDC balance for the connected wallet (Robinhood Chain). When a wallet
   // connects we seed the displayed balance + address from the chain; the demo
   // economy (rip/buy/sell) then adjusts locally. Disconnect restores the mock.
   const wallet = useWalletUsdc();
@@ -290,7 +290,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
       if (phase !== "idle" || ripping.current) return;
       if (user.balanceUsdc < m.priceUsd) return;
 
-      // LIVE (NO FLOAT): pay real USDC on Base -> the worker sweeps + bridges it to Solana ->
+      // LIVE (NO FLOAT): pay real USDG on Robinhood Chain -> the worker sweeps + bridges it to Solana ->
       // buys the pack -> mints the mirror. We poll for the result, then reveal the REAL card.
       // Active once the deploy env is wired (ripLiveReady). The boot screen holds during it.
       if (ripLiveReady) {
@@ -705,14 +705,14 @@ export function Providers({ children }: { children: React.ReactNode }) {
     [user.address, ensureMirrorApproval, signMessageAsync]
   );
 
-  // REAL marketplace buy: pay USDC on Base → worker bridges → CC /marketplace/buy → mirror mint.
+  // REAL marketplace buy: pay USDG on Robinhood Chain → worker bridges → CC /marketplace/buy → mirror mint.
   // Same no-float rail as a rip. Returns the terminal status; on success the card lands in the
   // collection and the activity feed. Gated by MARKET_LIVE at the call site (the modal).
   const buyListingLive = useCallback(
     async (listing: CcListing, onPhase?: (p: RipLivePhase, s?: RipStatus) => void): Promise<RipStatus & { paidUsd?: number }> => {
       // MEMBER RESALES never go through CC — the card is already in our custody with a live
       // mirror (the CC route double-mirrors; mint-conflict guard caught it live 2026-06-10).
-      // They settle INTERNALLY on Base: CC listing cancelled, mirror transfers seller -> buyer,
+      // They settle INTERNALLY on Robinhood Chain: CC listing cancelled, mirror transfers seller -> buyer,
       // seller paid from this exact deposit. No bridge, no fees, seconds.
       if (listing.source === "scalpers") {
         if (!listing.mirrorTokenId || !listing.sellerBase) {
@@ -781,7 +781,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
     [buyLive, memberBuyLive]
   );
 
-  // REAL offer: the user's USDC deposits on Base → bridges → backs an on-chain CC escrow
+  // REAL offer: the user's USDC deposits on Robinhood Chain → bridges → backs an on-chain CC escrow
   // offer at their bid. Open until the seller accepts (mirror mints via the fill crank) or
   // the user cancels (signed → escrow released → refunded). Hard gates mirror the buy's.
   const makeOfferLive = useCallback(
