@@ -9,7 +9,7 @@ import PoolGrid from "@/components/PoolGrid";
 import GachaPanel, { type RarityStat, type Opening } from "@/components/GachaPanel";
 import DevRevealTest from "@/components/DevRevealTest";
 
-export const metadata: Metadata = { title: "Gacha · FLETCHER" };
+export const metadata: Metadata = {};
 
 const COLORS: Record<string, string> = {
   Common: "#868c97",

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import DocsShell, { type DocSection } from "@/components/DocsShell";
 
-export const metadata: Metadata = { title: "Documentation · FLETCHER" };
+export const metadata: Metadata = {};
 
 const CODE_GATED = `// MirrorCard.sol — a mirror moves only via its owner or an allowlisted agent
 function _update(address to, uint256 tokenId, address auth) internal override {

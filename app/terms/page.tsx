@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
-export const metadata: Metadata = {
-  title: "Terms of Service · FLETCHER",
+export const metadata: Metadata = {
   description: "The rules of using FLETCHER — the gacha, the marketplace, and the X bot.",
 };
 

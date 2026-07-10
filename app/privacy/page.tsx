@@ -1,8 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
-export const metadata: Metadata = {
-  title: "Privacy Policy · FLETCHER",
+export const metadata: Metadata = {
   description: "What FLETCHER collects, what it never collects, and the controls you keep.",
 };
 
