@@ -1,0 +1,251 @@
+import type { Card, Machine, MachineOdds, PackResult, Rarity, WinnerEntry } from "./types";
+import { POOL_BY_RARITY, CARD_POOL } from "./cards";
+import { ripPoints } from "./points";
+
+// ============================================================
+// SCALPERS (Solana) — resell Collector Crypt's real Pokémon gacha
+// machines (source: gacha.collectorcrypt.com/api/machines) at CC's
+// base price, with NO added markup: user pays exactly the CC base.
+//   $25->$25 · $50->$50 · $100->$100 · $250->$250 · $1000->$1000
+// ============================================================
+export const SCALPERS_FEE_USD = 0; // no markup — we pass CC's price straight through
+
+// ---- CC instant-buyback window (see CC-FINDINGS.md) ----
+// CC's buyback only honours cards won from a pack, and only within 72h of the rip.
+// Capital model (A): we mirror this honestly — no house float to cover aged cards.
+export const BUYBACK_WINDOW_MS = 72 * 60 * 60 * 1000; // 72 hours
+export const BUYBACK_CAP_USD = 40_000; // CC caps a single buyback at 40k USDC
+
+// payout for an instant buyback: pct% of insured value, capped at 40k USDC
+export function buybackPayout(valueUsd: number, pct = 85): number {
+  return Math.min(BUYBACK_CAP_USD, Math.round((valueUsd * pct) / 100));
+}
+export function buybackCapped(valueUsd: number, pct = 85): boolean {
+  return (valueUsd * pct) / 100 > BUYBACK_CAP_USD;
+}
+
+export interface BuybackStatus {
+  eligible: boolean; // can be instant-sold to CC right now
+  everEligible: boolean; // was a pack pull at all (marketplace buys never are)
+  msLeft: number; // time remaining in the 72h window (0 if expired/ineligible)
+}
+
+export function buybackStatus(
+  card: { viaRip?: boolean; acquiredAt?: number },
+  now: number = Date.now()
+): BuybackStatus {
+  // acquiredAt must be a plausible ms-epoch (> ~2001) — guards against 0/undefined/garbage.
+  const validTs = typeof card.acquiredAt === "number" && card.acquiredAt > 1_000_000_000_000;
+  const everEligible = Boolean(card.viaRip && validTs);
+  if (!everEligible) return { eligible: false, everEligible: false, msLeft: 0 };
+  const msLeft = Math.max(0, (card.acquiredAt as number) + BUYBACK_WINDOW_MS - now);
+  return { eligible: msLeft > 0, everEligible: true, msLeft };
+}
+
+export function fmtCountdown(ms: number): string {
+  if (ms <= 0) return "0m";
+  const h = Math.floor(ms / 3_600_000);
+  const m = Math.floor((ms % 3_600_000) / 60_000);
+  return h > 0 ? `${h}h ${m}m` : `${m}m`;
+}
+
+// odds as CC returns them (fractions) → our MachineOdds[] in %
+function odds(common: number, uncommon: number, rare: number, epic: number): MachineOdds[] {
+  return [
+    { rarity: "Common", pct: +(common * 100).toFixed(1) },
+    { rarity: "Uncommon", pct: +(uncommon * 100).toFixed(1) },
+    { rarity: "Rare", pct: +(rare * 100).toFixed(1) },
+    { rarity: "Epic", pct: +(epic * 100).toFixed(1) },
+  ];
+}
+
+function machine(
+  slug: string,
+  name: string,
+  basePriceUsd: number,
+  evUsd: number,
+  glyph: string,
+  grad: string,
+  accent: string,
+  stock: number,
+  o: MachineOdds[]
+): Machine {
+  return {
+    id: `m_${slug}`,
+    slug,
+    name,
+    category: "Pokemon",
+    basePriceUsd,
+    feeUsd: SCALPERS_FEE_USD,
+    priceUsd: basePriceUsd + SCALPERS_FEE_USD,
+    evUsd,
+    buybackPct: 85,
+    stock,
+    glyph,
+    grad,
+    accent,
+    odds: o,
+  };
+}
+
+// The REAL public Pokémon lineup on Collector Crypt (verified live), each +$5.
+// These are the OFFLINE FALLBACKS — lib/collectorcrypt.ts listMachines() overlays CC's
+// live price/odds/ev/buyback/stock on every gacha-page render (30s cache). Buyback %
+// differs per machine on CC: 85 (25/50), 90 (100s/250), 93 (1000).
+export const MACHINES: Machine[] = [
+  machine("pokemon_25", "Starter Pokémon Pack", 25, 28, "🎴", "linear-gradient(150deg,#14f195,#4f8bff)", "#14f195", 2210, odds(0.75, 0.2, 0.04, 0.01)),
+  machine("pokemon_50", "Elite Pokémon Pack", 50, 55, "⚡", "linear-gradient(150deg,#9945ff,#4f8bff)", "#9945ff", 1943, odds(0.8, 0.15, 0.04, 0.01)),
+  // Sealed Pokémon product (booster boxes, complete sets) — a real CC machine; numbers
+  // (price/odds/ev/buyback/stock) refresh live via listMachines(). 90% buyback like the $100s.
+  { ...machine("sealed_80", "Sealed Pokémon Pack", 80, 85, "", "linear-gradient(150deg,#d8c9a8,#8a7a4a 55%,#3a3320)", "#d8c9a8", 256, odds(0.8, 0.15, 0.04, 0.01)), buybackPct: 90 },
+  { ...machine("firegrass_100", "Fire & Grass Pack", 100, 112, "🔥", "linear-gradient(150deg,#ff7a3d,#5fe39b)", "#ff7a3d", 612, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
+  { ...machine("water_100", "Water Pack", 100, 107, "💧", "linear-gradient(150deg,#38e0ff,#3b6bff)", "#38e0ff", 588, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
+  { ...machine("pokemon_250", "Legendary Pokémon Pack", 250, 262, "👑", "linear-gradient(150deg,#ffc24b,#ff7a3d 55%,#ff5cc8)", "#ffc24b", 326, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
+  { ...machine("pokemon_1000", "Grail Pokémon Pack", 1000, 1015, "💎", "linear-gradient(150deg,#38e0ff,#9b6bff 50%,#ffc24b)", "#38e0ff", 41, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 93 },
+  // Mythic — CC's top Pokémon pack ($2,500): grail-tier epics (Base Set Charizard, PSA 10
+  // Lugia, CGC 10 Gengar). Public + stocked; numbers refresh live via listMachines().
+  { ...machine("pokemon_2500", "Mythic Pokémon Pack", 2500, 2550, "", "linear-gradient(150deg,#ff5cc8,#9b6bff 50%,#38e0ff)", "#ff5cc8", 594, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 93 },
+  // One Piece — CC runs two One Piece gachas (verified live): the $50 Ocean Blue and the
+  // $250 Gacha. Prices/odds/ev refresh from lib/collectorcrypt.ts; these are the fallbacks.
+  {
+    ...machine("onepiece_50", "One Piece Ocean Blue Pack", 50, 55, "🌊", "linear-gradient(150deg,#38a3ff,#0a2a6e)", "#38a3ff", 604, odds(0.8, 0.15, 0.04, 0.01)),
+    category: "One Piece",
+  },
+  {
+    ...machine("onepiece_250", "One Piece Gacha Pack", 250, 261, "🏴‍☠️", "linear-gradient(150deg,#e23b3b,#1a3a6e)", "#e23b3b", 326, odds(0.75, 0.2, 0.04, 0.01)),
+    category: "One Piece",
+    buybackPct: 90,
+  },
+  // Sports — CC's Sports gacha: real graded sports cards (Mahomes, Ohtani, Brady…) plus the
+  // newly added World Cup tickets. Public + well stocked; numbers refresh live via listMachines().
+  {
+    ...machine("sports_100", "Sports Pack", 100, 106, "", "linear-gradient(150deg,#3b82f6,#22c55e 55%,#14532d)", "#3b82f6", 833, odds(0.75, 0.2, 0.04, 0.01)),
+    category: "Sports",
+    buybackPct: 90,
+  },
+];
+
+export const CATEGORIES: { key: string; label: string; logo: string }[] = [
+  { key: "Pokemon", label: "Pokémon", logo: "/logo-pokemon.png" },
+  { key: "One Piece", label: "One Piece", logo: "/logo-onepiece.png" },
+  // No single brand logo for a category — empty logo renders a styled text tab (see GachaPage).
+  { key: "Sports", label: "Sports", logo: "" },
+];
+
+export function getMachine(slug: string): Machine | undefined {
+  return MACHINES.find((m) => m.slug === slug);
+}
+
+// Which foil pack art each machine rips. Only the PNG differs — same 3D animation.
+// One Piece has no dedicated art yet, so it falls back to the Grail pack.
+const PACK_BY_SLUG: Record<string, string> = {
+  pokemon_25: "starter",
+  pokemon_50: "elite",
+  firegrass_100: "fire",
+  water_100: "water",
+  pokemon_250: "legendary",
+  pokemon_1000: "grail",
+  onepiece_250: "grail",
+};
+export function packArt(slug: string): { front: string; back: string } {
+  const key = PACK_BY_SLUG[slug] ?? "grail";
+  return { front: `/pack-${key}-front.png`, back: `/pack-${key}-back.png` };
+}
+
+// ---- seeded PRNG (deterministic SSR) ----
+export function mulberry32(seed: number) {
+  let a = seed >>> 0;
+  return function () {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function pickRarity(m: Machine, rnd: () => number): Rarity {
+  const roll = rnd() * 100;
+  let acc = 0;
+  for (const o of m.odds) {
+    acc += o.pct;
+    if (roll <= acc) return o.rarity;
+  }
+  return m.odds[0].rarity;
+}
+
+function pickCard(rarity: Rarity, rnd: () => number): Card {
+  const pool = POOL_BY_RARITY[rarity] ?? POOL_BY_RARITY.Common;
+  return pool[Math.floor(rnd() * pool.length)];
+}
+
+function hexRoll(rnd: () => number, len = 16): string {
+  let s = "";
+  const hex = "0123456789abcdef";
+  for (let i = 0; i < len; i++) s += hex[Math.floor(rnd() * 16)];
+  return s;
+}
+
+// openPack — mirrors CC POST /api/openPack { rarity, roll, nftWon, points }
+export function openPack(m: Machine, rnd: () => number = Math.random): PackResult {
+  const rarity = pickRarity(m, rnd);
+  const card = pickCard(rarity, rnd);
+  return {
+    memo: hexRoll(rnd, 24),
+    card,
+    rarity,
+    roll: hexRoll(rnd, 64),
+    points: ripPoints(m.priceUsd), // published rate (lib/points.ts), not a random roll
+    ts: Date.now(),
+  };
+}
+
+function seededAddr(rnd: () => number): string {
+  const b58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  let s = "";
+  for (let i = 0; i < 44; i++) s += b58[Math.floor(rnd() * b58.length)];
+  return s;
+}
+
+export function seededWinners(count = 16, seed = 7331): WinnerEntry[] {
+  const rnd = mulberry32(seed);
+  const out: WinnerEntry[] = [];
+  const showy = CARD_POOL.filter((card) => card.rarity !== "Common");
+  for (let i = 0; i < count; i++) {
+    const card = showy[Math.floor(rnd() * showy.length)];
+    out.push({
+      winner: seededAddr(rnd),
+      card,
+      rarity: card.rarity,
+      ts: 1780440000000 - i * 1000 * 60 * (2 + Math.floor(rnd() * 9)),
+    });
+  }
+  return out;
+}
+
+export function randomWinner(): WinnerEntry {
+  const showy = CARD_POOL.filter((card) => card.rarity !== "Common");
+  const card = showy[Math.floor(Math.random() * showy.length)];
+  return { winner: seededAddr(Math.random), card, rarity: card.rarity, ts: Date.now() };
+}
+
+export function usd(n: number, max = 0): string {
+  return n.toLocaleString("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 0,
+    maximumFractionDigits: n < 100 && max === 0 ? 2 : max,
+  });
+}
+
+export function shortAddr(a: string, n = 4): string {
+  if (!a) return "—";
+  return `${a.slice(0, n)}…${a.slice(-n)}`;
+}
+
+export const RARITY_COLOR: Record<Rarity, string> = {
+  Common: "var(--r-common)",
+  Uncommon: "var(--r-uncommon)",
+  Rare: "var(--r-rare)",
+  Epic: "var(--r-epic)",
+};

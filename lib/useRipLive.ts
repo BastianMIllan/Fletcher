@@ -1,0 +1,465 @@
+"use client";
+
+// The real rip, driven from the browser: approve + deposit USDC on Base (tagged by a sagaId),
+// tell the worker, then poll until the mirror is minted. Activates only when the deploy env is
+// present (ripLiveConfig != null); otherwise the UI stays gated.
+
+import { useCallback } from "react";
+import { useAccount, usePublicClient, useWriteContract } from "wagmi";
+import { base } from "wagmi/chains";
+import {
+  ripLiveConfig,
+  buildRip,
+  buildBuy,
+  buildGift,
+  buildOffer,
+  buildMemberBuy,
+  postRip,
+  postGiftCreate,
+  postGiftOpen,
+  postOffer,
+  postMemberBuy,
+  waitForRip,
+  waitForOfferPlacement,
+  waitForMemberBuy,
+  ERC20_APPROVE_ABI,
+  INTAKE_DEPOSIT_ABI,
+  type RipStatus,
+  type OfferStatus,
+  type MemberBuyStatus,
+} from "./rip-live";
+
+export type RipLivePhase = "approving" | "depositing" | "processing" | "done" | "manual" | "error";
+
+export type BuyListingArg = {
+  nftAddress: string;
+  priceUsd: number;
+  buyUsd: number;
+  currency?: string;
+  tokenStandard?: string;
+  sellerWallet?: string;
+  card?: { name?: string; rarity?: string; image?: string; back?: string; insuredUsd?: number };
+};
+
+export function useRipLive() {
+  const { address } = useAccount();
+  const publicClient = usePublicClient({ chainId: base.id });
+  const { writeContractAsync } = useWriteContract();
+
+  const ready = !!ripLiveConfig() && !!address;
+
+  const ripLive = useCallback(
+    async (
+      machine: { slug: string; priceUsd: number },
+      turbo = false,
+      onPhase?: (p: RipLivePhase, s?: RipStatus) => void
+    ): Promise<RipStatus & { paidUsd?: number }> => {
+      const cfg = ripLiveConfig();
+      if (!cfg) throw new Error("rip-live not configured (deploy addresses missing)");
+      if (!address) throw new Error("connect your wallet");
+      if (!publicClient) throw new Error("no Base RPC client");
+
+      // 0) PRE-RIP AVAILABILITY GATE: catch a low/empty machine BEFORE any wallet interaction,
+      // so the user never deposits into a pack CC can't fulfill. (CC stock fluctuates by the
+      // minute.) Checked with the SAME turbo the buy uses — turbo-on accepts a low machine
+      // (commons auto-sell). A soft failure (our own network blip) lets the rip proceed.
+      try {
+        const a = await fetch(`/api/available?slug=${encodeURIComponent(machine.slug)}&turbo=${turbo ? "1" : "0"}`, { cache: "no-store" });
+        const av = (await a.json()) as { available: boolean; reason?: string };
+        if (!av.available) throw new Error(av.reason ?? "This pack isn’t available right now.");
+      } catch (e) {
+        if (e instanceof Error && /pack|available|inventory|turbo|right now|minutes/i.test(e.message)) throw e;
+        /* network error reaching our own route — don't block; worker probe still guards funds */
+      }
+
+      const { input, depositBase } = await buildRip(cfg, machine, address, turbo); // live CC price + fee buffer
+
+      // 1) Tell the worker FIRST, so its Intake watcher is armed before the deposit lands.
+      await postRip(cfg.workerUrl, input);
+
+      // 2) Approve USDC -> Intake (skip if allowance already covers it). ONE-TIME infinite
+      // approval: future rips skip this popup entirely — and it removes the approve->deposit
+      // stale-node race for good after the first rip.
+      onPhase?.("approving");
+      const readAllowance = async () =>
+        (await publicClient.readContract({
+          address: cfg.usdcAddress,
+          abi: ERC20_APPROVE_ABI,
+          functionName: "allowance",
+          args: [address, cfg.intakeAddress],
+        })) as bigint;
+      if ((await readAllowance()) < depositBase) {
+        const approveHash = await writeContractAsync({
+          address: cfg.usdcAddress,
+          abi: ERC20_APPROVE_ABI,
+          functionName: "approve",
+          args: [cfg.intakeAddress, (1n << 256n) - 1n],
+          chainId: base.id,
+        });
+        await publicClient.waitForTransactionReceipt({ hash: approveHash });
+        // Load-balanced RPCs can serve a node that hasn't seen the approve yet (it spuriously
+        // reverted a real deposit) — poll until the allowance actually reflects.
+        for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) {
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+
+      // 3) Deposit USDC into Intake, tagged by the sagaId. Retry through a stale-node
+      // simulation revert (never through a real wallet rejection).
+      onPhase?.("depositing");
+      let depositHash: `0x${string}` | undefined;
+      let lastErr: unknown;
+      for (let i = 0; i < 3 && !depositHash; i++) {
+        try {
+          depositHash = await writeContractAsync({
+            address: cfg.intakeAddress,
+            abi: INTAKE_DEPOSIT_ABI,
+            functionName: "deposit",
+            args: [input.id, depositBase],
+            chainId: base.id,
+          });
+        } catch (e) {
+          lastErr = e;
+          const msg = e instanceof Error ? e.message : String(e);
+          if (/user rejected|user denied|rejected the request/i.test(msg)) throw e;
+          await new Promise((r) => setTimeout(r, 2500)); // stale node — give it a beat, retry
+        }
+      }
+      if (!depositHash) throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+      await publicClient.waitForTransactionReceipt({ hash: depositHash });
+      const paidUsd = Number(depositBase) / 1e6; // USDC actually left the wallet from here on
+
+      // 4) The worker now sweeps + bridges + buys + mints. Poll for the outcome.
+      onPhase?.("processing");
+      const final = await waitForRip(cfg.workerUrl, input.id, {
+        onUpdate: (s) => onPhase?.("processing", s),
+      });
+      onPhase?.(final.status === "done" ? "done" : final.status === "manual" ? "manual" : "error", final);
+      return { ...final, paidUsd };
+    },
+    [address, publicClient, writeContractAsync]
+  );
+
+  // ONE-TIME SELLER APPROVAL: the instant-sell escrow is transferFrom(user -> treasury) signed
+  // by the treasury, which ERC-721 only allows once the OWNER has granted setApprovalForAll to
+  // the treasury (MirrorCard restricts operators to allowlisted movers, so this is safe). The
+  // standard marketplace pattern — one wallet tx before the first sale, then never again.
+  // Without it the escrow reverts on-chain (the exact bug a real user hit on 2026-06-10).
+  const ensureMirrorApproval = useCallback(async (): Promise<void> => {
+    const cfg = ripLiveConfig();
+    if (!cfg) throw new Error("rip-live not configured");
+    if (!address) throw new Error("connect your wallet");
+    if (!publicClient) throw new Error("no Base RPC client");
+    // The approval target comes from the worker: the SettlementDesk — a VERIFIED CONTRACT
+    // whose code constrains what it can do (never a raw EOA, which wallet-security tools
+    // rightly flag as a drainer pattern).
+    const wc = (await (await fetch(`${cfg.workerUrl}/config`)).json()) as {
+      treasury?: `0x${string}`;
+      mirror?: `0x${string}`;
+      mover?: `0x${string}`;
+    };
+    const operator = wc.mover ?? wc.treasury;
+    if (!operator || !wc.mirror) throw new Error("worker config unavailable — try again in a minute");
+    const ERC721_APPROVAL_ABI = [
+      { type: "function", name: "isApprovedForAll", stateMutability: "view", inputs: [{ name: "owner", type: "address" }, { name: "operator", type: "address" }], outputs: [{ type: "bool" }] },
+      { type: "function", name: "setApprovalForAll", stateMutability: "nonpayable", inputs: [{ name: "operator", type: "address" }, { name: "approved", type: "bool" }], outputs: [] },
+    ] as const;
+    const approved = async () =>
+      (await publicClient.readContract({
+        address: wc.mirror!,
+        abi: ERC721_APPROVAL_ABI,
+        functionName: "isApprovedForAll",
+        args: [address, operator],
+      })) as boolean;
+    if (await approved()) return;
+    const hash = await writeContractAsync({
+      address: wc.mirror,
+      abi: ERC721_APPROVAL_ABI,
+      functionName: "setApprovalForAll",
+      args: [operator, true],
+      chainId: base.id,
+    });
+    await publicClient.waitForTransactionReceipt({ hash });
+    // Stale-node guard (same as the USDC allowance poll): wait until the approval reflects.
+    for (let i = 0; i < 15 && !(await approved()); i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+    }
+  }, [address, publicClient, writeContractAsync]);
+
+  // MARKETPLACE BUY — same no-float rail as a rip (approve + deposit on Base → worker bridges →
+  // CC /marketplace/buy → mirror mint), but for a SPECIFIC card. Deliberately mirrors ripLive's
+  // approve/deposit/poll; ripLive is left untouched (it's a proven money path).
+  const buyLive = useCallback(
+    async (listing: BuyListingArg, onPhase?: (p: RipLivePhase, s?: RipStatus) => void): Promise<RipStatus & { paidUsd?: number }> => {
+      const cfg = ripLiveConfig();
+      if (!cfg) throw new Error("rip-live not configured (deploy addresses missing)");
+      if (!address) throw new Error("connect your wallet");
+      if (!publicClient) throw new Error("no Base RPC client");
+
+      const { input, depositBase } = buildBuy(cfg, listing, address);
+
+      // 1) Arm the worker's Intake watcher BEFORE the deposit lands.
+      await postRip(cfg.workerUrl, input);
+
+      // 2) Approve USDC → Intake (one-time infinite; skipped if allowance already covers it).
+      onPhase?.("approving");
+      const readAllowance = async () =>
+        (await publicClient.readContract({
+          address: cfg.usdcAddress,
+          abi: ERC20_APPROVE_ABI,
+          functionName: "allowance",
+          args: [address, cfg.intakeAddress],
+        })) as bigint;
+      if ((await readAllowance()) < depositBase) {
+        const approveHash = await writeContractAsync({
+          address: cfg.usdcAddress,
+          abi: ERC20_APPROVE_ABI,
+          functionName: "approve",
+          args: [cfg.intakeAddress, (1n << 256n) - 1n],
+          chainId: base.id,
+        });
+        await publicClient.waitForTransactionReceipt({ hash: approveHash });
+        for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) {
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+
+      // 3) Deposit, tagged by the sagaId. Retry through a stale-node revert (never a rejection).
+      onPhase?.("depositing");
+      let depositHash: `0x${string}` | undefined;
+      let lastErr: unknown;
+      for (let i = 0; i < 3 && !depositHash; i++) {
+        try {
+          depositHash = await writeContractAsync({
+            address: cfg.intakeAddress,
+            abi: INTAKE_DEPOSIT_ABI,
+            functionName: "deposit",
+            args: [input.id, depositBase],
+            chainId: base.id,
+          });
+        } catch (e) {
+          lastErr = e;
+          const msg = e instanceof Error ? e.message : String(e);
+          if (/user rejected|user denied|rejected the request/i.test(msg)) throw e;
+          await new Promise((r) => setTimeout(r, 2500));
+        }
+      }
+      if (!depositHash) throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+      await publicClient.waitForTransactionReceipt({ hash: depositHash });
+      const paidUsd = Number(depositBase) / 1e6;
+
+      // 4) Worker bridges + buys the card + mints the mirror. Poll for the outcome.
+      onPhase?.("processing");
+      const final = await waitForRip(cfg.workerUrl, input.id, { onUpdate: (s) => onPhase?.("processing", s) });
+      onPhase?.(final.status === "done" ? "done" : final.status === "manual" ? "manual" : "error", final);
+      return { ...final, paidUsd };
+    },
+    [address, publicClient, writeContractAsync]
+  );
+
+  // OFFER — same deposit rail as a buy, but the saga then PLACES an escrow-backed CC offer
+  // and stays open until the seller accepts (mirror mints) or the user cancels (refund).
+  // This resolves once the offer is PLACED; the fill can take days and is tracked separately.
+  const offerLive = useCallback(
+    async (
+      listing: { mint: string; ccId: string; priceRaw: number; sellerWallet?: string; card?: { name?: string; image?: string; back?: string; insuredUsd?: number } },
+      bidUsd: number,
+      onPhase?: (p: RipLivePhase, s?: OfferStatus) => void
+    ): Promise<OfferStatus> => {
+      const cfg = ripLiveConfig();
+      if (!cfg) throw new Error("rip-live not configured (deploy addresses missing)");
+      if (!address) throw new Error("connect your wallet");
+      if (!publicClient) throw new Error("no Base RPC client");
+
+      const { input, depositBase } = buildOffer(cfg, listing, bidUsd, address);
+      await postOffer(cfg.workerUrl, input); // arm the watcher BEFORE the deposit lands
+
+      onPhase?.("approving");
+      const readAllowance = async () =>
+        (await publicClient.readContract({
+          address: cfg.usdcAddress,
+          abi: ERC20_APPROVE_ABI,
+          functionName: "allowance",
+          args: [address, cfg.intakeAddress],
+        })) as bigint;
+      if ((await readAllowance()) < depositBase) {
+        const approveHash = await writeContractAsync({
+          address: cfg.usdcAddress,
+          abi: ERC20_APPROVE_ABI,
+          functionName: "approve",
+          args: [cfg.intakeAddress, (1n << 256n) - 1n],
+          chainId: base.id,
+        });
+        await publicClient.waitForTransactionReceipt({ hash: approveHash });
+        for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) {
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+
+      onPhase?.("depositing");
+      let depositHash: `0x${string}` | undefined;
+      let lastErr: unknown;
+      for (let i = 0; i < 3 && !depositHash; i++) {
+        try {
+          depositHash = await writeContractAsync({
+            address: cfg.intakeAddress,
+            abi: INTAKE_DEPOSIT_ABI,
+            functionName: "deposit",
+            args: [input.id, depositBase],
+            chainId: base.id,
+          });
+        } catch (e) {
+          lastErr = e;
+          const msg = e instanceof Error ? e.message : String(e);
+          if (/user rejected|user denied|rejected the request/i.test(msg)) throw e;
+          await new Promise((r) => setTimeout(r, 2500));
+        }
+      }
+      if (!depositHash) throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+      await publicClient.waitForTransactionReceipt({ hash: depositHash });
+
+      onPhase?.("processing");
+      const final = await waitForOfferPlacement(cfg.workerUrl, input.id, { onUpdate: (s) => onPhase?.("processing", s) });
+      onPhase?.(final.state === "open" || final.status === "done" ? "done" : final.status === "manual" ? "manual" : "error", final);
+      return final;
+    },
+    [address, publicClient, writeContractAsync]
+  );
+
+  // MEMBER-BUY — Base-only settlement: deposit the EXACT ask, the worker cancels the CC
+  // listing, transfers the mirror seller -> buyer, and pays the seller from the deposit.
+  // Settles in seconds (no bridge). Same deposit rail; its own saga + poll.
+  const memberBuyLive = useCallback(
+    async (
+      listing: { mint: string; mirrorTokenId: string; sellerBase: `0x${string}`; priceUsd: number; name?: string; image?: string },
+      onPhase?: (p: RipLivePhase, s?: MemberBuyStatus) => void
+    ): Promise<MemberBuyStatus> => {
+      const cfg = ripLiveConfig();
+      if (!cfg) throw new Error("rip-live not configured (deploy addresses missing)");
+      if (!address) throw new Error("connect your wallet");
+      if (!publicClient) throw new Error("no Base RPC client");
+
+      const { input, depositBase } = buildMemberBuy(listing, address);
+      await postMemberBuy(cfg.workerUrl, input); // settleability checks + watcher armed BEFORE money
+
+      onPhase?.("approving");
+      const readAllowance = async () =>
+        (await publicClient.readContract({
+          address: cfg.usdcAddress,
+          abi: ERC20_APPROVE_ABI,
+          functionName: "allowance",
+          args: [address, cfg.intakeAddress],
+        })) as bigint;
+      if ((await readAllowance()) < depositBase) {
+        const approveHash = await writeContractAsync({
+          address: cfg.usdcAddress,
+          abi: ERC20_APPROVE_ABI,
+          functionName: "approve",
+          args: [cfg.intakeAddress, (1n << 256n) - 1n],
+          chainId: base.id,
+        });
+        await publicClient.waitForTransactionReceipt({ hash: approveHash });
+        for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) {
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+
+      onPhase?.("depositing");
+      let depositHash: `0x${string}` | undefined;
+      let lastErr: unknown;
+      for (let i = 0; i < 3 && !depositHash; i++) {
+        try {
+          depositHash = await writeContractAsync({
+            address: cfg.intakeAddress,
+            abi: INTAKE_DEPOSIT_ABI,
+            functionName: "deposit",
+            args: [input.id, depositBase],
+            chainId: base.id,
+          });
+        } catch (e) {
+          lastErr = e;
+          const msg = e instanceof Error ? e.message : String(e);
+          if (/user rejected|user denied|rejected the request/i.test(msg)) throw e;
+          await new Promise((r) => setTimeout(r, 2500));
+        }
+      }
+      if (!depositHash) throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+      await publicClient.waitForTransactionReceipt({ hash: depositHash });
+
+      onPhase?.("processing");
+      const final = await waitForMemberBuy(cfg.workerUrl, input.id, { onUpdate: (s) => onPhase?.("processing", s) });
+      onPhase?.(final.state === "completed" ? "done" : final.status === "manual" ? "manual" : "error", final);
+      return final;
+    },
+    [address, publicClient, writeContractAsync]
+  );
+
+  // GIFT CREATE — same deposit rail as a rip, but the worker PARKS it until the recipient opens
+  // it. Returns the bearer claim token for the share link. No reveal (nothing is opened yet).
+  const giftLive = useCallback(
+    async (
+      machine: { slug: string; priceUsd: number; name?: string; image?: string },
+      bind?: { wallet?: string; xHandle?: string },
+      onPhase?: (p: RipLivePhase) => void
+    ): Promise<{ token: string }> => {
+      const cfg = ripLiveConfig();
+      if (!cfg) throw new Error("rip-live not configured (deploy addresses missing)");
+      if (!address) throw new Error("connect your wallet");
+      if (!publicClient) throw new Error("no Base RPC client");
+
+      const { input, depositBase } = await buildGift(cfg, machine, address, bind);
+      // 1) Register the gift + start its parked saga (arms the Intake watcher), get the token.
+      const { token } = await postGiftCreate(cfg.workerUrl, input);
+
+      // 2) Approve USDC → Intake (one-time infinite; skipped if allowance already covers it).
+      onPhase?.("approving");
+      const readAllowance = async () =>
+        (await publicClient.readContract({ address: cfg.usdcAddress, abi: ERC20_APPROVE_ABI, functionName: "allowance", args: [address, cfg.intakeAddress] })) as bigint;
+      if ((await readAllowance()) < depositBase) {
+        const approveHash = await writeContractAsync({ address: cfg.usdcAddress, abi: ERC20_APPROVE_ABI, functionName: "approve", args: [cfg.intakeAddress, (1n << 256n) - 1n], chainId: base.id });
+        await publicClient.waitForTransactionReceipt({ hash: approveHash });
+        for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) await new Promise((r) => setTimeout(r, 1500));
+      }
+
+      // 3) Deposit, tagged by the sagaId. Retry through a stale-node revert (never a rejection).
+      onPhase?.("depositing");
+      let depositHash: `0x${string}` | undefined;
+      let lastErr: unknown;
+      for (let i = 0; i < 3 && !depositHash; i++) {
+        try {
+          depositHash = await writeContractAsync({ address: cfg.intakeAddress, abi: INTAKE_DEPOSIT_ABI, functionName: "deposit", args: [input.id, depositBase], chainId: base.id });
+        } catch (e) {
+          lastErr = e;
+          const msg = e instanceof Error ? e.message : String(e);
+          if (/user rejected|user denied|rejected the request/i.test(msg)) throw e;
+          await new Promise((r) => setTimeout(r, 2500));
+        }
+      }
+      if (!depositHash) throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+      await publicClient.waitForTransactionReceipt({ hash: depositHash });
+      onPhase?.("done");
+      return { token };
+    },
+    [address, publicClient, writeContractAsync]
+  );
+
+  // GIFT OPEN — no deposit (the buyer already paid). Tell the worker to open it (non-turbo,
+  // inventory-gated server-side), then poll the underlying rip. The reveal cinematic is driven
+  // by the caller (providers.openGift) from the returned card.
+  const openGiftLive = useCallback(
+    async (token: string, onPhase?: (p: RipLivePhase, s?: RipStatus) => void): Promise<RipStatus> => {
+      const cfg = ripLiveConfig();
+      if (!cfg) throw new Error("rip-live not configured");
+      if (!address) throw new Error("connect your wallet");
+      const res = await postGiftOpen(cfg.workerUrl, token, address);
+      if (!res.ok || !res.sagaId) throw new Error(res.error ?? "couldn't open this gift right now");
+      onPhase?.("processing");
+      const final = await waitForRip(cfg.workerUrl, res.sagaId, { onUpdate: (s) => onPhase?.("processing", s) });
+      onPhase?.(final.status === "done" ? "done" : final.status === "manual" ? "manual" : "error", final);
+      return final;
+    },
+    [address]
+  );
+
+  return { ripLive, buyLive, offerLive, memberBuyLive, giftLive, openGiftLive, ensureMirrorApproval, ready };
+}

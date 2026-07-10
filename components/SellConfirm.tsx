@@ -1,0 +1,243 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { Card } from "@/lib/types";
+import { useScalpers } from "./providers";
+import { ripLiveConfig, fetchSellQuote } from "@/lib/rip-live";
+import { usd } from "@/lib/engine";
+import UsdcLogo from "./UsdcLogo";
+
+type Step = "quote" | "ready" | "selling" | "done" | "error";
+
+// Terminal-style settlement progress (same boot-line language as the rip's terminal loader).
+// The saga is one promise, so steps pace on timers tuned to the real legs: escrow ~12s,
+// buyback ~25s, then the bridge+payout leg holds until the promise resolves.
+function SettlementTerminal() {
+  const STEPS = ["locking your card in escrow", "executing the buyback at the locked quote", "routing your USDC to your wallet"];
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    const t1 = setTimeout(() => setN(1), 12_000);
+    const t2 = setTimeout(() => setN(2), 38_000);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, []);
+  return (
+    <div
+      style={{
+        background: "#0a0a0c",
+        border: "1px solid var(--sc-border, #1b2030)",
+        borderRadius: 12,
+        padding: "16px 16px 14px",
+      }}
+    >
+      <div className="boot-lines" style={{ minHeight: 0, gap: 10 }}>
+        {STEPS.slice(0, n + 1).map((s, i) => (
+          <div className={`boot-line ${i < n ? "ok" : "run"}`} key={i}>
+            <span className="boot-ic">{i < n ? "✓" : <span className="boot-spin" />}</span>
+            <span className="boot-txt">{s}</span>
+          </div>
+        ))}
+      </div>
+      <div
+        style={{
+          fontFamily: "var(--font-mono, monospace)",
+          fontSize: 11,
+          color: "var(--sc-text-mute, #626c85)",
+          margin: "16px 0 0",
+          display: "flex",
+          flexDirection: "column",
+          gap: 4,
+          whiteSpace: "nowrap",
+        }}
+      >
+        <span>keep this open — takes a minute or two.</span>
+        <span>first sale? a one-time approval pops up.</span>
+      </div>
+    </div>
+  );
+}
+
+// Instant-sell confirmation: fetches CC's LIVE quote, asks for explicit confirmation, then
+// drives the real sale (escrow -> buyback -> USDC payout on Base) with honest status copy.
+export default function SellConfirm({ card, onClose, onSold }: { card: Card; onClose: () => void; onSold: () => void }) {
+  const { sellLive } = useScalpers();
+  const [step, setStep] = useState<Step>("quote");
+  const [quoteUsd, setQuoteUsd] = useState<number | null>(null);
+  const [message, setMessage] = useState<string>("");
+
+  useEffect(() => {
+    let alive = true;
+    (async () => {
+      try {
+        const cfg = ripLiveConfig();
+        if (!cfg) throw new Error("selling isn't available right now");
+        const q = await fetchSellQuote(cfg.workerUrl, card.mint);
+        if (!alive) return;
+        if (!q.available || q.amountUsdc <= 0n) {
+          setMessage("Instant sell isn't available for this card right now (outside the 72h buyback window).");
+          setStep("error");
+          return;
+        }
+        setQuoteUsd(Number(q.amountUsdc) / 1e6);
+        setStep("ready");
+      } catch (e) {
+        if (!alive) return;
+        setMessage(e instanceof Error ? e.message : String(e));
+        setStep("error");
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [card.mint]);
+
+  const confirm = async () => {
+    setStep("selling");
+    try {
+      const paid = await sellLive(card);
+      setQuoteUsd(paid);
+      setStep("done");
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : String(e));
+      setStep("error");
+    }
+  };
+
+  const pct = card.buybackPct ?? 85;
+
+  return (
+    <div
+      className="sc-sheet"
+      onClick={step === "selling" ? undefined : onClose}
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 1000,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        background: "rgba(2,3,8,0.74)",
+        backdropFilter: "blur(6px)",
+        WebkitBackdropFilter: "blur(6px)",
+        padding: 20,
+      }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          width: "100%",
+          maxWidth: 432,
+          background: "var(--sc-surface-solid, #121522)",
+          border: "1px solid var(--sc-border, #1b2030)",
+          borderRadius: 18,
+          padding: "24px 24px 20px",
+          boxShadow: "0 26px 90px rgba(0,0,0,0.62)",
+        }}
+      >
+        <div
+          style={{
+            fontFamily: "var(--font-mono, monospace)",
+            fontSize: 10.5,
+            letterSpacing: 1.8,
+            textTransform: "uppercase",
+            color: "var(--sc-text-mute, #626c85)",
+            marginBottom: 14,
+          }}
+        >
+          SCALPERS <span style={{ color: "var(--sc-red, #ee1c2e)" }}>·</span> instant sell
+        </div>
+
+        {step === "quote" && (
+          <p className="dim" style={{ fontSize: 13.5, margin: "8px 0 4px" }}>
+            Fetching the live buyback quote…
+          </p>
+        )}
+
+        {step === "ready" && quoteUsd !== null && (
+          <>
+            <h3 style={{ fontSize: 19, fontWeight: 800, color: "#fff", margin: "0 0 9px", lineHeight: 1.3 }}>
+              Sell {card.name}?
+            </h3>
+            <div
+              style={{
+                display: "flex",
+                alignItems: "baseline",
+                gap: 8,
+                margin: "14px 0 6px",
+                fontFamily: "var(--font-mono)",
+              }}
+            >
+              <span style={{ fontSize: 30, fontWeight: 800, color: "#fff", display: "inline-flex", alignItems: "center", gap: 8 }}>
+                <UsdcLogo size={22} /> {usd(quoteUsd, 2)}
+              </span>
+              <span className="dim" style={{ fontSize: 12.5 }}>
+                {pct}% of insured value
+              </span>
+            </div>
+            <p className="dim" style={{ fontSize: 13, lineHeight: 1.6, margin: "10px 0 18px" }}>
+              The sale is final — your mirror returns to the vault and the card is sold back at the instant-buyback
+              rate. USDC is paid to your wallet on Base, usually within <b style={{ color: "#fff" }}>~2 minutes</b>.
+            </p>
+            <div style={{ display: "flex", gap: 10 }}>
+              <button
+                type="button"
+                onClick={onClose}
+                style={{
+                  flex: "0 0 auto",
+                  padding: "12px 20px",
+                  borderRadius: 12,
+                  background: "transparent",
+                  border: "1px solid var(--sc-border-hi, #283150)",
+                  color: "var(--sc-text-dim, #9aa3b8)",
+                  fontWeight: 700,
+                  fontSize: 13.5,
+                  cursor: "pointer",
+                }}
+              >
+                Cancel
+              </button>
+              <button className="sc-btn-primary" style={{ flex: 1 }} onClick={confirm}>
+                Sell for {usd(quoteUsd, 2)}
+              </button>
+            </div>
+          </>
+        )}
+
+        {step === "selling" && <SettlementTerminal />}
+
+        {step === "done" && quoteUsd !== null && (
+          <>
+            <h3 style={{ fontSize: 18, fontWeight: 800, color: "var(--sc-green)", margin: "0 0 9px" }}>
+              Sold — {usd(quoteUsd, 2)} USDC paid
+            </h3>
+            <p className="dim" style={{ fontSize: 13, lineHeight: 1.6, margin: "0 0 18px" }}>
+              The funds are in your Base wallet and your balance is updated.
+            </p>
+            <button
+              className="sc-btn-primary"
+              style={{ width: "100%" }}
+              onClick={() => {
+                onSold();
+                onClose();
+              }}
+            >
+              Done
+            </button>
+          </>
+        )}
+
+        {step === "error" && (
+          <>
+            <h3 style={{ fontSize: 17, fontWeight: 800, color: "#fff", margin: "0 0 9px" }}>Couldn&apos;t complete the sale</h3>
+            <p className="dim" style={{ fontSize: 13, lineHeight: 1.6, margin: "0 0 18px" }}>{message}</p>
+            <button className="sc-btn-primary" style={{ width: "100%" }} onClick={onClose}>
+              Close
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}

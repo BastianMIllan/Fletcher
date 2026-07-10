@@ -1,0 +1,110 @@
+"use client";
+
+import { useState } from "react";
+import type { Machine } from "@/lib/types";
+import { useScalpers } from "./providers";
+import { usd } from "@/lib/engine";
+import { useAvailability } from "@/lib/useAvailability";
+import UsdcLogo from "./UsdcLogo";
+import TurboModal from "./TurboModal";
+
+export default function RipButton({ machine }: { machine: Machine }) {
+  const { rip, phase, user, mounted, launched, walletConnected } = useScalpers();
+  const [turbo, setTurbo] = useState(false);
+  const [showTurboModal, setShowTurboModal] = useState(false);
+  const avail = useAvailability(machine.slug);
+
+  const broke = mounted && walletConnected && user.balanceUsdc < machine.priceUsd;
+  // When the machine is low on inventory, only a Turbo rip can go through (Commons auto-sell).
+  const blockedLow = avail.status === "low" && !turbo;
+  const disabled = !launched || phase !== "idle" || !walletConnected || broke || blockedLow;
+
+  // Turbo Open explains itself first (modal) → confirm → rip. A plain Open just rips.
+  const onClick = () => (turbo ? setShowTurboModal(true) : rip(machine, false));
+
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+      {showTurboModal && (
+        <TurboModal
+          machine={machine}
+          onCancel={() => setShowTurboModal(false)}
+          onConfirm={() => {
+            setShowTurboModal(false);
+            rip(machine, true);
+          }}
+        />
+      )}
+      <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+        <button
+          className="sc-btn-primary sc-btn-lg"
+          style={{ flex: 1 }}
+          disabled={disabled}
+          onClick={onClick}
+          title={blockedLow ? "Low on inventory — turn on Turbo to open it now" : undefined}
+        >
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+            {turbo ? "Turbo Open" : "Open Pack"} <UsdcLogo size={16} /> {usd(machine.priceUsd, 0)}
+          </span>
+        </button>
+
+        {/* Turbo toggle — mirrors Collector Crypt's own UX. */}
+        <button
+          type="button"
+          onClick={() => setTurbo((t) => !t)}
+          aria-pressed={turbo}
+          title="Turbo: if you hit a Common, it's instantly sold for cash and credited to your wallet. Lets you open machines that are low on inventory."
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 8,
+            background: "transparent",
+            border: "none",
+            cursor: "pointer",
+            color: "var(--text-dim, #9aa3b2)",
+            fontSize: 12.5,
+            fontWeight: 600,
+            whiteSpace: "nowrap",
+          }}
+        >
+          Turbo
+          <span
+            style={{
+              position: "relative",
+              width: 38,
+              height: 22,
+              borderRadius: 999,
+              background: turbo ? "linear-gradient(90deg,#7c4dff,#4f8bff)" : "rgba(255,255,255,0.14)",
+              transition: "background .18s ease",
+              flex: "0 0 auto",
+            }}
+          >
+            <span
+              style={{
+                position: "absolute",
+                top: 2,
+                left: turbo ? 18 : 2,
+                width: 18,
+                height: 18,
+                borderRadius: "50%",
+                background: "#fff",
+                transition: "left .18s ease",
+              }}
+            />
+          </span>
+        </button>
+      </div>
+
+      {/* Live availability hint — never let the user click blind into a depleted machine. */}
+      {avail.status === "low" && (
+        <div style={{ fontSize: 12, color: "#f0883e", lineHeight: 1.4 }}>
+          {turbo
+            ? "● Low on inventory — Turbo on, a Common will be auto-sold for cash."
+            : "● Low on inventory right now. Turn on Turbo to open it, or try another pack."}
+        </div>
+      )}
+      {avail.status === "live" && (
+        <div style={{ fontSize: 12, color: "#3fb950" }}>● In stock — ready to open.</div>
+      )}
+    </div>
+  );
+}

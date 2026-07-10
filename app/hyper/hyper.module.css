@@ -1,0 +1,510 @@
+/* HYPER PACK — full-bleed three.js stage (HyperCarousel3D: the five tier packs orbiting
+   a dais) with the tier panel floating over it on the right. Layout + surface styling
+   deliberately mirrors grail.module.css so the two games read as one product family. */
+
+/* ============================== the stage ============================== */
+.fullStage {
+  position: relative;
+  width: 100vw;
+  left: 50%;
+  transform: translateX(-50%);
+  height: calc(100dvh - 76px); /* viewport minus the nav */
+  min-height: 620px;
+  overflow: hidden;
+  background: #030304; /* paints the frame while the WebGL context boots */
+}
+@media (max-width: 920px) {
+  .fullStage {
+    height: auto;
+    min-height: 0;
+    overflow: visible;
+  }
+}
+
+.canvasFill {
+  position: absolute;
+  inset: 0;
+}
+@media (max-width: 920px) {
+  .canvasFill {
+    position: relative;
+    height: 52dvh;
+    min-height: 340px;
+  }
+}
+
+/* cinematic edge falloff over the WebGL frame — pointer-events off so orbit still works */
+.vignette {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse 75% 70% at 40% 46%, transparent 55%, rgba(0, 0, 0, 0.62) 100%);
+}
+
+/* ============================== the floating panel ============================== */
+.panel {
+  position: absolute;
+  right: clamp(18px, 5.5vw, 96px);
+  top: 50%;
+  transform: translateY(-50%);
+  width: min(410px, 90vw);
+  max-height: calc(100% - 36px);
+  overflow-y: auto;
+  scrollbar-width: none;
+  text-align: left;
+  z-index: 2;
+}
+.panel::-webkit-scrollbar {
+  display: none;
+}
+@media (max-width: 920px) {
+  .panel {
+    position: static;
+    transform: none;
+    max-height: none;
+    margin: 18px auto 28px;
+    padding: 0 16px;
+  }
+}
+
+.gameTag {
+  font-size: 12px;
+  font-weight: 900;
+  letter-spacing: 0.34em;
+  text-transform: uppercase;
+  color: var(--sc-red, #e84142);
+}
+.panelTitle {
+  margin: 6px 0 14px;
+  font-family: var(--font-display, inherit);
+  font-size: clamp(28px, 2.6vw, 38px);
+  font-weight: 900;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fff;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.infoBtn {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.75);
+  font-size: 14px;
+  font-weight: 800;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.infoBtn:hover {
+  border-color: var(--sc-red, #e84142);
+  color: #fff;
+}
+
+/* dark card surface — every panel section sits on one of these */
+.card {
+  background: rgba(12, 12, 15, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 14px;
+  padding: 14px 16px;
+  backdrop-filter: blur(8px);
+}
+.card + .card {
+  margin-top: 12px;
+}
+
+.valueLabel {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.5);
+}
+.valueRow {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-top: 7px;
+}
+.valueNum {
+  font-size: 32px;
+  font-weight: 900;
+  color: #fff;
+  line-height: 1;
+}
+.poolNote {
+  margin: 9px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.5);
+}
+
+/* ============================== tier rows ============================== */
+.tierRow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 2px;
+}
+.tierRow + .tierRow {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+/* the tier's actual pack foil, same art the carousel spins */
+.tierThumb {
+  flex: none;
+  width: 30px;
+  height: 44px;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.6));
+}
+.tierInfo {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.tierInfo b {
+  font-size: 13.5px;
+  color: #fff;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tierInfo i {
+  font-style: normal;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.55);
+}
+/* the buy CTA — same deep-crimson treatment as the Grail hit button */
+.tierBtn {
+  flex: none;
+  min-width: 84px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 70, 86, 0.45);
+  background: linear-gradient(180deg, #8c1422, #5c0d18);
+  box-shadow: 0 4px 18px rgba(140, 20, 34, 0.3);
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+  cursor: pointer;
+  transition: filter 0.15s ease, transform 0.06s ease;
+}
+.tierBtn:hover:not(:disabled) {
+  filter: brightness(1.18);
+}
+.tierBtn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.tierBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.hint {
+  margin: 10px 2px 1px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.45);
+}
+
+/* ============================== result banners ============================== */
+.resultBanner {
+  position: relative;
+  margin-top: 12px;
+  padding: 14px 38px 14px 16px;
+  border-radius: 14px;
+  font-size: 13px;
+  backdrop-filter: blur(8px);
+}
+.resultBanner p {
+  margin: 6px 0 0;
+  line-height: 1.5;
+  color: rgba(255, 255, 255, 0.82);
+}
+.resultBanner a {
+  color: #6ee7a0;
+}
+.resultHead {
+  font-size: 15.5px;
+  letter-spacing: 0.02em;
+}
+.resultWin {
+  background: rgba(20, 241, 149, 0.1);
+  border: 1px solid rgba(20, 241, 149, 0.45);
+  box-shadow: 0 0 38px -10px rgba(20, 241, 149, 0.55);
+}
+.resultWin .resultHead {
+  color: #6ee7a0;
+}
+.resultLoss {
+  background: rgba(232, 65, 66, 0.08);
+  border: 1px solid rgba(232, 65, 66, 0.35);
+}
+.resultLoss .resultHead {
+  color: #f87171;
+}
+.resultClose {
+  position: absolute;
+  top: 9px;
+  right: 11px;
+  border: 0;
+  background: none;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 14px;
+  cursor: pointer;
+}
+.resultClose:hover {
+  color: #fff;
+}
+.error {
+  margin: 12px 2px 0;
+  color: #f87171;
+  font-size: 13px;
+}
+
+/* ============================== recent hits feed ============================== */
+.feedHead {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.5);
+  margin-bottom: 8px;
+}
+.feed {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.feed li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.72);
+}
+.feed li b {
+  color: #fff;
+}
+.tagWin {
+  color: #6ee7a0;
+}
+.tagPending {
+  color: #fbbf24;
+}
+
+/* ============================== confirm modal (RIP IT / CANCEL) ==============================
+   Same composition as the Grail win overlay: the pack spinning softly on the LEFT (Pack3D),
+   the deal spelled out on the RIGHT — red game tag, big name, striped spec rows, CTA. */
+.confirmModal {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  width: min(860px, 94vw);
+  max-height: 88dvh;
+  background: #0c0c0f;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 18px;
+  padding: 18px;
+  text-align: left;
+  overflow: hidden;
+}
+@media (max-width: 760px) {
+  .confirmModal {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+}
+.confirmStage {
+  flex: 0 0 42%;
+  min-height: 380px;
+  position: relative;
+}
+@media (max-width: 760px) {
+  .confirmStage {
+    flex: none;
+    min-height: 250px;
+    width: 100%;
+  }
+}
+.confirmBody {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 14px 10px 14px 6px;
+  min-width: 0;
+}
+.confirmName {
+  margin: 6px 0 0;
+  font-size: clamp(20px, 2.2vw, 27px);
+  font-weight: 900;
+  letter-spacing: 0.02em;
+  color: #fff;
+  line-height: 1.15;
+}
+/* striped spec rows, exactly the win-overlay table language */
+.confirmSpecs {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.confirmSpecRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 9px 13px;
+  background: rgba(255, 255, 255, 0.045);
+  font-size: 12.5px;
+}
+.confirmSpecRow span {
+  color: rgba(255, 255, 255, 0.5);
+}
+.confirmSpecRow b {
+  color: #fff;
+  text-align: right;
+}
+.confirmCopy {
+  margin: 12px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: rgba(255, 255, 255, 0.45);
+}
+.confirmBlocked {
+  margin: 10px 2px 0;
+  font-size: 12px;
+  color: #f87171;
+}
+/* same deep-crimson treatment as the Grail hit button, full width */
+.ripBtn {
+  margin-top: 16px;
+  width: 100%;
+  padding: 14px 0;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 70, 86, 0.45);
+  background: linear-gradient(180deg, #8c1422, #5c0d18);
+  box-shadow: 0 6px 30px rgba(140, 20, 34, 0.35);
+  color: #fff;
+  font-size: 15px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: filter 0.15s ease, transform 0.06s ease;
+}
+.ripBtn:hover:not(:disabled) {
+  filter: brightness(1.18);
+}
+.ripBtn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+.ripBtn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.cancelBtn {
+  margin-top: 9px;
+  width: 100%;
+  padding: 11px 0;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: none;
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.cancelBtn:hover {
+  border-color: rgba(255, 255, 255, 0.35);
+  color: #fff;
+}
+
+/* ============================== info modal ============================== */
+.infoOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+.infoModal {
+  width: min(580px, 94vw);
+  max-height: 86dvh;
+  overflow-y: auto;
+  background: #0c0c0f;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 16px;
+  padding: 22px 24px;
+  text-align: left;
+}
+.infoHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 16px;
+  margin-bottom: 12px;
+}
+.infoClose {
+  border: 0;
+  background: none;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 16px;
+  cursor: pointer;
+}
+.infoClose:hover {
+  color: #fff;
+}
+.infoSteps {
+  margin: 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  font-size: 13.5px;
+  color: rgba(255, 255, 255, 0.82);
+}
+.oddsTable {
+  margin-top: 16px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.oddsRow {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  font-size: 12.5px;
+}
+.oddsRow + .oddsRow {
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+.legal {
+  margin: 16px 0 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: rgba(255, 255, 255, 0.4);
+}

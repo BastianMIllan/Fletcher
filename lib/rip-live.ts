@@ -1,0 +1,713 @@
+// Real rip flow (NO float): the browser pays USDC into the Intake contract on Base tagged
+// by a sagaId, tells the worker to run the rip, then polls until the mirror is minted.
+// Pure helpers here (no wallet/hooks) — the wagmi payment lives in useRipLive.ts.
+//
+// Activates only when the deploy env is present (see ripLiveConfig). Until then the UI stays
+// gated ("Launching soon").
+
+/** MirrorCard (ERC-721) on Base — the contract the user's mirror NFTs live on. */
+export const MIRROR_CARD_ADDRESS = process.env.NEXT_PUBLIC_MIRROR_ADDRESS || "0x11614F24Ac29F0a58D286BeC102026d8D31f8194";
+
+// PRICING MODEL (no markup, no float): the user pays CC's LIVE pack price + a tiny bridge-fee
+// buffer (a few cents). The buffer guarantees the full pack price survives the fast CCTP bridge
+// (Circle's fee comes OUT of the bridged amount); any leftover dust stays in the treasury and
+// offsets gas. The price is fetched from CC AT RIP TIME — never trusted from the UI grid.
+
+export type RipLiveConfig = {
+  workerUrl: string; // NEXT_PUBLIC_WORKER_URL — the deployed worker host
+  intakeAddress: `0x${string}`; // NEXT_PUBLIC_INTAKE_ADDRESS
+  usdcAddress: `0x${string}`; // Base USDC
+  vaultRecipient: string; // NEXT_PUBLIC_VAULT_RECIPIENT — our Solana vault (CC altRecipient)
+};
+
+/** Returns the live config iff every required deploy address is set, else null (stay gated). */
+export function ripLiveConfig(): RipLiveConfig | null {
+  const workerUrl = process.env.NEXT_PUBLIC_WORKER_URL;
+  const intakeAddress = process.env.NEXT_PUBLIC_INTAKE_ADDRESS as `0x${string}` | undefined;
+  const vaultRecipient = process.env.NEXT_PUBLIC_VAULT_RECIPIENT;
+  const usdcAddress = (process.env.NEXT_PUBLIC_USDC_ADDRESS || "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913") as `0x${string}`;
+  if (!workerUrl || !intakeAddress || !vaultRecipient) return null;
+  return { workerUrl, intakeAddress, usdcAddress, vaultRecipient };
+}
+
+export type ListingBuyInput = {
+  nftAddress: string;
+  priceUsd: number; // listing ask in USDC dollars
+  currency?: string;
+  tokenStandard?: string;
+  sellerWallet?: string;
+  card?: { name?: string; rarity?: string; image?: string; back?: string; insuredUsd?: number };
+};
+
+export type RipInput = {
+  id: `0x${string}`;
+  user: { base: `0x${string}` };
+  machineSlug: string;
+  pricePaidUsdc: string; // stringified 6-dec base units (JSON-safe; no bigint over the wire)
+  gachaCostUsdc: string;
+  vaultRecipient: string;
+  turbo?: boolean; // user's per-rip turbo choice
+  listing?: ListingBuyInput; // set => buy this specific CC marketplace card (not a random pack)
+};
+
+export type RipStatus = {
+  found: boolean;
+  id?: string;
+  state?: string;
+  status?: "running" | "done" | "manual";
+  machineSlug?: string;
+  at?: number; // epoch ms the rip started
+  paidUsd?: number; // what the user paid for this rip, in USD
+  card?: { mint: string; name: string; rarity: string; insuredUsd: number; image?: string; back?: string; autoSoldUsd?: number };
+  mirror?: { tokenId: string; txHash: string };
+  /** The user no longer owns this mirror ON-CHAIN (sold/transferred) — inventory drops it. */
+  mirrorGone?: boolean;
+  error?: string;
+};
+
+export type SellEvent = {
+  id: string;
+  state: string;
+  status: string;
+  at?: number;
+  cardName?: string;
+  cardMint: string;
+  payoutUsd: number;
+};
+
+/** A user's terminal rips + sells from the worker's durable store — the inventory + activity
+ *  source of truth. Survives any browser crash/refresh (the collection re-hydrates on connect). */
+export async function fetchUserRips(workerUrl: string, user: `0x${string}`): Promise<{ rips: RipStatus[]; sells: SellEvent[] }> {
+  try {
+    const r = await fetch(`${workerUrl}/rips/${user}`, { cache: "no-store" });
+    if (!r.ok) return { rips: [], sells: [] };
+    const j = (await r.json()) as { rips?: RipStatus[]; sells?: SellEvent[] };
+    return { rips: j.rips ?? [], sells: j.sells ?? [] };
+  } catch {
+    return { rips: [], sells: [] }; // worker unreachable — show what we have; never block the UI
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MEMBER LISTINGS — real resales: the worker lists the REAL card on CC's marketplace at the
+// member's price (treasury signs). No client-side mock state anywhere.
+// ---------------------------------------------------------------------------
+
+export type MemberListing = {
+  cardMint: string;
+  mirrorTokenId: string;
+  user: string;
+  priceUsd: number;
+  status: "live" | "delisted" | "sold_pending_payout" | "sold_paid";
+  listedAt: number;
+  soldAt?: number; // when the sale was detected (the worker sets it on sold_* transitions)
+  ripAt?: number; // when the card was RIPPED — CC's 72h buyback follows this
+  name?: string;
+  image?: string;
+  back?: string;
+  insuredUsd?: number;
+};
+
+// Canonical auth messages — MUST byte-match the worker's verification templates
+// (wrapper/src/server.ts). The user signs these (gasless) so nobody can list/delist/sell a
+// card they don't own just by knowing public ids.
+export const listMessage = (cardMint: string, priceUsd: number, ts: number) =>
+  `SCALPERS: list ${cardMint} for ${priceUsd} USDC ts ${ts}`;
+export const delistMessage = (cardMint: string, ts: number) => `SCALPERS: delist ${cardMint} ts ${ts}`;
+export const sellMessage = (cardMint: string, sagaId: string, ts: number) =>
+  `SCALPERS: sell ${cardMint} saga ${sagaId} ts ${ts}`;
+
+export async function postList(
+  workerUrl: string,
+  input: { user: `0x${string}`; mirrorTokenId: string; cardMint: string; priceUsd: number; ts: number; sig: string }
+): Promise<{ txSig: string }> {
+  const r = await fetch(`${workerUrl}/list`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const j = (await r.json()) as { txSig?: string; error?: string };
+  if (!r.ok) throw new Error(j.error ?? `listing failed (${r.status})`);
+  return { txSig: j.txSig ?? "" };
+}
+
+export async function postDelist(
+  workerUrl: string,
+  input: { user: `0x${string}`; cardMint: string; ts: number; sig: string }
+): Promise<void> {
+  const r = await fetch(`${workerUrl}/delist`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!r.ok) {
+    const j = (await r.json().catch(() => ({}))) as { error?: string };
+    throw new Error(j.error ?? `delisting failed (${r.status})`);
+  }
+}
+
+/** All live member listings (the marketplace SCALPERS tab + the user's own listed state). */
+export async function fetchMemberListings(workerUrl: string): Promise<MemberListing[]> {
+  try {
+    const r = await fetch(`${workerUrl}/member-listings`, { cache: "no-store" });
+    if (!r.ok) return [];
+    const j = (await r.json()) as { listings?: MemberListing[] };
+    return j.listings ?? [];
+  } catch {
+    return [];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MEMBER-BUY — buying a member's resale settles entirely on Base: the real card never moves
+// (its CC listing is cancelled), the MIRROR transfers seller -> buyer, and the seller is paid
+// directly from the buyer's deposit. No bridge, no fees — the deposit is the EXACT ask.
+// ---------------------------------------------------------------------------
+
+export type MemberBuyInput = {
+  id: `0x${string}`;
+  buyer: { base: `0x${string}` };
+  seller: { base: `0x${string}` };
+  cardMint: string;
+  mirrorTokenId: string;
+  priceUsdc: string; // EXACT ask in 6-dec base units (no bridge buffer — nothing bridges)
+  card?: { name?: string; image?: string };
+};
+
+export type MemberBuyStatus = {
+  found: boolean;
+  id?: string;
+  state?: string;
+  status?: "running" | "done" | "manual";
+  cardMint?: string;
+  mirrorTokenId?: string;
+  error?: string;
+};
+
+export function buildMemberBuy(
+  listing: { mint: string; mirrorTokenId: string; sellerBase: `0x${string}`; priceUsd: number; name?: string; image?: string },
+  buyer: `0x${string}`
+): { input: MemberBuyInput; depositBase: bigint } {
+  const depositBase = toUsdcBase(listing.priceUsd);
+  return {
+    depositBase,
+    input: {
+      id: genSagaId(),
+      buyer: { base: buyer },
+      seller: { base: listing.sellerBase },
+      cardMint: listing.mint,
+      mirrorTokenId: listing.mirrorTokenId,
+      priceUsdc: depositBase.toString(),
+      card: { name: listing.name, image: listing.image },
+    },
+  };
+}
+
+export async function postMemberBuy(workerUrl: string, input: MemberBuyInput): Promise<void> {
+  const r = await fetch(`${workerUrl}/member-buy`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!r.ok) {
+    const j = (await r.json().catch(() => ({}))) as { error?: string };
+    throw new Error(j.error ?? `buy start failed (${r.status})`);
+  }
+}
+
+export async function waitForMemberBuy(
+  workerUrl: string,
+  id: string,
+  opts: { onUpdate?: (s: MemberBuyStatus) => void } = {}
+): Promise<MemberBuyStatus> {
+  for (;;) {
+    let s: MemberBuyStatus = { found: false };
+    try {
+      const r = await fetch(`${workerUrl}/member-buy/${encodeURIComponent(id)}`, { cache: "no-store" });
+      if (r.ok) s = (await r.json()) as MemberBuyStatus;
+    } catch {
+      /* transient */
+    }
+    if (s.found) {
+      opts.onUpdate?.(s);
+      if (s.status === "done" || s.status === "manual") return s;
+    }
+    await new Promise((r) => setTimeout(r, 3000));
+  }
+}
+
+/** ALL of a user's member listings (any status) — sold_* drives the inventory drop. */
+export async function fetchUserListings(workerUrl: string, user: `0x${string}`): Promise<MemberListing[]> {
+  try {
+    const r = await fetch(`${workerUrl}/listings/${user}`, { cache: "no-store" });
+    if (!r.ok) return [];
+    const j = (await r.json()) as { listings?: MemberListing[] };
+    return j.listings ?? [];
+  } catch {
+    return [];
+  }
+}
+
+// ---------------------------------------------------------------------------
+// OFFERS — escrow-backed bids on CC-listed cards. The user's USDC deposits on Base (the
+// deposit IS the authorization, like a rip), bridges, and backs the on-chain CC offer.
+// ---------------------------------------------------------------------------
+
+export type OfferInput = {
+  id: `0x${string}`;
+  user: { base: `0x${string}` };
+  cardMint: string;
+  ccCardId: string;
+  priceUsd: number;
+  offerUsdc: string; // stringified 6-dec base units (bid + bridge buffer)
+  sellerWallet?: string;
+  card?: { name?: string; image?: string; back?: string; insuredUsd?: number };
+};
+
+export type OfferStatus = {
+  found: boolean;
+  id?: string;
+  state?: string;
+  status?: "running" | "done" | "manual";
+  cardMint?: string;
+  priceUsd?: number;
+  at?: number;
+  cardName?: string;
+  error?: string;
+};
+
+export const offerCancelMessage = (cardMint: string, sagaId: string, ts: number) =>
+  `SCALPERS: cancel-offer ${cardMint} saga ${sagaId} ts ${ts}`;
+
+/** Build the OfferInput + exact deposit: bid + the same few-cent bridge buffer as rips. */
+export function buildOffer(
+  cfg: RipLiveConfig,
+  listing: { mint: string; ccId: string; priceRaw: number; sellerWallet?: string; card?: OfferInput["card"] },
+  bidUsd: number,
+  user: `0x${string}`
+): { input: OfferInput; depositBase: bigint } {
+  const bidBase = toUsdcBase(bidUsd);
+  const bridged = bidBase + bridgeFeeBuffer(bidBase);
+  return {
+    depositBase: bridged,
+    input: {
+      id: genSagaId(),
+      user: { base: user },
+      cardMint: listing.mint,
+      ccCardId: listing.ccId,
+      priceUsd: bidUsd,
+      offerUsdc: bridged.toString(),
+      sellerWallet: listing.sellerWallet,
+      card: listing.card,
+    },
+  };
+}
+
+export async function postOffer(workerUrl: string, input: OfferInput): Promise<void> {
+  const r = await fetch(`${workerUrl}/offer`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!r.ok) {
+    const j = (await r.json().catch(() => ({}))) as { error?: string };
+    throw new Error(j.error ?? `offer start failed (${r.status})`);
+  }
+}
+
+export async function pollOfferStatus(workerUrl: string, id: string): Promise<OfferStatus> {
+  const r = await fetch(`${workerUrl}/offer/${encodeURIComponent(id)}`, { cache: "no-store" });
+  if (r.status === 404) return { found: false };
+  if (!r.ok) throw new Error(`worker /offer/${id} ${r.status}`);
+  return (await r.json()) as OfferStatus;
+}
+
+/** Wait until the offer is PLACED (state open) or fails — placement takes ~1-2 min (bridge);
+ *  the FILL can take days and is not waited on here. */
+export async function waitForOfferPlacement(
+  workerUrl: string,
+  id: string,
+  opts: { onUpdate?: (s: OfferStatus) => void } = {}
+): Promise<OfferStatus> {
+  for (;;) {
+    const s = await pollOfferStatus(workerUrl, id).catch(() => ({ found: false }) as OfferStatus);
+    if (s.found) {
+      opts.onUpdate?.(s);
+      if (s.state === "open" || s.status === "done" || s.status === "manual") return s;
+    }
+    await new Promise((r) => setTimeout(r, 4000));
+  }
+}
+
+export async function fetchMyOffers(workerUrl: string, user: `0x${string}`): Promise<OfferStatus[]> {
+  try {
+    const r = await fetch(`${workerUrl}/offers-mine/${user}`, { cache: "no-store" });
+    if (!r.ok) return [];
+    const j = (await r.json()) as { offers?: OfferStatus[] };
+    return j.offers ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function postOfferCancel(
+  workerUrl: string,
+  input: { user: `0x${string}`; id: string; cardMint: string; ts: number; sig: string }
+): Promise<void> {
+  const r = await fetch(`${workerUrl}/offer-cancel`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!r.ok) {
+    const j = (await r.json().catch(() => ({}))) as { error?: string };
+    throw new Error(j.error ?? `cancel failed (${r.status})`);
+  }
+}
+
+export type RecentOpening = {
+  mint?: string;
+  name: string;
+  image?: string;
+  back?: string;
+  rarity?: string;
+  valueUsd: number;
+  who: string;
+  at?: number;
+  packUsd?: number; // price of the pack this card came out of (absent on marketplace buys)
+  turbo?: boolean; // auto-sold rip (turbo pack) — the feed tags it
+  via?: string; // "x" => opened through the X bot
+};
+
+/** The global "Recent Openings" feed — packs ripped on SCALPERS across all users (OURS only,
+ *  never CC's global activity). Best-effort; returns [] if the worker is unreachable. */
+export async function fetchRecentOpenings(workerUrl: string): Promise<RecentOpening[]> {
+  try {
+    const r = await fetch(`${workerUrl}/recent-openings`, { next: { revalidate: 20 } });
+    if (!r.ok) return [];
+    const j = (await r.json()) as { openings?: RecentOpening[] };
+    return j.openings ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** USDC (6 decimals) base units from a dollar amount. */
+export function toUsdcBase(dollars: number): bigint {
+  return BigInt(Math.round(dollars * 1_000_000));
+}
+
+// ---------------------------------------------------------------------------
+// INSTANT SELL (live): quote -> start sell saga -> poll until paid.
+// The worker escrows the mirror, sells the real card back to CC, bridges CC's
+// proceeds to Base, and pays the user from THOSE funds (no float).
+// ---------------------------------------------------------------------------
+
+export type SellStatus = {
+  found: boolean;
+  id?: string;
+  state?: string;
+  status?: "running" | "done" | "manual";
+  payoutTx?: string;
+  error?: string;
+};
+
+/** CC's LIVE buyback quote (USDC base units). The sell must use exactly this amount. */
+export async function fetchSellQuote(workerUrl: string, mint: string): Promise<{ available: boolean; amountUsdc: bigint }> {
+  const r = await fetch(`${workerUrl}/sell-quote/${encodeURIComponent(mint)}`, { cache: "no-store" });
+  if (!r.ok) throw new Error(`quote failed (${r.status})`);
+  const j = (await r.json()) as { available: boolean; amountUsdc: string };
+  return { available: j.available, amountUsdc: BigInt(j.amountUsdc || "0") };
+}
+
+export async function postSell(
+  workerUrl: string,
+  input: {
+    id: `0x${string}`;
+    user: { base: `0x${string}` };
+    mirrorTokenId: string;
+    cardMint: string;
+    quoteUsdc: string;
+    cardName?: string;
+    ts: number;
+    sig: string;
+  }
+): Promise<void> {
+  const r = await fetch(`${workerUrl}/sell`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!r.ok) throw new Error(`sell start failed (${r.status}): ${await r.text()}`);
+}
+
+/** Poll the sell saga until it settles (paid) or escalates. ~3 min budget. */
+export async function waitForSell(workerUrl: string, id: string): Promise<SellStatus> {
+  const deadline = Date.now() + 180_000;
+  let last: SellStatus = { found: false };
+  while (Date.now() < deadline) {
+    try {
+      const r = await fetch(`${workerUrl}/sell/${encodeURIComponent(id)}`, { cache: "no-store" });
+      if (r.ok) {
+        last = (await r.json()) as SellStatus;
+        if (last.status === "done" || last.status === "manual") return last;
+      }
+    } catch {
+      /* transient poll error — keep trying */
+    }
+    await new Promise((res) => setTimeout(res, 2500));
+  }
+  return { ...last, error: last.error ?? "sell timed out — check your wallet; the payout may still land" };
+}
+
+/** Bridge-fee buffer: the worker burns with maxFee = amount/1000 + 1 (0.1% cap; Circle's actual
+ *  fast fee is ~1bp). buffer = ccPrice/999 + 2 guarantees minted-on-Solana >= ccPrice even at
+ *  the worst-case fee: 999*buffer >= ccPrice + 1000  =>  buffer >= maxFee(ccPrice + buffer). */
+export function bridgeFeeBuffer(ccBase: bigint): bigint {
+  return ccBase / 999n + 2n;
+}
+
+/** CC's LIVE price for a machine, in USD — the only number money math may trust. */
+export async function fetchLivePriceUsd(slug: string): Promise<number> {
+  const r = await fetch(`/api/price?slug=${encodeURIComponent(slug)}`, { cache: "no-store" });
+  if (!r.ok) {
+    const body = (await r.json().catch(() => ({}))) as { error?: string };
+    throw new Error(body.error ?? `price lookup failed (${r.status})`);
+  }
+  const j = (await r.json()) as { priceUsd: number };
+  if (!(j.priceUsd > 0)) throw new Error("price lookup returned no price");
+  return j.priceUsd;
+}
+
+/** 32-byte random saga id (bytes32) — the deposit tag + the worker's saga key. */
+export function genSagaId(): `0x${string}` {
+  const b = new Uint8Array(32);
+  crypto.getRandomValues(b);
+  return ("0x" + Array.from(b, (x) => x.toString(16).padStart(2, "0")).join("")) as `0x${string}`;
+}
+
+/** Build the RipInput + the exact USDC deposit, from CC's LIVE price (never the UI grid's).
+ *  deposit = pack price + bridge-fee buffer (a few cents) — the buffer is what keeps the FULL
+ *  pack price intact after Circle's fast-bridge fee. If CC's live price came in ABOVE what the
+ *  UI displayed, we abort (never charge more than the user saw). */
+export async function buildRip(
+  cfg: RipLiveConfig,
+  machine: { slug: string; priceUsd: number },
+  user: `0x${string}`,
+  turbo = false
+): Promise<{ input: RipInput; depositBase: bigint; livePriceUsd: number }> {
+  const livePriceUsd = await fetchLivePriceUsd(machine.slug);
+  if (livePriceUsd > machine.priceUsd + 0.01) {
+    throw new Error(
+      `the pack price changed ($${machine.priceUsd} → $${livePriceUsd}) — refresh the page to see current prices`
+    );
+  }
+  const ccBase = toUsdcBase(livePriceUsd);
+  const bridged = ccBase + bridgeFeeBuffer(ccBase); // burn amount: pack price survives the fee
+  return {
+    depositBase: bridged, // user covers pack + the few-cent network fee (transparent, no markup)
+    livePriceUsd,
+    input: {
+      id: genSagaId(),
+      user: { base: user },
+      machineSlug: machine.slug,
+      pricePaidUsdc: bridged.toString(),
+      gachaCostUsdc: bridged.toString(), // all of it bridges; CC takes the pack price on Solana
+      vaultRecipient: cfg.vaultRecipient,
+      turbo,
+    },
+  };
+}
+
+/** Build the RipInput for a MARKETPLACE BUY (a specific CC listing, not a random pack). The
+ *  deposit = listing ask + the same few-cent bridge-fee buffer, so the full ask survives the
+ *  CCTP fee and lands on Solana to pay the seller. Same no-float shape as buildRip; the worker
+ *  branches on `listing` to buy this exact card. */
+export function buildBuy(
+  cfg: RipLiveConfig,
+  listing: {
+    nftAddress: string;
+    priceUsd: number; // seller's USDC ask
+    buyUsd: number; // what the user pays (ask + our fee; fee is 0 today, so == ask)
+    currency?: string;
+    tokenStandard?: string;
+    sellerWallet?: string;
+    card?: ListingBuyInput["card"];
+  },
+  user: `0x${string}`
+): { input: RipInput; depositBase: bigint } {
+  const ccBase = toUsdcBase(listing.buyUsd);
+  const bridged = ccBase + bridgeFeeBuffer(ccBase); // ask survives the bridge fee
+  return {
+    depositBase: bridged,
+    input: {
+      id: genSagaId(),
+      user: { base: user },
+      machineSlug: "", // a buy has no gacha machine
+      pricePaidUsdc: bridged.toString(),
+      gachaCostUsdc: bridged.toString(), // all of it bridges; CC takes the ask on Solana
+      vaultRecipient: cfg.vaultRecipient,
+      listing: {
+        nftAddress: listing.nftAddress,
+        priceUsd: listing.priceUsd,
+        currency: listing.currency ?? "USDC",
+        tokenStandard: listing.tokenStandard,
+        sellerWallet: listing.sellerWallet,
+        card: listing.card,
+      },
+    },
+  };
+}
+
+export async function postRip(workerUrl: string, input: RipInput): Promise<void> {
+  const r = await fetch(`${workerUrl}/rip`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!r.ok) throw new Error(`worker /rip ${r.status}: ${await r.text()}`);
+}
+
+export async function pollRipStatus(workerUrl: string, id: string): Promise<RipStatus> {
+  const r = await fetch(`${workerUrl}/rip/${encodeURIComponent(id)}`, { cache: "no-store" });
+  if (r.status === 404) return { found: false };
+  if (!r.ok) throw new Error(`worker /rip/${id} ${r.status}`);
+  return (await r.json()) as RipStatus;
+}
+
+/** Poll until the saga is terminal (done = mirror minted, or manual = needs a human). */
+export async function waitForRip(
+  workerUrl: string,
+  id: string,
+  opts: { intervalMs?: number; timeoutMs?: number; onUpdate?: (s: RipStatus) => void } = {}
+): Promise<RipStatus> {
+  const interval = opts.intervalMs ?? 2500;
+  const deadline = Date.now() + (opts.timeoutMs ?? 180_000);
+  for (;;) {
+    let s: RipStatus;
+    try {
+      s = await pollRipStatus(workerUrl, id);
+    } catch {
+      s = { found: false };
+    }
+    opts.onUpdate?.(s);
+    if (s.found && (s.status === "done" || s.status === "manual")) return s;
+    if (Date.now() > deadline) return { ...s, error: s.error ?? "timeout — still processing; check your inventory shortly" };
+    await new Promise((r) => setTimeout(r, interval));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// GIFT PACKS — buy now, a friend opens later (claim link). The CREATE is the same
+// deposit rail as a rip (buildGift mirrors buildRip); the worker parks it until the
+// recipient opens it. OPEN needs no deposit — the buyer already paid.
+// ---------------------------------------------------------------------------
+export type GiftBind = { wallet?: string; xHandle?: string }; // who may claim — empty = open link
+export type GiftCreateInput = {
+  id: `0x${string}`;
+  payer: `0x${string}`;
+  machineSlug: string;
+  pricePaidUsdc: string;
+  gachaCostUsdc: string;
+  vaultRecipient: string;
+  name?: string;
+  image?: string;
+  boundWallet?: string;
+  boundXHandle?: string;
+};
+
+/** Build a gift's create-input + the exact USDC deposit, from CC's LIVE price (same fee buffer
+ *  + price-moved guard as buildRip). The recipient never pays — this is all the buyer covers.
+ *  `bind` locks who may claim: a wallet, an X @handle, or nothing (open link). */
+export async function buildGift(
+  cfg: RipLiveConfig,
+  machine: { slug: string; priceUsd: number; name?: string; image?: string },
+  payer: `0x${string}`,
+  bind?: GiftBind
+): Promise<{ input: GiftCreateInput; depositBase: bigint; livePriceUsd: number }> {
+  const livePriceUsd = await fetchLivePriceUsd(machine.slug);
+  if (livePriceUsd > machine.priceUsd + 0.01) {
+    throw new Error(`the pack price changed ($${machine.priceUsd} → $${livePriceUsd}) — refresh the page to see current prices`);
+  }
+  const ccBase = toUsdcBase(livePriceUsd);
+  const bridged = ccBase + bridgeFeeBuffer(ccBase);
+  return {
+    depositBase: bridged,
+    livePriceUsd,
+    input: {
+      id: genSagaId(),
+      payer,
+      machineSlug: machine.slug,
+      pricePaidUsdc: bridged.toString(),
+      gachaCostUsdc: bridged.toString(),
+      vaultRecipient: cfg.vaultRecipient,
+      name: machine.name,
+      image: machine.image,
+      boundWallet: bind?.wallet,
+      boundXHandle: bind?.xHandle,
+    },
+  };
+}
+
+/** Register the gift + start its parked saga — returns the bearer claim token for the link. */
+export async function postGiftCreate(workerUrl: string, input: GiftCreateInput): Promise<{ token: string; sagaId: string }> {
+  const r = await fetch(`${workerUrl}/gift/create`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+  if (!r.ok) throw new Error(`gift create failed (${r.status}): ${await r.text()}`);
+  return (await r.json()) as { token: string; sagaId: string };
+}
+
+export type GiftView = {
+  found: boolean;
+  token?: string;
+  machineSlug?: string;
+  name?: string;
+  image?: string;
+  amountUsd?: number;
+  status?: "funding" | "unclaimed" | "claimed" | "opening" | "opened" | "reclaimed";
+  claimedBy?: string;
+  boundWallet?: string;
+  boundXHandle?: string;
+  expiresAt?: number;
+};
+/** Public claim-page view — never reveals the card (undetermined until opened). */
+export async function fetchGiftByToken(workerUrl: string, token: string): Promise<GiftView> {
+  try {
+    const r = await fetch(`${workerUrl}/gift/${encodeURIComponent(token)}`, { cache: "no-store" });
+    if (!r.ok) return { found: false };
+    return (await r.json()) as GiftView;
+  } catch {
+    return { found: false };
+  }
+}
+
+export async function postGiftClaim(workerUrl: string, token: string, wallet: `0x${string}`): Promise<{ ok: boolean; status?: string; error?: string }> {
+  const r = await fetch(`${workerUrl}/gift/claim`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, wallet }) });
+  return (await r.json().catch(() => ({ ok: false, error: `claim failed (${r.status})` }))) as { ok: boolean; status?: string; error?: string };
+}
+
+export async function postGiftOpen(workerUrl: string, token: string, recipient: `0x${string}`): Promise<{ ok: boolean; sagaId?: string; error?: string }> {
+  const r = await fetch(`${workerUrl}/gift/open`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ token, recipient }) });
+  return (await r.json().catch(() => ({ ok: false, error: `open failed (${r.status})` }))) as { ok: boolean; sagaId?: string; error?: string };
+}
+
+export type GiftSummary = { token: string; machineSlug: string; name?: string; image?: string; amountUsd: number; at: number; sagaId: string };
+/** A wallet's UNOPENED gifts — feeds the nav bell + inventory. Best-effort. */
+export async function fetchGiftsForUser(workerUrl: string, wallet: `0x${string}`): Promise<GiftSummary[]> {
+  try {
+    const r = await fetch(`${workerUrl}/gifts/${wallet}`, { cache: "no-store" });
+    if (!r.ok) return [];
+    return ((await r.json()) as { gifts?: GiftSummary[] }).gifts ?? [];
+  } catch {
+    return [];
+  }
+}
+
+// Minimal ABIs for the two Base writes the browser makes.
+export const ERC20_APPROVE_ABI = [
+  { type: "function", name: "approve", stateMutability: "nonpayable", inputs: [{ name: "spender", type: "address" }, { name: "amount", type: "uint256" }], outputs: [{ type: "bool" }] },
+  { type: "function", name: "allowance", stateMutability: "view", inputs: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }], outputs: [{ type: "uint256" }] },
+] as const;
+
+export const INTAKE_DEPOSIT_ABI = [
+  { type: "function", name: "deposit", stateMutability: "nonpayable", inputs: [{ name: "sagaId", type: "bytes32" }, { name: "amount", type: "uint256" }], outputs: [] },
+] as const;

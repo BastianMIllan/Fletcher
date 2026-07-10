@@ -1,0 +1,406 @@
+/* ============================================================
+   SCALPERS POINTS — airdrop scoreboard.
+   One clean screen: slim header, leaderboard fills the height
+   (rows scroll inside it), quiet right rail. Red is used as a
+   single accent — title, rates, live dot, #1 row. Tokens come
+   from collector.css (crimson theme).
+   ============================================================ */
+
+.pts-page {
+  display: flex;
+  flex-direction: column;
+  padding-top: 24px;
+  padding-bottom: 24px;
+}
+
+/* Desktop: the page IS the viewport — no document scroll, the board scrolls inside. */
+@media (min-width: 941px) {
+  .pts-page {
+    height: calc(100vh - 62px); /* nav is 62px */
+    overflow: hidden;
+  }
+  body:has(.pts-page) {
+    overflow: hidden;
+  }
+  body:has(.pts-page) .sc-footer {
+    display: none;
+  }
+}
+
+/* ---------- top: your stats (inventory tile format) + CTA row ---------- */
+.pts-statrow {
+  flex: 0 0 auto;
+  margin-bottom: 14px;
+}
+.pts-cta {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.pts-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 10px 18px;
+  border-radius: 11px;
+  background: var(--sc-grad);
+  color: #fff;
+  font-weight: 800;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transition: filter 0.15s var(--ease), transform 0.15s var(--ease);
+}
+.pts-btn:hover {
+  filter: brightness(1.08);
+  transform: translateY(-1px);
+}
+/* "Show X tag" toggle — pushed to the right of the CTA row */
+.pts-tag-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--sc-border-hi);
+  background: var(--sc-surface);
+  color: var(--sc-text-dim);
+  font-weight: 700;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: 0.15s var(--ease);
+}
+.pts-tag-toggle:hover {
+  border-color: var(--sc-text-faint, #3a4258);
+  color: #fff;
+}
+.pts-tag-toggle:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.pts-switch {
+  position: relative;
+  width: 38px;
+  height: 21px;
+  border-radius: 999px;
+  background: var(--sc-border-hi);
+  transition: background 0.18s var(--ease);
+  flex: none;
+}
+.pts-switch.is-on {
+  background: var(--sc-red);
+}
+.pts-switch-knob {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 17px;
+  height: 17px;
+  border-radius: 999px;
+  background: #fff;
+  transition: transform 0.18s var(--ease);
+}
+.pts-switch.is-on .pts-switch-knob {
+  transform: translateX(17px);
+}
+.pts-switch.is-busy {
+  opacity: 0.7;
+}
+.pts-btn.is-ghost {
+  background: transparent;
+  border: 1px solid var(--sc-border-hi);
+  color: var(--sc-text);
+}
+.pts-btn.is-ghost:hover {
+  border-color: var(--sc-red);
+  filter: none;
+}
+
+/* ---------- content grid ---------- */
+.pts-grid {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 16px;
+  align-items: stretch;
+}
+
+/* leaderboard */
+.pts-board {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--sc-surface);
+  border: 1px solid var(--sc-border);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.pts-board-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 20px;
+  border-bottom: 1px solid var(--sc-border);
+}
+.pts-board-title {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--sc-text-dim);
+}
+.pts-live-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--sc-text-mute);
+  white-space: nowrap;
+}
+.pts-live-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--sc-red);
+}
+
+.pts-cols,
+.pts-row {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 70px 70px 70px 112px;
+  gap: 12px;
+  align-items: center;
+  padding: 0 20px;
+}
+.pts-cols {
+  flex: 0 0 auto;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--sc-text-mute);
+  border-bottom: 1px solid var(--sc-border);
+}
+.pts-rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.pts-row {
+  padding-top: 12px;
+  padding-bottom: 12px;
+  font-size: 13px;
+  border-bottom: 1px solid var(--sc-border);
+}
+.pts-row:last-child {
+  border-bottom: 0;
+}
+.pts-row.is-first {
+  background: rgba(238, 28, 46, 0.06);
+}
+.pts-row.is-you:not(.is-first) {
+  box-shadow: inset 2px 0 0 var(--sc-red);
+}
+.pts-rank {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 13.5px;
+  color: var(--sc-text-dim);
+}
+.pts-row.is-first .pts-rank {
+  color: var(--sc-red);
+}
+.pts-crown {
+  color: var(--sc-red);
+}
+.pts-wallet {
+  font-size: 12.5px;
+  letter-spacing: 0.04em;
+  color: var(--sc-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* clickable linked-X @handle on a leaderboard row */
+.pts-xtag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 9px;
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--sc-border-hi);
+  color: var(--sc-text-dim);
+  font-size: 11px;
+  font-weight: 700;
+  font-family: var(--font-body);
+  text-decoration: none;
+  vertical-align: middle;
+  transition: 0.15s;
+}
+.pts-xtag:hover {
+  color: #fff;
+  border-color: var(--sc-text-faint, #3a4258);
+}
+.pts-you-chip {
+  display: inline-block;
+  margin-left: 9px;
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  border: 1px solid rgba(238, 28, 46, 0.45);
+  color: var(--sc-red);
+  font-size: 9px;
+  font-weight: 800;
+  font-style: normal;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  vertical-align: 1px;
+}
+.pts-num {
+  text-align: right;
+  font-size: 12.5px;
+  color: var(--sc-text-dim);
+  font-variant-numeric: tabular-nums;
+}
+.pts-points {
+  font-weight: 800;
+  font-size: 13.5px;
+  color: var(--sc-text-hi);
+}
+.pts-row.is-first .pts-points {
+  color: var(--sc-red);
+}
+.pts-empty {
+  padding: 56px 20px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--sc-text-dim);
+}
+
+/* ---------- right rail ---------- */
+.pts-side {
+  flex: 0 0 312px;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow-y: auto;
+}
+.pts-panel {
+  background: var(--sc-surface);
+  border: 1px solid var(--sc-border);
+  border-radius: 14px;
+  padding: 12px 16px;
+}
+.pts-panel-title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--sc-text-mute);
+  padding: 3px 0 5px;
+}
+.pts-panel-title.is-red {
+  color: var(--sc-red);
+}
+.pts-subhead {
+  margin-top: 10px;
+  padding-bottom: 3px;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--sc-text-faint);
+}
+.pts-subhead:first-of-type {
+  margin-top: 4px;
+}
+.pts-price {
+  font-style: normal;
+  font-size: 11px;
+  color: var(--sc-text-mute);
+  margin-left: 4px;
+}
+.pts-kv {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 0;
+  font-size: 12.5px;
+  color: var(--sc-text-dim);
+}
+.pts-kv + .pts-kv {
+  border-top: 1px solid var(--sc-border);
+}
+.pts-kv b {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--sc-text-hi);
+  white-space: nowrap;
+}
+.pts-kv b.is-red {
+  color: var(--sc-red);
+}
+.pts-note {
+  margin-top: 4px;
+  padding-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--sc-text-dim);
+}
+.pts-note b {
+  color: var(--sc-text);
+}
+.pts-fine {
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 1.6;
+  color: var(--sc-text-faint);
+}
+
+/* ---------- responsive ---------- */
+@media (max-width: 940px) {
+  .pts-grid {
+    flex-direction: column;
+  }
+  .pts-side {
+    flex: none;
+    width: 100%;
+    overflow: visible;
+  }
+  .pts-rows {
+    overflow: visible;
+  }
+}
+@media (max-width: 720px) {
+  .pts-cols,
+  .pts-row {
+    grid-template-columns: 44px minmax(0, 1fr) 96px;
+  }
+  .pts-opt {
+    display: none;
+  }
+}
+
+/* mobile: CTA buttons stretch into tappable rows */
+@media (max-width: 720px) {
+  .pts-cta { flex-wrap: wrap; }
+  .pts-btn { flex: 1 1 auto; justify-content: center; min-height: 42px; }
+}

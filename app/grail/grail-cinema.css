@@ -1,0 +1,25 @@
+/* Global rules for the Grail win cinema — these target plain global classes
+   (.grail-win-cinema / .card3d), which CSS modules reject as "impure" selectors,
+   so they live here as a regular stylesheet imported by app/grail/page.tsx. */
+
+/* The 3D card sits left of the data panel at the SAME on-screen size as the pack-rip
+   reveal. PackOpen3D pulls its camera back with viewport height so the revealed card
+   lands at ~42% of viewport height; Card3D instead fills ~78% of whatever box it gets,
+   so a 56vh box puts the card at the matching ~44vh. */
+.grail-win-cinema .card3d {
+  position: absolute;
+  left: 37%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: min(60vw, 720px);
+  height: 56vh;
+  z-index: 2;
+}
+@media (max-width: 860px) {
+  .grail-win-cinema .card3d {
+    left: 50%;
+    top: 42%;
+    width: 92vw;
+    height: 48vh;
+  }
+}
