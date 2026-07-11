@@ -78,7 +78,13 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 const fmtWhole = (n: number) => Math.floor(n).toLocaleString("en-US");
 
-export function giveawayEngine(cfg: GiveawayConfig): { tick: () => Promise<void>; list: () => GiveawayRecord[] } {
+export type GiveawayStatus = { enabled: boolean; intervalMs: number; nextDropAt: number };
+export function giveawayEngine(cfg: GiveawayConfig): {
+  tick: () => Promise<void>;
+  list: () => GiveawayRecord[];
+  status: () => GiveawayStatus;
+  triggerNow: () => void;
+} {
   const log = cfg.log;
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const fs = require("node:fs") as typeof import("node:fs");
@@ -245,6 +251,24 @@ export function giveawayEngine(cfg: GiveawayConfig): { tick: () => Promise<void>
   let busy = false;
   return {
     list: () => state.records.slice().reverse(),
+
+    // The real drop schedule for the frontend countdown. nextDropAt = last run + interval; before the
+    // first run it's "now" (the next tick fires it). Persists across deploys (lastRunAt is on disk),
+    // so the countdown does NOT reset when we redeploy.
+    status: (): GiveawayStatus => ({
+      enabled: process.env.GIVEAWAY_ENABLED === "1",
+      intervalMs: cfg.intervalMs,
+      nextDropAt: state.lastRunAt ? state.lastRunAt + cfg.intervalMs : Date.now(),
+    }),
+
+    // Force the NEXT tick to drop immediately (clears the hourly wait). Every gate — enabled, budget,
+    // price, holders — still applies; this only skips the interval timer. After it drops, lastRunAt is
+    // stamped fresh, so the cadence returns to a clean 1 hour from that drop.
+    triggerNow: (): void => {
+      state.lastRunAt = 0;
+      persist();
+      log("giveaway: manual trigger armed — next maintenance tick will drop");
+    },
 
     async tick(): Promise<void> {
       if (process.env.GIVEAWAY_ENABLED !== "1") return;

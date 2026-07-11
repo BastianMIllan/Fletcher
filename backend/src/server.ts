@@ -42,7 +42,11 @@ export type SlabzProvider = {
 };
 
 /** Read-only holder-giveaway history (see src/giveaway.ts) — served at GET /giveaways. */
-export type GiveawayProvider = { list: () => unknown[] };
+export type GiveawayProvider = {
+  list: () => unknown[];
+  status?: () => { enabled: boolean; intervalMs: number; nextDropAt: number };
+  triggerNow?: () => void;
+};
 
 const startedAt = Date.now();
 
@@ -134,8 +138,24 @@ export async function route(
     return { status: 200, body: { openings: await worker.recentOpenings(500) } };
   }
   if (method === "GET" && path === "/giveaways") {
-    // Holder-flywheel giveaway history for the frontend popup (newest first).
-    return { status: 200, body: { giveaways: giveaway?.list() ?? [] }, headers: { "cache-control": "no-store" } };
+    // Holder-flywheel history + the real next-drop schedule for the frontend countdown (newest first).
+    const st = giveaway?.status?.();
+    return {
+      status: 200,
+      body: { giveaways: giveaway?.list() ?? [], nextDropAt: st?.nextDropAt ?? null, intervalMs: st?.intervalMs ?? 3_600_000, enabled: st?.enabled ?? false },
+      headers: { "cache-control": "no-store" },
+    };
+  }
+  if (method === "POST" && path === "/admin/giveaway-now") {
+    // OPERATOR: fire the next flywheel drop immediately (skips the hourly wait). Token-gated; every
+    // safety gate (enabled/budget/price/holders) still runs on the tick. Idempotent-ish: it just
+    // clears the interval timer, so a double call still yields one drop per maintenance tick.
+    const bG = (body ?? {}) as { token?: string };
+    const expectedG = process.env.ADMIN_TOKEN;
+    if (!expectedG || bG.token !== expectedG) return { status: 401, body: { error: "unauthorized" } };
+    if (!giveaway?.triggerNow) return { status: 400, body: { error: "giveaway not armed" } };
+    giveaway.triggerNow();
+    return { status: 200, body: { triggered: true, note: "next maintenance tick (<=45s) will drop" } };
   }
   if (method === "GET" && path === "/leaderboard") {
     // SCALPERS POINTS leaderboard (public): gacha-rip points from the durable saga store +
