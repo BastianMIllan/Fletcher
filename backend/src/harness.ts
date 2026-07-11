@@ -1,0 +1,504 @@
+// Exhaustive saga harness — proves the money-safety invariant on every branch
+// of the INSTANT (bridge-free) flow.
+//   npm test   ->  tsc -p tsconfig.run.json && node dist/harness.js
+
+import { PermanentError, type Executor, type Instance } from "./orchestrator/runner";
+import type { Command, Hex, RipContext, RipState } from "./orchestrator/types";
+import { makeRipExecutor, makeSellExecutor } from "./executors";
+import { buildRipEngine, buildSellEngine, mockDeps } from "./wire";
+import { InMemoryStore } from "./store/memory";
+import { usdc, userPriceUsdc } from "./domain/money";
+import { planRebalance, floatAlerts, type FloatTargets } from "./treasury/policy";
+import { TreasuryManager } from "./treasury/manager";
+import { mockBridge } from "./adapters/mocks";
+import { DOMAIN, evmToBytes32, attest } from "./adapters/cctp";
+import { liveBridge, memBridgeStore, fileBridgeStore } from "./adapters/bridge.live";
+import { filePayoutStore } from "./adapters/wallet.live";
+import { crankAcks, relayCctp, memPendingBurns, type AckSource, type CctpRelaySource } from "./treasury/cranks";
+import { route } from "./server";
+import type { Worker } from "./worker";
+import { fetchOpenOffers, OfferWatcher } from "./adapters/offers.live";
+import { ripSaga } from "./orchestrator/rip";
+
+const USER = "0x1111111111111111111111111111111111111111" as Hex;
+
+let pass = 0;
+let fail = 0;
+function ok(cond: boolean, name: string): void {
+  if (cond) {
+    pass += 1;
+    console.log(`  ok   ${name}`);
+  } else {
+    fail += 1;
+    console.log(`  FAIL ${name}`);
+  }
+}
+
+/** Wrap an executor so it throws a permanent error on one command kind. */
+function failOn<C, E>(base: Executor<C, E>, kind: Command["kind"]): Executor<C, E> {
+  return async (cmd, ctx) => {
+    if (cmd.kind === kind) throw new PermanentError(`injected failure on ${kind}`);
+    return base(cmd, ctx);
+  };
+}
+
+/** Wrap an executor so it throws a permanent error on either of two command kinds. */
+function failOn2<C, E>(base: Executor<C, E>, a: Command["kind"], b: Command["kind"]): Executor<C, E> {
+  return async (cmd, ctx) => {
+    if (cmd.kind === a || cmd.kind === b) throw new PermanentError(`injected failure on ${cmd.kind}`);
+    return base(cmd, ctx);
+  };
+}
+
+function ripInput(id: string) {
+  return {
+    id,
+    user: { base: USER },
+    machineSlug: "onepiece_250",
+    pricePaidUsdc: userPriceUsdc(250),
+    gachaCostUsdc: usdc(250),
+    vaultRecipient: "Vau1tSo1ana000000000000000000000000000000000",
+  };
+}
+function sellInput(id: string) {
+  return {
+    id,
+    user: { base: USER },
+    mirrorTokenId: 1001n,
+    cardMint: "So1aMintOPLuffyMangaRareXXXXXXXXXXXXXXXXXXXX",
+    quoteUsdc: usdc(272),
+  };
+}
+
+async function main(): Promise<void> {
+  // ------------- RIP (NO FLOAT: deposit -> sweep+bridge -> buy -> mint) -------------
+  console.log("\nRIP saga (no-float: bridge the user's USDC)");
+
+  {
+    // HTTP-boundary regression: the frontend posts amounts as JSON strings; start() must coerce
+    // to bigint or downstream math throws "Cannot mix BigInt..." (killed the first mainnet rip).
+    const r = ripSaga.start({
+      id: "rip-str",
+      user: { base: ("0x" + "1".repeat(40)) as Hex },
+      machineSlug: "pokemon_25",
+      pricePaidUsdc: "25025027",
+      gachaCostUsdc: "25025027",
+      vaultRecipient: "X",
+    });
+    ok(
+      typeof r.ctx.pricePaidUsdc === "bigint" && r.ctx.pricePaidUsdc === 25025027n && typeof r.ctx.gachaCostUsdc === "bigint",
+      "rip: HTTP string amounts coerced to bigint at the saga boundary"
+    );
+  }
+
+  {
+    const ri = await buildRipEngine(mockDeps()).start(ripInput("rip-happy"));
+    ok(ri.state === "completed" && ri.status === "done", "happy: completed");
+    ok(!!ri.ctx.card && !!ri.ctx.mirror, "happy: card pulled + mirror minted");
+    ok(ri.ctx.funded === true && !!ri.ctx.bridge, "happy: user's USDC bridged to Solana BEFORE buying (no float)");
+  }
+  {
+    // FUND_RIP fails before any buy. The deposit may or may not be swept, so we never
+    // auto-refund from Base — escalate.
+    const deps = mockDeps();
+    const ri = await buildRipEngine(deps, {}, failOn(makeRipExecutor(deps), "FUND_RIP")).start(ripInput("rip-fund"));
+    ok(ri.state === "manual_review", "fund_rip fails: manual_review (funds mid-bridge / not auto-refunded)");
+    ok(ri.ctx.funded !== true && !ri.ctx.card, "fund_rip fails: never funded, never bought");
+  }
+  {
+    // TURBO threads from the user's per-rip choice → ctx → BUY_GACHA command (so the buy +
+    // availability probe use the chosen turbo). turbo:true must reach the BUY_GACHA command.
+    const ctxT = ripSaga.start({
+      id: "rip-tflag",
+      user: { base: ("0x" + "2".repeat(40)) as Hex },
+      machineSlug: "pokemon_25",
+      pricePaidUsdc: "25000000",
+      gachaCostUsdc: "25000000",
+      vaultRecipient: "X",
+      turbo: true,
+    }).ctx;
+    const funded = ripSaga.reduce("fund_rip", ctxT, { type: "RIP_FUNDED", burnRef: "b", mintRef: "m" });
+    const buy = funded.commands.find((c) => c.kind === "BUY_GACHA") as { kind: "BUY_GACHA"; turbo?: boolean } | undefined;
+    ok(ctxT.turbo === true && buy?.turbo === true, "turbo: user choice threads start → ctx → BUY_GACHA command");
+  }
+  {
+    // TURBO auto-sell: a Common pull (card.autoSoldUsd set) must NOT mint a mirror — it
+    // routes to crediting_user (CREDIT_USER), then USER_CREDITED settles as auto_sold (= done).
+    const ctx0 = ripSaga.start(ripInput("rip-turbo")).ctx;
+    const credited = ripSaga.reduce("gacha_purchasing", ctx0, {
+      type: "GACHA_REVEALED",
+      card: { mint: "So111", name: "Common — instantly sold", rarity: "Common", insuredUsd: 18.5, autoSold: true, autoSoldUsd: 18.5 },
+    });
+    ok(
+      credited.state === "crediting_user" && credited.commands[0]?.kind === "CREDIT_USER" && credited.commands[0].amount === 18_500_000n,
+      "turbo auto-sell: GACHA_REVEALED(autoSold) -> crediting_user + CREDIT_USER($18.50)"
+    );
+    const done = ripSaga.reduce("crediting_user", credited.ctx, { type: "USER_CREDITED", txHash: ("0x" + "a".repeat(64)) as Hex });
+    ok(done.state === "auto_sold" && ripSaga.terminal("auto_sold") === "done", "turbo auto-sell: USER_CREDITED -> auto_sold (terminal done)");
+
+    // Defensive: autoSold but a MISSING/zero amount must escalate — NEVER mint a mirror of a
+    // sold card, never credit a guessed sum.
+    const zero = ripSaga.reduce("gacha_purchasing", ripSaga.start(ripInput("rip-turbo0")).ctx, {
+      type: "GACHA_REVEALED",
+      card: { mint: "So222", name: "Common — instantly sold", rarity: "Common", insuredUsd: 0, autoSold: true, autoSoldUsd: 0 },
+    });
+    ok(
+      zero.state === "manual_review" && !zero.commands.some((c) => c.kind === "MINT_MIRROR"),
+      "turbo auto-sell: zero/unknown buyback -> manual_review (never mints a mirror)"
+    );
+  }
+  {
+    // Availability-probe failure: the executor ALREADY refunded the intact deposit on-chain
+    // (reason carries the marker), so the saga settles cleanly as refunded — no human needed.
+    const t = ripSaga.reduce("fund_rip", ripSaga.start(ripInput("rip-probe")).ctx, {
+      type: "STEP_FAILED",
+      step: "fund_rip",
+      reason: "machine pokemon_25 unavailable at CC (Machine is empty) — deposit auto-refunded (0xref)",
+      permanent: true,
+    });
+    ok(t.state === "refunded" && t.commands.length === 0, "fund_rip probe-fail: auto-refunded -> refunded (not manual)");
+  }
+  {
+    // Buy fails AFTER funding (e.g. CC "Machine is empty"): the user's USDC is on Solana, so an
+    // Intake refund is impossible — AUTO-REFUND instead (bridge the swept USDC back + pay the
+    // user). No human, no stranded payment. This is the exact failure that stranded a real $50.
+    const deps = mockDeps();
+    const ri = await buildRipEngine(deps, {}, failOn(makeRipExecutor(deps), "BUY_GACHA")).start(ripInput("rip-gacha"));
+    ok(ri.state === "refunded", "gacha fails after funding: AUTO-REFUNDED (bridge-back + pay), not stranded");
+    ok(!ri.ctx.card && ri.ctx.funded === true && !!ri.ctx.refund, "gacha fails: funded, no card, user refunded from the swept funds");
+  }
+  {
+    // AUTO-REFUND falls back to manual_review ONLY if the bridge-back/refund itself fails
+    // permanently (the rare genuine human case — CC charged, card in limbo, Solana ATA short).
+    const deps = mockDeps();
+    const ri = await buildRipEngine(deps, {}, failOn2(makeRipExecutor(deps), "BUY_GACHA", "RESOLVE_BUY_FAILURE")).start(ripInput("rip-norefund"));
+    ok(ri.state === "manual_review" && !ri.ctx.refund, "auto-refund itself fails: escalates to manual_review (funds owed, alerted)");
+  }
+  {
+    // AUTO-HEAL an ALREADY-stuck buy-failure (a saga that reached manual_review before this
+    // path existed — exactly the real user's saga). One AUTO_REFUND event resolves it.
+    const stuck = ripSaga.reduce("manual_review", { ...ripSaga.start(ripInput("rip-heal")).ctx, funded: true, error: "Machine is empty" }, { type: "AUTO_REFUND" });
+    ok(stuck.state === "refunding_swept" && stuck.commands[0]?.kind === "RESOLVE_BUY_FAILURE", "AUTO_REFUND heals a stuck funded-no-card rip -> bridge-back + refund");
+    const guardCard = ripSaga.reduce("manual_review", { ...ripSaga.start(ripInput("rip-heal2")).ctx, funded: true, card: { mint: "m", name: "x", rarity: "Rare", insuredUsd: 9 } }, { type: "AUTO_REFUND" });
+    ok(guardCard.state === "manual_review" && guardCard.commands.length === 0, "AUTO_REFUND guard: a HELD card never refunds (mint-retry territory, not refund)");
+  }
+  {
+    const deps = mockDeps();
+    const ri = await buildRipEngine(deps, {}, failOn(makeRipExecutor(deps), "MINT_MIRROR")).start(ripInput("rip-mint"));
+    ok(ri.state === "manual_review" && ri.status === "manual", "mint fails (card held): manual_review");
+    ok(!!ri.ctx.card && !ri.ctx.mirror && !ri.ctx.refund, "INVARIANT: card held, NOT auto-refunded");
+  }
+  {
+    // RECYCLED-STOCK RETRY: mint fails once (e.g. the re-pulled card's mirror was parked in
+    // the treasury) -> manual_review; an operator RETRY_MINT re-issues MINT_MIRROR, which now
+    // succeeds (the live adapter hands over the parked mirror) -> completed.
+    const deps = mockDeps();
+    const exec = makeRipExecutor(deps);
+    let mintFails = 1;
+    const flaky: typeof exec = async (cmd, ctx) => {
+      if (cmd.kind === "MINT_MIRROR" && mintFails-- > 0) throw new PermanentError("mint conflict: parked in treasury");
+      return exec(cmd, ctx);
+    };
+    const eng = buildRipEngine(deps, {}, flaky);
+    const ri = await eng.start(ripInput("rip-retry"));
+    ok(ri.state === "manual_review" && !!ri.ctx.card && !ri.ctx.mirror, "retry setup: mint failed -> manual_review, card held");
+    const after = await eng.dispatch("rip-retry", { type: "RETRY_MINT" });
+    ok(after.state === "completed" && !!after.ctx.mirror && !after.ctx.error, "RETRY_MINT: manual_review -> completed, mirror delivered");
+  }
+  {
+    // RETRY_MINT guards — only a mint-stage escalation may retry; everything else no-ops.
+    const base = ripSaga.start(ripInput("rip-guard")).ctx;
+    const turbo = ripSaga.reduce(
+      "manual_review",
+      { ...base, card: { mint: "So1", name: "x", rarity: "Common", insuredUsd: 10, autoSold: true } },
+      { type: "RETRY_MINT" }
+    );
+    ok(turbo.state === "manual_review" && turbo.commands.length === 0, "RETRY_MINT guard: auto-sold (turbo) card never mints");
+    const noCard = ripSaga.reduce("manual_review", base, { type: "RETRY_MINT" });
+    ok(noCard.state === "manual_review" && noCard.commands.length === 0, "RETRY_MINT guard: no held card -> no-op");
+  }
+
+  // ---------------- GIFT (deferred-open: pay now, the recipient opens later) ----------------
+  {
+    // A funded gift PARKS — nothing is swept or bought until the recipient opens it.
+    const gi = await buildRipEngine(mockDeps()).start({ ...ripInput("gift-park"), gift: true });
+    ok(gi.state === "awaiting_open" && gi.ctx.funded !== true && !gi.ctx.card, "gift: deposit parks at awaiting_open (card undetermined until opened)");
+  }
+  {
+    // The recipient REDEEMs -> the rip runs now, and the mirror mints to the RECIPIENT, not the payer.
+    const RECIP = ("0x" + "9".repeat(40)) as Hex;
+    const eng = buildRipEngine(mockDeps());
+    await eng.start({ ...ripInput("gift-open"), gift: true });
+    const after = await eng.dispatch("gift-open", { type: "REDEEM", recipient: RECIP });
+    ok(after.state === "completed" && !!after.ctx.mirror, "gift REDEEM: rips through to completed, mirror minted");
+    ok(after.ctx.user.base === RECIP, "gift REDEEM: mirror mints to the OPENER, never the payer");
+  }
+  {
+    // An unopened gift reclaimed (expiry) refunds the PAYER — deposit was never swept, so it's a
+    // clean Intake refund, and it never rips.
+    const eng = buildRipEngine(mockDeps());
+    const g = await eng.start({ ...ripInput("gift-reclaim"), gift: true });
+    const payer = g.ctx.user.base;
+    const after = await eng.dispatch("gift-reclaim", { type: "GIFT_RECLAIM" });
+    ok(after.state === "refunded" && !after.ctx.card, "gift reclaim: refunded, never ripped");
+    ok(after.ctx.user.base === payer, "gift reclaim: refund goes to the payer");
+  }
+  {
+    // GIFT money-safety: a buy that fails AFTER the recipient opened (funds already swept) must
+    // refund the BUYER (giftPayer), never the recipient — the opener can never get the cash.
+    const RECIP = ("0x" + "9".repeat(40)) as Hex;
+    const PAYER = ("0x" + "1".repeat(40)) as Hex; // == ripInput's USER
+    const ctx = { ...ripSaga.start({ ...ripInput("gift-safe"), gift: true, giftPayer: PAYER }).ctx, user: { base: RECIP } };
+    const tr = ripSaga.reduce("gacha_purchasing", ctx, { type: "STEP_FAILED", step: "gacha_purchasing", reason: "Machine is empty", permanent: true });
+    const cmd = tr.commands.find((c) => c.kind === "RESOLVE_BUY_FAILURE") as { to: string } | undefined;
+    ok(tr.state === "refunding_swept" && cmd?.to === PAYER, "gift buy-fail refunds the BUYER, never the recipient");
+  }
+
+  // ---------------- SELL (instant: escrow -> CC buyback -> pay from CC's proceeds) ----------------
+  console.log("\nSELL saga (CC-buyback funded, no float)");
+
+  {
+    const si = await buildSellEngine(mockDeps()).start(sellInput("sell-happy"));
+    ok(si.state === "completed" && si.status === "done", "happy: completed");
+    ok(!!si.ctx.escrow && !!si.ctx.proceeds && !!si.ctx.payout, "happy: mirror locked -> CC bought it back -> user paid from CC's proceeds");
+  }
+  {
+    const deps = mockDeps();
+    const si = await buildSellEngine(deps, {}, failOn(makeSellExecutor(deps), "ESCROW_MIRROR")).start(sellInput("sell-escrow"));
+    ok(si.state === "aborted" && !si.ctx.proceeds && !si.ctx.payout, "escrow fails (nothing moved): aborted, no CC buyback attempted");
+  }
+  {
+    const deps = mockDeps();
+    const si = await buildSellEngine(deps, {}, failOn(makeSellExecutor(deps), "BUYBACK_CC")).start(sellInput("sell-buyback"));
+    ok(si.state === "aborted" && !!si.ctx.returned && !si.ctx.payout, "CC declines (pre-sale): mirror returned, user never charged");
+  }
+  {
+    const deps = mockDeps();
+    const si = await buildSellEngine(deps, {}, failOn(makeSellExecutor(deps), "PAY_USER")).start(sellInput("sell-pay"));
+    ok(si.state === "manual_review" && !!si.ctx.proceeds && !si.ctx.payout, "INVARIANT: after CC buys the card, a stuck payout escalates (never returns a sold card)");
+  }
+
+  // ---------------- Durability ----------------
+  console.log("\nDurability");
+
+  {
+    // Simulate a crash mid-flight in "gacha_purchasing".
+    const deps = mockDeps();
+    const store = new InMemoryStore<RipState, RipContext>();
+    const seeded: Instance<RipState, RipContext> = {
+      id: "rip-resume",
+      kind: "rip",
+      state: "gacha_purchasing",
+      ctx: ripInput("rip-resume"),
+      status: "running",
+      history: [],
+    };
+    await store.save(seeded);
+    const ri = await buildRipEngine(deps, {}, undefined, store).resume("rip-resume");
+    ok(ri.state === "completed" && !!ri.ctx.mirror, "resume from mid-state -> completed");
+  }
+  {
+    const eng = buildRipEngine(mockDeps());
+    const a = await eng.start(ripInput("rip-idem"));
+    const tok = a.ctx.mirror?.tokenId;
+    const b = await eng.dispatch("rip-idem", { type: "DEPOSIT_CONFIRMED", txHash: `0x${"e".repeat(64)}` as Hex });
+    ok(b.state === "completed" && b.ctx.mirror?.tokenId === tok, "duplicate event is a no-op (no double-mint)");
+  }
+
+  // ---------------- Treasury float policy + manager (background, off user path) ----------------
+  console.log("\nTreasury float policy");
+
+  const targets: FloatTargets = { baseMin: usdc(1000), solanaMin: usdc(1000), minBridge: usdc(50) };
+  {
+    // Base short, Solana rich -> bridge solana->base, capped by the deficit.
+    const plan = planRebalance({ base: usdc(200), solana: usdc(5000) }, targets);
+    ok(plan?.from === "solana" && plan?.to === "base" && plan?.amount === usdc(800), "rebalance: tops up the short chain from the rich one");
+  }
+  {
+    // Never drain the donor below its own minimum: only its surplus is movable.
+    const plan = planRebalance({ base: usdc(0), solana: usdc(1200) }, targets);
+    ok(plan?.amount === usdc(200), "rebalance: moves only the donor's surplus (never below its min)");
+  }
+  {
+    ok(planRebalance({ base: usdc(2000), solana: usdc(2000) }, targets) === null, "rebalance: both healthy -> no bridge");
+    ok(planRebalance({ base: usdc(10), solana: usdc(10) }, targets) === null, "rebalance: both short -> no internal bridge (alert instead)");
+    ok(planRebalance({ base: usdc(990), solana: usdc(1010) }, targets) === null, "rebalance: sub-minBridge deficit -> no dust bridge");
+    ok(floatAlerts({ base: usdc(10), solana: usdc(10) }, targets).length === 2, "alerts: both lows reported");
+  }
+  {
+    // Manager executes the planned bridge via the shared router and reports the amount.
+    let bridged = 0n;
+    const mgr = new TreasuryManager({
+      balances: async () => ({ base: usdc(100), solana: usdc(5000) }),
+      bridge: mockBridge(),
+      targets,
+      crankAcks: async () => { bridged += 1n; return 2; },
+      relayCctp: async () => 1,
+    });
+    const res = await mgr.tick();
+    ok(res.bridged === usdc(900) && res.alerts.length === 1, "manager.tick: bridged the deficit + raised the low-float alert");
+    ok(bridged === 1n, "manager.tick: cranked settlement acks");
+  }
+
+  console.log("\nBridge (CCTP V2)");
+  {
+    ok(DOMAIN.solana === 5 && DOMAIN.base === 6, "bridge: CCTP domains solana=5 base=6");
+    ok(evmToBytes32("0x01").length === 66 && evmToBytes32("0xABCdef0000000000000000000000000000000001").endsWith("abcdef0000000000000000000000000000000001"), "bridge: evmToBytes32 right-aligns to 32 bytes");
+
+    // attest() polls Circle until the attestation is complete (404 -> pending -> complete).
+    let calls = 0;
+    const fakeFetch = (async () => {
+      calls++;
+      if (calls < 2) return { ok: false, status: 404, json: async () => ({}) } as unknown as Response;
+      return { ok: true, status: 200, json: async () => ({ messages: [{ status: "complete", message: "0xMSG", attestation: "0xATT" }] }) } as unknown as Response;
+    }) as unknown as typeof fetch;
+    const att = await attest(5, "burnsig", { fetchImpl: fakeFetch, pollMs: 1, timeoutMs: 5000 });
+    ok(att.message === "0xMSG" && att.attestation === "0xATT" && calls === 2, "bridge: attest polls until complete");
+
+    // Idempotency: a retry with the same idemKey reuses the first burn — NEVER double-burns.
+    const store = memBridgeStore();
+    await store.put("k1", { route: "cctp", ref: "BURNSIG" });
+    const throwSolana = {
+      burn: async () => { throw new Error("MUST NOT burn on idempotent hit"); },
+      receive: async () => { throw new Error("nope"); },
+      recipientTokenAccount: () => "11111111111111111111111111111111",
+      canReceive: () => false,
+    };
+    const fakeSigner = { getAddress: async () => "0x" + "1".repeat(40) } as unknown as import("ethers").Signer;
+    const br = liveBridge({ evm: { signer: fakeSigner }, evmRecipient: "0x" + "2".repeat(40), solana: throwSolana, store });
+    const r = await br.bridge({ from: "solana", to: "base", amount: 100n, idemKey: "k1" });
+    ok(r.ref === "BURNSIG" && r.route === "cctp", "bridge: idempotent — reuses the first burn, never double-burns");
+
+    let threw = false;
+    try { await br.bridge({ from: "base", to: "base", amount: 1n, idemKey: "k2" }); } catch { threw = true; }
+    ok(threw, "bridge: rejects from==to");
+
+    // Durable store: a NEW instance over the same file (= a worker restart) still knows about
+    // the burn — the double-burn guard must survive a crash inside the burn->mint window.
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const os = require("node:os") as typeof import("node:os");
+    const fsPath = `${os.tmpdir()}/scalpers-bridge-store-test-${process.pid}.json`;
+    const s1 = fileBridgeStore(fsPath);
+    await s1.put("rip-1:FUND_RIP", { route: "cctp", ref: "0xBURN" });
+    const s2 = fileBridgeStore(fsPath); // "restart"
+    const after = await s2.get("rip-1:FUND_RIP");
+    ok(after?.ref === "0xBURN", "bridge: durable store survives a restart (double-burn guard)");
+    (require("node:fs") as typeof import("node:fs")).unlinkSync(fsPath);
+
+    // Payout store: the pinned nonce + recorded hash survive a restart, so a resumed payout
+    // returns the cached hash instead of broadcasting a second transfer (double-pay guard).
+    const payPath = `${os.tmpdir()}/scalpers-payout-store-test-${process.pid}.json`;
+    const p1 = filePayoutStore(payPath);
+    await p1.put("rip-x:CREDIT_USER", { nonce: 7 }); // pinned before broadcast
+    await p1.put("rip-x:CREDIT_USER", { nonce: 7, txHash: "0xPAID" }); // recorded on broadcast
+    const p2 = filePayoutStore(payPath); // "restart"
+    const pr = await p2.get("rip-x:CREDIT_USER");
+    ok(pr?.nonce === 7 && pr?.txHash === "0xPAID", "payout: durable store survives a restart (double-pay guard)");
+    (require("node:fs") as typeof import("node:fs")).unlinkSync(payPath);
+  }
+
+  console.log("\nSettlement cranks");
+  {
+    // crankAcks publishes every queued ack, counts successes, and a failure is skipped
+    // (left queued on-chain, retried next tick) — never crashes the loop.
+    const published: string[] = [];
+    const ackSrc: AckSource = {
+      pendingAcks: async () => [{ mint: "A", ack: 1 }, { mint: "B", ack: 3 }, { mint: "C", ack: 2 }],
+      publishAck: async (m) => {
+        if (m === "B") throw new Error("rpc down");
+        published.push(m);
+        return "sig" + m;
+      },
+    };
+    const nAcks = await crankAcks(ackSrc);
+    ok(nAcks === 2 && published.length === 2 && !published.includes("B"), "cranks: publishes acks, skips the failed one (retried next tick)");
+
+    // relayCctp mints each pending burn then CLEARS it; a failed one stays for retry
+    // (idempotent — never double-mints, never drops an unfinished burn).
+    const store = memPendingBurns();
+    await store.add({ id: "b1", sourceDomain: 5, burnTx: "t1" });
+    await store.add({ id: "b2", sourceDomain: 5, burnTx: "t2" });
+    const relaySrc: CctpRelaySource = {
+      pendingBurns: () => store.list(),
+      relay: async (b) => {
+        if (b.id === "b2") throw new Error("attestation still pending");
+        return "mint" + b.id;
+      },
+      markRelayed: async (id) => store.remove(id),
+    };
+    const nRelay = await relayCctp(relaySrc);
+    const left = await store.list();
+    ok(nRelay === 1 && left.length === 1 && left[0]?.id === "b2", "cranks: relays + clears minted burns, keeps the unfinished one for retry");
+  }
+
+  console.log("\nWorker host (HTTP)");
+  {
+    const calls: string[] = [];
+    const fakeWorker = {
+      startRip: async (i: { id: string }) => { calls.push("rip:" + i.id); },
+      startSell: async (i: { id: string }) => { calls.push("sell:" + i.id); },
+      ripStatus: async (id: string) =>
+        id === "rip1"
+          ? { found: true, id, state: "completed", status: "done", mirror: { tokenId: "1001", txHash: "0xabc" } }
+          : { found: false },
+    } as unknown as Worker;
+    const h = await route(fakeWorker, "GET", "/health", undefined);
+    ok(h.status === 200 && (h.body as { ok?: boolean }).ok === true, "host: GET /health -> 200 ok");
+    const r = await route(fakeWorker, "POST", "/rip", { id: "rip1" });
+    ok(r.status === 202 && calls.includes("rip:rip1"), "host: POST /rip starts a rip");
+    // Sells are signature-gated (EIP-191): unsigned -> 401, properly signed -> 202.
+    const unsigned = await route(fakeWorker, "POST", "/sell", { id: "sell1" });
+    ok(unsigned.status === 401, "host: POST /sell without a signature -> 401");
+    const { Wallet } = await import("ethers");
+    const seller = Wallet.createRandom();
+    const ts = Date.now();
+    const sig = await seller.signMessage(`SCALPERS: sell mintX saga sell1 ts ${ts}`);
+    const s = await route(fakeWorker, "POST", "/sell", {
+      id: "sell1",
+      user: { base: seller.address },
+      mirrorTokenId: "1",
+      cardMint: "mintX",
+      quoteUsdc: "1000000",
+      ts,
+      sig,
+    });
+    ok(s.status === 202 && calls.includes("sell:sell1"), "host: POST /sell starts a sell (signed)");
+    ok((await route(fakeWorker, "POST", "/rip", {})).status === 400, "host: POST /rip without id -> 400");
+    const st = await route(fakeWorker, "GET", "/rip/rip1", undefined);
+    ok(st.status === 200 && (st.body as { status?: string }).status === "done", "host: GET /rip/:id -> status (done + mirror)");
+    ok((await route(fakeWorker, "GET", "/rip/unknown", undefined)).status === 404, "host: GET /rip/:id unknown -> 404");
+    ok((await route(fakeWorker, "GET", "/nope", undefined)).status === 404, "host: unknown route -> 404");
+  }
+
+  console.log("\nBid-watcher / offers");
+  {
+    const mpResponse = {
+      filterNFtCard: [
+        { nftAddress: "MINT1", itemName: "Charizard", insuredValue: 1000, offers: [{ buyer: "bob", price: 850 }, { buyer: "amy", price: 900 }] },
+        { nftAddress: "MINT2", itemName: "Pikachu", insuredValue: 200, offers: [] },
+      ],
+    };
+    const fakeFetch = (async () => ({ ok: true, status: 200, text: async () => "", json: async () => mpResponse })) as unknown as typeof fetch;
+
+    const offers = await fetchOpenOffers("VAULT", { fetchImpl: fakeFetch });
+    ok(offers.length === 2 && offers[0]?.amountUsdc === 900 && offers[0]?.pctOfValue === 90, "offers: fetch maps + ranks bids (best first, % of value)");
+
+    let fired = 0;
+    const w = new OfferWatcher({ ownerAddress: "VAULT", fetchImpl: fakeFetch, onNew: () => { fired++; } });
+    await w.poll();
+    await w.poll(); // same offers -> no new fires
+    ok(fired === 2 && w.current().length === 2, "offers: watcher fires onNew once per new bid, then dedupes");
+
+    const fakeWorker2 = {} as unknown as Worker;
+    const res = await route(fakeWorker2, "GET", "/offers", undefined, { current: () => w.current() });
+    ok(res.status === 200 && (res.body as { offers: unknown[] }).offers.length === 2, "host: GET /offers serves the watcher snapshot");
+  }
+
+  console.log(`\n${pass} passed, ${fail} failed\n`);
+  process.exit(fail === 0 ? 0 : 1);
+}
+
+main().catch((e: unknown) => {
+  console.error(e);
+  process.exit(1);
+});

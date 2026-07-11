@@ -1,0 +1,224 @@
+// Production entrypoint for the worker host.  `npm run serve`  (after `npm run build`).
+//
+// Reads config from env, builds the live Worker, and starts the HTTP host + boot recovery.
+// Deploy this on a PERSISTENT host with a durable disk for DATA_DIR (the saga FileStore must
+// survive restarts). NOT Vercel/serverless.
+//
+// Required env:
+//   BASE_RPC, BASE_PRIVATE_KEY, MIRROR_ADDR, INTAKE_ADDR, USDC, TREASURY
+// Optional:
+//   PORT (8080), DATA_DIR (./.saga-state), MIRROR_ABI, INTAKE_ABI (artifact json paths),
+//   SOLANA_RPC + SOLANA_TREASURY_SECRET (json byte array) -> enables the real CCTP bridge.
+
+import "dotenv/config"; // load wrapper/.env so all the deployed addresses + keys are present
+import { readFileSync } from "node:fs";
+import { JsonRpcProvider, Wallet } from "ethers";
+import { Worker } from "./worker";
+import { startServer } from "./server";
+import { grailReader } from "./grail";
+import { hyperReader, hyperFulfiller } from "./hyperpack";
+import { slabzReader, slabzKeeper } from "./slabz";
+import { xLinkStore, xBot } from "./xbot";
+import type { LiveConfig } from "./wire.live";
+import { liveCc } from "./adapters/cc.live";
+import { LocalKeypairSigner } from "./adapters/signer";
+import type { CcAdapter } from "./adapters/cc";
+
+// Surface saga failures loudly (the orchestrator routes unrecoverable rips/sells to
+// manual_review; without this they'd scroll past silently). Optional ALERT_WEBHOOK gets a
+// POST — body carries BOTH `content` (Discord) and `text` (Slack/Mattermost), so one env
+// works with either. Support tickets ping too, and every boot sends a ✅ so a silent,
+// misconfigured webhook is caught on the next deploy instead of during an incident.
+function withAlerts(base: (m: string) => void): (m: string) => void {
+  const hook = process.env.ALERT_WEBHOOK;
+  const ping = (msg: string) => {
+    if (!hook) return;
+    const s = msg.slice(0, 1900); // Discord caps content at 2000
+    void fetch(hook, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ content: s, text: s }) }).catch(() => {});
+  };
+  return (m) => {
+    base(m);
+    if (/manual_review|FAILED|ABORT|\berror\b|SUPPORT TICKET/i.test(m)) {
+      base(`🚨 ALERT — needs a human: ${m}`);
+      ping(`🚨 SCALPERS — needs a human:\n${m}`);
+    } else if (m.includes("SCALPERS worker host up")) {
+      ping(`✅ SCALPERS worker live (deploy ok)`);
+    }
+  };
+}
+
+function env(k: string, required = true): string {
+  const v = process.env[k];
+  if (!v && required) throw new Error(`missing required env: ${k}`);
+  return v ?? "";
+}
+function abiOf(path: string): ReadonlyArray<unknown> {
+  return (JSON.parse(readFileSync(path, "utf8")) as { abi: ReadonlyArray<unknown> }).abi;
+}
+/** Decode a Solana secret in EITHER format: a JSON byte array [12,34,…] OR a base58 string
+ *  (Phantom "export private key"). */
+function decodeSolSecret(s: string): Uint8Array {
+  const t = s.trim();
+  if (t.startsWith("[")) return Uint8Array.from(JSON.parse(t) as number[]);
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const bs58 = require("bs58") as { decode: (s: string) => Uint8Array };
+  return bs58.decode(t);
+}
+
+async function main(): Promise<void> {
+  const log = withAlerts((m: string) => console.log(`[${new Date().toISOString()}] ${m}`));
+  const provider = new JsonRpcProvider(env("BASE_RPC"));
+  const signer = new Wallet(env("BASE_PRIVATE_KEY"), provider);
+
+  // Durable state dir — resolved to an ABSOLUTE path anchored at the package root (dist/..),
+  // so running under pm2/systemd/another cwd can't silently fork the saga/bridge/pull state.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const { resolve, join } = require("node:path") as typeof import("node:path");
+  const dataDir = resolve(process.env.DATA_DIR || join(__dirname, "..", ".saga-state"));
+
+  // Solana treasury secret (base58 OR JSON byte array) — shared by the CC signer + the bridge.
+  const solSecret = process.env.SOLANA_TREASURY_SECRET ? decodeSolSecret(env("SOLANA_TREASURY_SECRET")) : undefined;
+
+  // REAL Collector Crypt gacha adapter. Without it, liveDeps() falls back to mockCc() and a
+  // rip buys nothing real. Raw-key signer is OK for the first mainnet test; swap to TurnkeySigner
+  // before real users (same call site).
+  let cc: CcAdapter | undefined;
+  if (solSecret) {
+    const ccSigner = new LocalKeypairSigner(Uint8Array.from(solSecret));
+    cc = liveCc({
+      network: (process.env.CC_NETWORK as "devnet" | "mainnet") || "mainnet",
+      player: ccSigner,
+      apiKey: process.env.CC_API_KEY,
+      vault: process.env.VAULT_ADDRESS,
+      buybackRecipient: process.env.BUYBACK_RECIPIENT,
+      stateFile: join(dataDir, "cc-pulls.json"), // double-charge guard: pull recovery state
+      turbo: process.env.CC_TURBO === "1", // default OFF — give the real card, never auto-sell
+      token: process.env.CC_TOKEN || "USDC", // CC charges the player in this token
+    });
+    log(`CC adapter: LIVE gacha (player ${ccSigner.address}, network ${process.env.CC_NETWORK || "mainnet"})`);
+  } else {
+    log("⚠️  SOLANA_TREASURY_SECRET unset — CC adapter is MOCK; rips will NOT buy real packs.");
+  }
+
+  const cfg: LiveConfig = {
+    evm: { signer },
+    mirror: { address: env("MIRROR_ADDR"), abi: abiOf(process.env.MIRROR_ABI || "artifacts/contracts/MirrorCard.sol/MirrorCard.json") },
+    intake: { address: env("INTAKE_ADDR"), abi: abiOf(process.env.INTAKE_ABI || "artifacts/contracts/Intake.sol/Intake.json") },
+    usdc: env("USDC"),
+    treasury: process.env.TREASURY || signer.address, // default to the deployer (no separate treasury)
+    desk: process.env.DESK_ADDR, // SettlementDesk — the approval target users grant (verified contract)
+    dataDir,
+    cc,
+    bridge: solSecret && process.env.SOLANA_RPC
+      ? { solanaRpc: env("SOLANA_RPC"), solanaTreasurySecret: solSecret, log }
+      : undefined,
+  };
+
+  const worker = new Worker(cfg, { log });
+  // Alchemy's free tier caps eth_getLogs at a 10-block range, so DON'T replay Intake history
+  // from block 0 — start the deposit watcher from ~now and let it catch the rip's deposit live.
+  // (Set FROM_BLOCK to replay from a specific block if you ever need catch-up; a paid RPC lifts
+  // the limit.) We back off a few blocks for safety.
+  const head = process.env.FROM_BLOCK ? Number(process.env.FROM_BLOCK) : await provider.getBlockNumber();
+  const fromBlock = Math.max(0, head - 5);
+  // Grail Break read model — pure on-chain reads, only when the game is deployed.
+  const grail = process.env.GRAIL_GAME_ADDR
+    ? grailReader(provider, env("GRAIL_GAME_ADDR"), process.env.SCALPERS_TOKEN)
+    : undefined;
+  if (grail) log(`Grail Break reader: ${process.env.GRAIL_GAME_ADDR}`);
+
+  // HYPER PACK — reader (GET /hyperpack) + the win fulfiller (maintenance tick), only when
+  // the game is deployed. The fulfiller turns on-chain wins into real pack rips: it needs the
+  // Solana vault (CC altRecipient) — same address user rips deliver to.
+  const hyper = process.env.HYPERPACK_ADDR ? hyperReader(provider, env("HYPERPACK_ADDR")) : undefined;
+  const hyperFul =
+    process.env.HYPERPACK_ADDR && process.env.VAULT_ADDRESS
+      ? hyperFulfiller({
+          worker,
+          signer,
+          gameAddress: env("HYPERPACK_ADDR"),
+          intakeAddress: env("INTAKE_ADDR"),
+          usdcAddress: env("USDC"),
+          vaultRecipient: env("VAULT_ADDRESS"),
+          dataDir,
+          log,
+        })
+      : undefined;
+  if (hyper) log(`HYPER PACK reader: ${process.env.HYPERPACK_ADDR}${hyperFul ? " (+fulfiller)" : " (read-only — set VAULT_ADDRESS to fulfill wins)"}`);
+
+  // SLABZ SCRATCH — reader (GET /slabz) + a randomness keeper (maintenance tick), only when
+  // the game is deployed. No fulfiller: the prize card is already vaulted on Base and the
+  // winner claims it directly — the keeper just retries stuck randomness requests.
+  const slabz = process.env.SLABZ_ADDRESS ? slabzReader(provider, env("SLABZ_ADDRESS")) : undefined;
+  const slabzKeep = process.env.SLABZ_ADDRESS
+    ? slabzKeeper({ signer, gameAddress: env("SLABZ_ADDRESS"), dataDir, log })
+    : undefined;
+  if (slabz) log(`SLABZ reader: ${process.env.SLABZ_ADDRESS} (+randomness keeper)`);
+
+  // X BOT — tweet-to-rip. The link store (X account <-> wallet) is always on so users can
+  // link before the bot itself launches; the bot needs the deployed XBotIntake + X API creds.
+  const xlinks = xLinkStore(dataDir);
+  const xEnvOk = ["XBOT_INTAKE_ADDR", "X_BEARER_TOKEN", "X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_SECRET", "X_BOT_USER_ID"].filter((k) => !process.env[k]);
+  const bot =
+    xEnvOk.length === 0 && process.env.VAULT_ADDRESS
+      ? xBot({
+          worker,
+          signer,
+          links: xlinks,
+          xbotIntakeAddress: env("XBOT_INTAKE_ADDR"),
+          usdcAddress: env("USDC"),
+          vaultRecipient: env("VAULT_ADDRESS"),
+          dataDir,
+          siteUrl: process.env.SITE_URL || "https://scalpers.cards",
+          x: {
+            bearer: env("X_BEARER_TOKEN"),
+            apiKey: env("X_API_KEY"),
+            apiSecret: env("X_API_SECRET"),
+            accessToken: env("X_ACCESS_TOKEN"),
+            accessSecret: env("X_ACCESS_SECRET"),
+            botUserId: env("X_BOT_USER_ID"),
+            botHandle: process.env.X_BOT_HANDLE || "scalpers_cards",
+          },
+          anthropicKey: process.env.ANTHROPIC_API_KEY,
+          pollMs: process.env.XBOT_POLL_MS ? Number(process.env.XBOT_POLL_MS) : undefined,
+          maxRipsPerHour: process.env.XBOT_MAX_RIPS_PER_HOUR ? Number(process.env.XBOT_MAX_RIPS_PER_HOUR) : undefined,
+          log,
+        })
+      : undefined;
+  if (bot) log(`X BOT: live (@${process.env.X_BOT_HANDLE || "scalpers_cards"}, parser ${process.env.ANTHROPIC_API_KEY ? "Claude Haiku" : "keyword fallback"})`);
+  else log(`X BOT: off — missing ${[...xEnvOk, ...(process.env.VAULT_ADDRESS ? [] : ["VAULT_ADDRESS"])].join(", ") || "nothing?"} (link endpoints still up)`);
+
+  // NOTE: the background TreasuryManager (rebalance + settlement cranks) slots in via
+  // startServer({ manager }) once its sources are fully wired. The host runs RIP/SELL today.
+  await startServer({ worker, port: Number(process.env.PORT || "8080"), fromBlock, grail, hyper, slabz, xlinks, log });
+  log("SCALPERS worker host up");
+
+  // MAINTENANCE TICK (boot + every 45s):
+  //  - keep the mirror-metadata cache warm (explorers crawl tokenURI at mint; a cold lookup
+  //    can outlast their fetch timeout and they cache "no metadata") — new mints warm in
+  //    seconds, cached tokens are skipped (the tick costs one nextId eth_call);
+  //  - watch member listings for sales (custody loss -> the member is owed) and AUTO-PAY the
+  //    proceeds Solana->Base to the member's wallet (exactly-once legs).
+  const tick = () =>
+    Promise.allSettled([
+      worker.prewarmMeta(),
+      worker.healStuckRips(), // auto-resolve any stuck rip: retry the mint OR bridge-back + refund
+      worker.reclaimExpiredGifts(), // auto-refund the payer for unopened gifts past their expiry
+      worker.checkListings(),
+      worker.payoutSoldListings(), // CC-filled sales pay the member automatically
+      worker.checkOffers(),
+      worker.syncMemberBuys(),
+      hyperFul?.tick() ?? Promise.resolve(), // HYPER PACK wins -> real pack rips
+      slabzKeep?.tick() ?? Promise.resolve(), // SLABZ: retry stuck randomness requests
+      bot?.tick() ?? Promise.resolve(), // X BOT: poll mentions + settle tweet-rips
+    ]).then((rs) => {
+      for (const r of rs) if (r.status === "rejected") log(`maintenance tick: ${String(r.reason).slice(0, 120)}`);
+    });
+  void tick();
+  setInterval(tick, 45_000).unref();
+}
+
+main().catch((e) => {
+  console.error(e);
+  process.exit(1);
+});

@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+.saga-state/
+cache/
+artifacts/
+*keypair*.json
+id.json

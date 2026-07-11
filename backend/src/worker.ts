@@ -1,0 +1,1462 @@
+// The orchestrator worker — the long-running off-chain process that drives the
+// RIP/SELL sagas live. This is the "glue" that turns the pure reducers + durable
+// engine into a running service.
+//
+// Responsibilities:
+//   1. boot recovery — resume() every saga left mid-flight by the last process
+//      (crash-safe, because state is in the durable FileStore).
+//   2. deposit catch-up — replay Intake deposits that landed while we were down
+//      and confirm the matching await_deposit rips (nothing missed).
+//   3. live ingress — watch Intake for new deposits and confirm them.
+//   4. programmatic API — startRip()/startSell() for the frontend/API to call.
+//
+// Transport (HTTP/queue) is intentionally NOT baked in: a thin server can wrap
+// startRip/startSell. Keeping the worker transport-agnostic makes it testable
+// against a local EVM with no network server (see integration/evm-live.ts).
+
+import type { LiveConfig, LiveEngines } from "./wire.live";
+import { buildLiveEngines } from "./wire.live";
+import type { RipInput } from "./orchestrator/rip";
+import type { SellInput } from "./orchestrator/sell";
+import type { OfferInput } from "./orchestrator/offer";
+import type { MemberBuyInput } from "./orchestrator/member-buy";
+import type { DepositSeen } from "./adapters/intake.live";
+import type { CardRef, Hex } from "./orchestrator/types";
+import { parseWon } from "./adapters/cc.live";
+
+/** Defensive: older sagas stored CC's raw nftWon OBJECT as `name` (pre-parseWon bug, crashed
+ *  the reveal). Sanitize on the way out so every API response carries plain strings. */
+function sanitizeCard(card?: CardRef): CardRef | undefined {
+  if (!card) return undefined;
+  if (typeof card.name === "string") return card;
+  const won = parseWon(card.name as unknown);
+  return {
+    ...card,
+    name: won.name ?? "Graded Card",
+    image: card.image ?? won.image,
+    back: card.back ?? won.back,
+    insuredUsd: card.insuredUsd || won.insuredUsd || 0,
+  };
+}
+
+/** Public, JSON-safe snapshot of a rip for the frontend to poll (no bigints/secrets). */
+export type RipStatus =
+  | { found: false }
+  | {
+      found: true;
+      id: string;
+      state: string;
+      status: "running" | "done" | "manual";
+      machineSlug?: string;
+      at?: number; // epoch ms the rip started (activity-feed timestamps)
+      paidUsd?: number; // what the user actually paid for this rip, in USD
+      card?: CardRef;
+      mirror?: { tokenId: string; txHash: string };
+      /** The user no longer owns this mirror ON-CHAIN (sold/transferred) — inventory drops it. */
+      mirrorGone?: boolean;
+      error?: string;
+    };
+
+export type WorkerOpts = { log?: (l: string) => void; bootFromBlock?: number };
+
+/** A member's resale of a card they pulled — the REAL card is listed on CC at their price. */
+export type MemberListing = {
+  cardMint: string;
+  mirrorTokenId: string;
+  user: string; // Base address owed the proceeds when it sells
+  priceUsd: number;
+  status: "live" | "delisted" | "sold_pending_payout" | "sold_paid";
+  listedAt: number;
+  soldAt?: number;
+  payoutTx?: string; // Base tx that paid the member their CC-fill proceeds
+  ripAt?: number; // when the card was RIPPED — CC's 72h buyback follows this, not the resale
+  txSig: string;
+  name?: string;
+  image?: string;
+  back?: string; // card back art — without it the 3D card mirrors the front
+  insuredUsd?: number;
+};
+
+// ---- SCALPERS POINTS (airdrop scoreboard) ----
+// Every gacha buy, every HYPER PACK play, every SLABZ scratch ticket and every Grail
+// Break hit earns points; the /leaderboard route aggregates all four and the airdrop
+// ranks off that exact list. Rates MUST match SOLANA/lib/points.ts — otherwise the page
+// would display different numbers than the leaderboard pays on.
+//
+// The rates are deliberate, not arbitrary:
+//   - Gacha rips are a pass-through of CC's price (no markup) -> the BASELINE: 10 pts/$1.
+//     Spend scales the score by itself: a $25 Starter is 250 pts, a $1,000 Grail pack 10,000.
+//   - HYPER plays run against posted odds (blended ~70-80% RTP) — a hyper dollar is worth
+//     more to the protocol than a gacha dollar, so it earns 1.5x: 15 pts/$1. Points accrue
+//     at TICKET PURCHASE (win, lose or cash-out — the player paid either way).
+//   - SLABZ scratch tickets run against posted odds too (~75% RTP at launch) — the same
+//     house-edge premium as HYPER applies: 15 pts/$1, accrued at ticket purchase regardless
+//     of outcome. Free compliance tickets have priceUsdc 0, so they add $0.
+//   - Grail hits are paid in $SCALPERS (burned), which has no USD price pre-launch ->
+//     flat 250 pts/hit, anchored at "one hit ~ one Starter pack". Revisit once the token trades.
+export const POINTS_PER_USD_RIPPED = 10; // gacha: 10 pts per $1 paid
+export const POINTS_PER_USD_HYPER = 15; // hyper: 15 pts per $1 paid (house-edge premium)
+export const POINTS_PER_USD_SLABZ = 15; // slabz: 15 pts per $1 paid (posted-odds premium, like hyper)
+export const POINTS_PER_GRAIL_HIT = 250; // grail: flat per hit (token-priced, not USD)
+
+export type RipPointsEntry = { user: string; ripPoints: number; rips: number; spentUsd: number; lastAt?: number };
+
+/** A user-filed support request (Support modal → durable store → admin page). */
+export type SupportTicket = {
+  id: string;
+  at: number;
+  wallet?: string;
+  contact?: string; // email / telegram / discord — whatever they left
+  category: "rip" | "payment" | "card" | "listing" | "other";
+  message: string;
+  status: "open" | "closed";
+};
+
+/** A gift pack: the buyer pays now, a claim-link goes to a friend, the friend claims it (binds
+ *  it to their wallet) and opens it whenever — the rip only runs at open time. The card is
+ *  undetermined until then. The token is the bearer secret in the link; the saga (sagaId) holds
+ *  the money in awaiting_open until REDEEM. Live status is DERIVED from the saga state. */
+export type GiftRecord = {
+  token: string; // bearer claim secret (in the link)
+  sagaId: string; // the underlying rip saga (parked at awaiting_open until opened)
+  machineSlug: string;
+  payer: string; // who bought it (Base addr) — gets the refund on expiry
+  amountUsd: number;
+  name?: string; // machine display name (claim page / nav)
+  image?: string; // pack art (claim page / nav)
+  // WHO MAY CLAIM (set at create, mutually exclusive; neither => bearer, anyone with the link):
+  boundWallet?: string; // only this Base address can claim/open
+  boundXHandle?: string; // only the verified owner of this X @handle (lowercased, no @) can claim
+  claimedBy?: string; // recipient wallet once claimed (then only they can open it)
+  createdAt: number;
+  expiresAt: number; // unopened past this -> auto-reclaimed (payer refunded)
+};
+/** Derived gift status, never stored: funding (awaiting deposit) -> unclaimed -> claimed ->
+ *  opening -> opened; or reclaimed (expired + refunded). */
+export type GiftStatus = "funding" | "unclaimed" | "claimed" | "opening" | "opened" | "reclaimed";
+
+export class Worker {
+  readonly engines: LiveEngines;
+  private readonly cfg: LiveConfig;
+  private readonly log: (l: string) => void;
+  private unwatch?: () => void;
+  private readonly metaCache = new Map<string, Record<string, unknown>>();
+  private readonly metaCachePath: string;
+
+  constructor(cfg: LiveConfig, opts: WorkerOpts = {}) {
+    this.cfg = cfg;
+    this.log = opts.log ?? (() => {});
+    this.engines = buildLiveEngines(cfg, this.log);
+    // DISK-BACKED metadata cache: explorers crawl tokenURI exactly when we're least ready
+    // (fresh mint, fresh redeploy). Persisting the cache makes /meta instant from first boot
+    // second — metadata is immutable post-mint, so a stale entry can't lie.
+    this.metaCachePath = `${cfg.dataDir}/meta-cache.json`;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const fs = require("node:fs") as typeof import("node:fs");
+      if (fs.existsSync(this.metaCachePath)) {
+        const m = JSON.parse(fs.readFileSync(this.metaCachePath, "utf8")) as Record<string, Record<string, unknown>>;
+        for (const [k, v] of Object.entries(m)) this.metaCache.set(k, v);
+      }
+    } catch (e) {
+      this.log(`meta cache load failed (continuing cold): ${String(e).slice(0, 100)}`);
+    }
+  }
+
+  private persistMetaCache(): void {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const fs = require("node:fs") as typeof import("node:fs");
+      const tmp = `${this.metaCachePath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.metaCache)));
+      fs.renameSync(tmp, this.metaCachePath); // atomic, same pattern as the saga stores
+    } catch (e) {
+      this.log(`meta cache persist failed: ${String(e).slice(0, 100)}`);
+    }
+  }
+
+  /** Start a RIP saga in `await_deposit`; the deposit watcher confirms it later. */
+  async startRip(input: RipInput): Promise<void> {
+    await this.engines.rip.start(input);
+    this.log(`startRip ${input.id} -> await_deposit`);
+  }
+
+  /** Start a SELL saga (escrow -> CC buyback -> pay the user). AUTH: the caller must OWN the
+   *  mirror — without this check anyone knowing public token ids could trigger a sale with
+   *  the payout routed to THEIR address. */
+  async startSell(input: SellInput): Promise<void> {
+    const { Contract } = await import("ethers");
+    const mc = new Contract(this.cfg.mirror.address, ["function ownerOf(uint256) view returns (address)"], this.cfg.evm.signer) as unknown as {
+      ownerOf(id: string | bigint): Promise<string>;
+    };
+    const owner = await mc.ownerOf(input.mirrorTokenId.toString());
+    if (owner.toLowerCase() !== input.user.base.toLowerCase()) {
+      throw new Error(`sell ${input.id}: caller ${input.user.base} does not own mirror #${input.mirrorTokenId}`);
+    }
+    await this.engines.sell.start(input);
+    this.log(`startSell ${input.id}`);
+  }
+
+  /** Poll a sell by sagaId — the frontend calls this until status==="done" (paid) or "manual". */
+  async sellStatus(id: string): Promise<
+    | { found: false }
+    | { found: true; id: string; state: string; status: "running" | "done" | "manual"; payoutTx?: string; error?: string }
+  > {
+    const inst = await this.engines.sellStore.load(id);
+    if (!inst) return { found: false };
+    return {
+      found: true,
+      id: inst.id,
+      state: String(inst.state),
+      status: inst.status,
+      payoutTx: inst.ctx.payout?.txHash,
+      error: inst.ctx.error,
+    };
+  }
+
+  /** CC's live instant-buyback quote for a card we custody (USDC base units, JSON-safe).
+   *  The SELL saga refuses to pay MORE than CC actually pays us — so the frontend must
+   *  send exactly this quote. */
+  async sellQuote(cardMint: string): Promise<{ available: boolean; amountUsdc: string }> {
+    const q = await this.engines.deps.cc.buybackAvailable({ cardMint });
+    return { available: q.available, amountUsdc: q.amountUsdc.toString() };
+  }
+
+  /** Poll a rip by sagaId — the frontend calls this until status==="done" (mirror minted)
+   *  or "manual". Returns only public, JSON-safe fields. */
+  async ripStatus(id: string): Promise<RipStatus> {
+    const inst = await this.engines.ripStore.load(id);
+    if (!inst) return { found: false };
+    return {
+      found: true,
+      id: inst.id,
+      state: String(inst.state),
+      status: inst.status,
+      machineSlug: inst.ctx.machineSlug,
+      at: inst.ctx.startedAt,
+      paidUsd: inst.ctx.pricePaidUsdc !== undefined ? Number(inst.ctx.pricePaidUsdc) / 1e6 : undefined,
+      card: sanitizeCard(inst.ctx.card),
+      mirror: inst.ctx.mirror ? { tokenId: inst.ctx.mirror.tokenId.toString(), txHash: inst.ctx.mirror.txHash } : undefined,
+      error: inst.ctx.error,
+    };
+  }
+
+  /** Global "Recent Openings" feed — the most recent packs ripped on SCALPERS across ALL
+   *  users (kept or turbo-sold), newest first. Only OUR openings, never CC's global activity.
+   *  Lightweight + JSON-safe. */
+  /** Memoized on-chain card lookups for openings whose stored record is incomplete (legacy
+   *  turbo rows saved placeholder names and no art before parseWon landed). */
+  private readonly openingMetaCache = new Map<string, { name?: string; image?: string; back?: string; rarity?: string }>();
+
+  /** Saga ids the auto-heal sweep has already acted on this process — one attempt per saga per
+   *  worker lifetime, so a genuinely-stuck saga (alerted) doesn't re-fire every 45s tick. A
+   *  success leaves manual_review (not re-scanned); a restart re-attempts once more. */
+  private readonly healAttempted = new Set<string>();
+
+  async recentOpenings(limit = 500): Promise<
+    Array<{ mint: string; name: string; image?: string; back?: string; rarity?: string; valueUsd: number; who: string; at?: number; packUsd?: number; turbo?: boolean; via?: string }>
+  > {
+    type OpeningRow = { mint: string; name: string; image?: string; back?: string; rarity?: string; valueUsd: number; who: string; at?: number; packUsd?: number; turbo?: boolean; via?: string };
+    const all = this.engines.ripStore.list?.() ?? [];
+    const rows = all
+      .filter((i) => (i.state === "completed" || i.state === "auto_sold") && i.ctx.card)
+      .map((i): OpeningRow => {
+        const c = sanitizeCard(i.ctx.card)!;
+        const paid = i.ctx.pricePaidUsdc !== undefined ? Number(i.ctx.pricePaidUsdc) / 1e6 : 0;
+        return {
+          mint: c.mint,
+          name: c.name,
+          image: c.image,
+          back: c.back,
+          rarity: c.rarity,
+          valueUsd: c.insuredUsd || paid,
+          who: i.ctx.user?.base ?? "",
+          at: i.ctx.startedAt,
+          // Which pack it came out of — the price paid for the rip. Marketplace buys
+          // (machineSlug "") are not pack pulls, so they carry no pack price.
+          packUsd: i.ctx.machineSlug && paid > 0 ? paid : undefined,
+          turbo: i.state === "auto_sold" || undefined,
+          via: i.ctx.via, // "x" => opened via the X bot (the feed shows a badge)
+        };
+      })
+      // Drop rows without a real Solana mint (32-44 base58 chars) — leftover mock/harness
+      // records from the early history migration can't resolve to a card and never heal.
+      .filter((o) => o.who && o.mint.length >= 32)
+      .sort((a, b) => (b.at ?? 0) - (a.at ?? 0))
+      .slice(0, limit);
+    // SELF-HEAL legacy rows: placeholder name / missing art -> resolve the real card from the
+    // chain (Metaplex metadata via the mint), memoized so each mint is fetched at most once.
+    for (const o of rows) {
+      const placeholderName = !o.name || /instantly sold|^Common card$|^Graded Card$/i.test(o.name);
+      if (o.image && !placeholderName) continue;
+      let m = this.openingMetaCache.get(o.mint);
+      if (!m) {
+        try {
+          const sol = await this.solanaNftMeta(o.mint);
+          m = { name: sol.name, image: sol.image, back: sol.back, rarity: sol.rarity };
+          this.openingMetaCache.set(o.mint, m); // only memoize successes — an RPC blip retries next request
+        } catch {
+          m = {};
+        }
+      }
+      if (placeholderName && m.name) o.name = m.name;
+      o.image = o.image || m.image;
+      o.back = o.back || m.back;
+      o.rarity = o.rarity || m.rarity;
+    }
+    return rows;
+  }
+
+  /** Per-user points from GACHA rips (terminal: kept or turbo-sold) — the rip half of the
+   *  /leaderboard aggregation. Marketplace buys (machineSlug === "") earn nothing: points
+   *  reward ripping and playing, not trading. JSON-safe. */
+  pointsLeaderboard(excludeIds?: ReadonlySet<string>): RipPointsEntry[] {
+    const byUser = new Map<string, RipPointsEntry>();
+    for (const i of this.engines.ripStore.list?.() ?? []) {
+      if (i.state !== "completed" && i.state !== "auto_sold") continue;
+      if (!i.ctx.machineSlug) continue; // a marketplace buy, not a gacha rip
+      // A HYPER win is fulfilled through a rip saga in the WINNER's name (hyperSagaId) —
+      // the player already earned hyper points on the ticket; the prize rip is free and
+      // must not double-count as a gacha buy.
+      if (excludeIds?.has(i.id)) continue;
+      const who = i.ctx.user?.base?.toLowerCase();
+      if (!who) continue;
+      const paidUsd = i.ctx.pricePaidUsdc !== undefined ? Number(i.ctx.pricePaidUsdc) / 1e6 : 0;
+      const e = byUser.get(who) ?? { user: who, ripPoints: 0, rips: 0, spentUsd: 0 };
+      e.ripPoints += Math.round(paidUsd * POINTS_PER_USD_RIPPED);
+      e.rips += 1;
+      e.spentUsd += paidUsd;
+      if ((i.ctx.startedAt ?? 0) > (e.lastAt ?? 0)) e.lastAt = i.ctx.startedAt;
+      byUser.set(who, e);
+    }
+    return [...byUser.values()];
+  }
+
+  /** A user's rip history (terminal outcomes) — the durable source of truth the frontend
+   *  hydrates its inventory from. Survives any browser crash/refresh. JSON-safe. */
+  async ripsForUser(base: string): Promise<Array<Exclude<RipStatus, { found: false }>>> {
+    const all = this.engines.ripStore.list?.() ?? [];
+    const mine = all.filter(
+      (i) =>
+        i.ctx.user?.base?.toLowerCase() === base.toLowerCase() &&
+        (i.state === "completed" || i.state === "auto_sold")
+    );
+    const fromHistory: Array<Exclude<RipStatus, { found: false }>> = mine.map((inst) => ({
+      found: true as const,
+      id: inst.id,
+      state: String(inst.state),
+      status: inst.status,
+      machineSlug: inst.ctx.machineSlug,
+      at: inst.ctx.startedAt,
+      paidUsd: inst.ctx.pricePaidUsdc !== undefined ? Number(inst.ctx.pricePaidUsdc) / 1e6 : undefined,
+      card: sanitizeCard(inst.ctx.card),
+      mirror: inst.ctx.mirror ? { tokenId: inst.ctx.mirror.tokenId.toString(), txHash: inst.ctx.mirror.txHash } : undefined,
+      error: inst.ctx.error,
+    }));
+    // Merge with ON-CHAIN ownership (the durable truth): mirrors this worker never saw —
+    // minted by another instance, restored state, transfers — still show up. History wins
+    // on collisions (it carries rarity/back the chain path may lack). And the INVERSE: a
+    // history entry whose mirror this user NO LONGER owns (member-buy, transfer) is tagged
+    // mirrorGone — the chain, not our bookkeeping, decides what someone holds. The activity
+    // feed keeps the rip; the inventory drops the card.
+    try {
+      const chainMirrors = await this.onChainMirrors(base);
+      const owned = new Set(chainMirrors.map((m) => m.mirror?.tokenId).filter(Boolean));
+      const seen = new Set(fromHistory.map((r) => r.mirror?.tokenId).filter(Boolean));
+      for (const m of chainMirrors) {
+        if (!seen.has(m.mirror?.tokenId)) fromHistory.push(m);
+      }
+      for (const r of fromHistory) {
+        if (r.mirror?.tokenId && !owned.has(r.mirror.tokenId)) {
+          (r as { mirrorGone?: boolean }).mirrorGone = true;
+        }
+      }
+    } catch (e) {
+      this.log(`ripsForUser: on-chain mirror scan failed: ${String(e).slice(0, 100)}`);
+    }
+    // NOTE: sold cards are NOT filtered here — the activity feed needs the full history
+    // ("ripped → sold"). The frontend excludes sold mints from the INVENTORY grid using the
+    // /sells list.
+    return fromHistory;
+  }
+
+  /** ONE-SHOT history migration between instances/disks: merge raw FileStore snapshots
+   *  (rip/sell) without clobbering existing ids. Token-gated at the route. */
+  importHistory(rip?: string, sell?: string): { rips: number; sells: number } {
+    return {
+      rips: rip ? this.engines.ripStore.mergeRaw(rip) : 0,
+      sells: sell ? this.engines.sellStore.mergeRaw(sell) : 0,
+    };
+  }
+
+  /** OPERATOR: re-attempt the mirror mint of a manual_review rip (token-gated at the route).
+   *  Only valid for mint-stage escalations — we hold a real, un-sold card and no mirror
+   *  exists (e.g. the recycled-stock conflict the adapter now resolves by transferring the
+   *  treasury-parked mirror). The reducer enforces the same guards; anything else no-ops. */
+  async retryRipMint(id: string): Promise<{ ok: boolean; state: string; error?: string }> {
+    const inst = await this.engines.ripStore.load(id);
+    if (!inst) return { ok: false, state: "not_found", error: "unknown rip saga" };
+    if (inst.state !== "manual_review") {
+      return { ok: false, state: String(inst.state), error: `rip is ${String(inst.state)} — only manual_review can be retried` };
+    }
+    if (!inst.ctx.card || inst.ctx.card.autoSold || inst.ctx.mirror || inst.ctx.refund) {
+      return { ok: false, state: String(inst.state), error: "not a mint-stage escalation (no held card, or already mirrored/refunded/auto-sold)" };
+    }
+    this.log(`retryRipMint ${id} — re-attempting MINT_MIRROR for ${inst.ctx.card.mint}`);
+    const after = await this.engines.rip.dispatch(id, { type: "RETRY_MINT" });
+    return { ok: after.state === "completed", state: String(after.state), error: after.ctx.error };
+  }
+
+  /** ADMIN one-off: bridge trapped USDC out of the treasury's Solana ATA to Base and send it
+   *  to a Base address. SAME proven legs as payoutSoldListings — the durable bridge store's
+   *  double-burn guard + the payout store's pinned nonces make BOTH legs exactly-once, so a
+   *  retry with the same `tag` is safe (no double-bridge, no double-pay). The Base treasury
+   *  covers the tiny CCTP fee, so the recipient receives the full requested amount. Token-gated
+   *  at the route. */
+  async sweepTreasuryToBase(input: { to: string; amountUsdc: number; tag: string }): Promise<{
+    ok: boolean;
+    bridgeRef: string;
+    payoutTx: string;
+    amountUsdc: number;
+    to: string;
+  }> {
+    const amount = BigInt(Math.round(input.amountUsdc * 1_000_000));
+    if (amount <= 0n) throw new Error("amountUsdc must be > 0");
+    const key = `treasury-sweep:${input.tag}`;
+    this.log(`TREASURY SWEEP [${input.tag}]: bridging $${input.amountUsdc} Solana->Base, then sending to ${input.to}`);
+    const b = await this.engines.deps.bridge.bridge({ from: "solana", to: "base", amount, idemKey: `${key}:bridge` });
+    const r = await this.engines.deps.wallet.sendUsdc({ chain: "base", to: input.to as Hex, amount, idemKey: `${key}:pay` });
+    this.log(`✅ TREASURY SWEEP [${input.tag}] DONE: $${input.amountUsdc} -> ${input.to} (bridge ${b.ref.slice(0, 12)}…, pay ${r.txHash.slice(0, 14)}…)`);
+    return { ok: true, bridgeRef: b.ref, payoutTx: r.txHash, amountUsdc: input.amountUsdc, to: input.to };
+  }
+
+
+  /** AUTO-HEAL (maintenance tick): resolve every stuck (manual_review) rip with NO human.
+   *   - mint-stage (we hold a real card, no mirror): RETRY_MINT — the adapter hands over a
+   *     treasury-parked mirror from a recycled re-pull instead of conflicting.
+   *   - buy-stage (funded, no card): AUTO_REFUND — bridge the swept USDC back + refund the user.
+   *  Each saga is attempted at most once per process (healAttempted) so a genuinely-stuck one
+   *  doesn't re-fire each tick; the dispatches are idempotent regardless (bridge/payout stores).
+   *  Guarantee: a paid user ALWAYS ends with a card or a refund — never silently stranded. */
+  async healStuckRips(): Promise<void> {
+    const stuck = (this.engines.ripStore.list?.() ?? []).filter((i) => i.state === "manual_review");
+    for (const inst of stuck) {
+      if (this.healAttempted.has(inst.id)) continue;
+      const c = inst.ctx;
+      const mintStage = c.card && !c.card.autoSold && !c.mirror && !c.refund;
+      const buyStage = c.funded && !c.card && !c.mirror && !c.refund;
+      if (!mintStage && !buyStage) continue; // turbo-credit / other escalations stay with a human
+      this.healAttempted.add(inst.id);
+      const kind = mintStage ? "mint" : "refund";
+      try {
+        this.log(`AUTO-HEAL ${inst.id} (${kind}) — ${mintStage ? "retrying mirror mint" : "bridging back + refunding the user"}`);
+        const after = await this.engines.rip.dispatch(inst.id, mintStage ? { type: "RETRY_MINT" } : { type: "AUTO_REFUND" });
+        const ok = after.state === "completed" || after.state === "refunded";
+        this.log(`AUTO-HEAL ${inst.id} (${kind}) -> ${String(after.state)}${ok ? " ✓" : ""}`);
+      } catch (e) {
+        // Re-allow a retry next tick on a transient dispatch error (RPC blip, bridge timeout).
+        this.healAttempted.delete(inst.id);
+        this.log(`AUTO-HEAL ${inst.id} (${kind}) failed this tick: ${String(e).slice(0, 120)}`);
+      }
+    }
+  }
+
+  /** A user's instant-sell history (terminal outcomes) for the activity feed. JSON-safe. */
+  async sellsForUser(base: string): Promise<
+    Array<{ id: string; state: string; status: string; at?: number; cardName?: string; cardMint: string; payoutUsd: number }>
+  > {
+    return (this.engines.sellStore.list?.() ?? [])
+      .filter(
+        (i) =>
+          i.ctx.user?.base?.toLowerCase() === base.toLowerCase() &&
+          (i.state === "completed" || i.state === "aborted" || i.state === "manual_review")
+      )
+      .map((i) => ({
+        id: i.id,
+        state: String(i.state),
+        status: i.status,
+        at: i.ctx.startedAt,
+        cardName: i.ctx.cardName,
+        cardMint: i.ctx.cardMint,
+        payoutUsd: Number(i.ctx.quoteUsdc) / 1e6,
+      }));
+  }
+
+  /**
+   * ERC-721 metadata for a mirror token — what MirrorCard.tokenURI(id) points at, so wallets
+   * and explorers show the REAL card (name + art) instead of a blank NFT.
+   * Source order: (1) this worker's saga history (has rarity/insured/back),
+   * (2) ON-CHAIN: MirrorCard.solanaMint(tokenId) -> the real card's Metaplex metadata ->
+   * its hosted JSON — so ANY worker instance can serve ANY token with zero local history.
+   */
+  async mirrorMeta(tokenId: string): Promise<Record<string, unknown> | undefined> {
+    const cached = this.metaCache.get(tokenId);
+    if (cached) return cached;
+
+    const inst = (this.engines.ripStore.list?.() ?? []).find((i) => i.ctx.mirror?.tokenId?.toString() === tokenId);
+    const card = sanitizeCard(inst?.ctx.card);
+    let name = card?.name;
+    let image = card?.image;
+    let mint = card?.mint;
+    const attributes: { trait_type: string; value: string | number }[] = [];
+    if (card) {
+      attributes.push({ trait_type: "Rarity", value: card.rarity });
+      if (card.insuredUsd) attributes.push({ trait_type: "Insured Value (USD)", value: card.insuredUsd });
+    }
+
+    if (!mint || !image || !name) {
+      try {
+        const { Contract } = await import("ethers");
+        const mc = new Contract(
+          this.cfg.mirror.address,
+          ["function solanaMint(uint256) view returns (bytes32)"],
+          this.cfg.evm.signer
+        ) as unknown as { solanaMint(id: string): Promise<string> };
+        const b32 = await mc.solanaMint(tokenId);
+        if (b32 && b32 !== "0x" + "0".repeat(64)) {
+          // eslint-disable-next-line @typescript-eslint/no-var-requires
+          const bs58 = require("bs58") as { encode(b: Buffer | Uint8Array): string };
+          const m: string = mint ?? bs58.encode(Buffer.from(b32.slice(2), "hex"));
+          mint = m;
+          const sol = await this.solanaNftMeta(m);
+          name = name || sol.name;
+          image = image || sol.image;
+          if (!card && sol.attributes) {
+            for (const a of sol.attributes) {
+              if (a && typeof a === "object" && "trait_type" in a) {
+                const v = (a as { value?: unknown }).value;
+                if (typeof v === "string" || typeof v === "number") {
+                  attributes.push({ trait_type: String((a as { trait_type: unknown }).trait_type), value: v });
+                }
+              }
+            }
+          }
+        }
+      } catch (e) {
+        // TRANSIENT (RPC blip) ≠ MISSING (token doesn't exist). A 404 here would be cached by
+        // explorers as "permanently no metadata"; throw so the route answers 503 + retry-after.
+        this.log(`mirrorMeta ${tokenId}: on-chain fallback failed: ${String(e).slice(0, 120)}`);
+        throw new Error(`mirrorMeta ${tokenId}: transient lookup failure`);
+      }
+    }
+    if (!mint) return undefined; // token doesn't exist
+
+    const meta: Record<string, unknown> = {
+      name: name || `SCALPERS Mirror #${tokenId}`,
+      description: `Base mirror of a real graded card held 1:1 in the SCALPERS vault on Solana. Backing card mint: ${mint}.`,
+      image,
+      // non-standard but ours: the slab's BACK photo when the saga recorded one — the 3D
+      // card views (inventory, Grail Break showcase) render both faces from this.
+      ...(card?.back ? { back: card.back } : {}),
+      external_url: `https://solscan.io/token/${mint}`,
+      attributes: [...attributes, { trait_type: "Backing Solana Mint", value: mint }, { trait_type: "Custody", value: "SCALPERS vault (1:1)" }],
+    };
+    // Only cache COMPLETE metadata — caching an image-less blip would serve it until the next
+    // redeploy (and downstream caches would hold it even longer).
+    if (image) {
+      this.metaCache.set(tokenId, meta);
+      this.persistMetaCache();
+    }
+    return meta;
+  }
+
+  /** Public deploy config the frontend needs (escrow/approval target + contract). */
+  workerConfig(): { treasury: string; mirror: string; mover: string } {
+    // mover = the address users grant setApprovalForAll to. The SettlementDesk (a verified
+    // contract) when deployed — NEVER the treasury EOA (wallet-security tools rightly flag
+    // EOA approvals as a drainer pattern).
+    return { treasury: this.cfg.treasury, mirror: this.cfg.mirror.address, mover: this.cfg.desk ?? this.cfg.treasury };
+  }
+
+  // ---------------------------------------------------------------------------
+  // MEMBER LISTINGS — a user lists their card for sale: we list the REAL card on CC's
+  // marketplace at their price (treasury signs; it custodies the card). Durable store keyed
+  // by cardMint so a future sale is attributed to the right member. NO mock state anywhere.
+  // ---------------------------------------------------------------------------
+  private listings = new Map<string, MemberListing>();
+  private listingsPath = "";
+
+  private loadListings(): void {
+    if (this.listingsPath) return; // already loaded
+    this.listingsPath = `${this.cfg.dataDir}/listings.json`;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const fs = require("node:fs") as typeof import("node:fs");
+      if (fs.existsSync(this.listingsPath)) {
+        const m = JSON.parse(fs.readFileSync(this.listingsPath, "utf8")) as Record<string, MemberListing>;
+        for (const [k, v] of Object.entries(m)) this.listings.set(k, v);
+      }
+    } catch (e) {
+      throw new Error(`listings store ${this.listingsPath} unreadable — fix/remove before serving: ${String(e)}`);
+    }
+  }
+
+  private persistListings(): void {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const fs = require("node:fs") as typeof import("node:fs");
+    // MERGE-write: during a redeploy two instances overlap for ~60-90s, and a stale instance
+    // flushing its full in-memory map can erase entries it never loaded (this ate a real
+    // listing record on 2026-06-11). Unknown on-disk keys are preserved; our own keys win.
+    try {
+      if (fs.existsSync(this.listingsPath)) {
+        const onDisk = JSON.parse(fs.readFileSync(this.listingsPath, "utf8")) as Record<string, MemberListing>;
+        for (const [k, v] of Object.entries(onDisk)) if (!this.listings.has(k)) this.listings.set(k, v);
+      }
+    } catch {
+      /* unreadable on-disk state — our memory map is the best we have */
+    }
+    const tmp = `${this.listingsPath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.listings), null, 2));
+    fs.renameSync(tmp, this.listingsPath); // atomic
+  }
+
+  // ===================== GIFT PACKS (pay now, friend opens later) =====================
+  private gifts = new Map<string, GiftRecord>();
+  private giftsPath = "";
+
+  private loadGifts(): void {
+    if (this.giftsPath) return;
+    this.giftsPath = `${this.cfg.dataDir}/gifts.json`;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const fs = require("node:fs") as typeof import("node:fs");
+      if (fs.existsSync(this.giftsPath)) {
+        const m = JSON.parse(fs.readFileSync(this.giftsPath, "utf8")) as Record<string, GiftRecord>;
+        for (const [k, v] of Object.entries(m)) this.gifts.set(k, v);
+      }
+    } catch (e) {
+      throw new Error(`gifts store ${this.giftsPath} unreadable — fix/remove before serving: ${String(e)}`);
+    }
+  }
+  private persistGifts(): void {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const fs = require("node:fs") as typeof import("node:fs");
+    try {
+      if (fs.existsSync(this.giftsPath)) {
+        const onDisk = JSON.parse(fs.readFileSync(this.giftsPath, "utf8")) as Record<string, GiftRecord>;
+        for (const [k, v] of Object.entries(onDisk)) if (!this.gifts.has(k)) this.gifts.set(k, v);
+      }
+    } catch {
+      /* unreadable on-disk state — our memory map is the best we have */
+    }
+    const tmp = `${this.giftsPath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.gifts), null, 2));
+    fs.renameSync(tmp, this.giftsPath); // atomic
+  }
+
+  /** Live gift status DERIVED from the underlying saga state (never stored, so it can't drift). */
+  private giftStatusFrom(g: GiftRecord, inst: { state: string } | undefined): GiftStatus {
+    if (!inst) return "funding";
+    switch (inst.state) {
+      case "await_deposit":
+        return "funding";
+      case "awaiting_open":
+        return g.claimedBy ? "claimed" : "unclaimed";
+      case "refunded":
+        return "reclaimed";
+      case "completed":
+      case "auto_sold":
+        return "opened";
+      default:
+        return "opening"; // fund_rip / gacha_purchasing / minting_mirror / manual_review
+    }
+  }
+  private ripInst(sagaId: string): { state: string } | undefined {
+    return (this.engines.ripStore.list?.() ?? []).find((i) => i.id === sagaId);
+  }
+
+  /** Create a gift: start the underlying rip saga in GIFT mode + register a bearer claim token.
+   *  The frontend then deposits (tagged with sagaId); on confirm the saga parks at awaiting_open
+   *  and the gift becomes claimable. The card is undetermined until the recipient opens it. */
+  async createGift(input: {
+    id: string;
+    payer: string;
+    machineSlug: string;
+    pricePaidUsdc: string;
+    gachaCostUsdc: string;
+    vaultRecipient: string;
+    name?: string;
+    image?: string;
+    boundWallet?: string; // lock to a Base address
+    boundXHandle?: string; // lock to a verified X @handle
+  }): Promise<{ token: string; sagaId: string }> {
+    this.loadGifts();
+    await this.engines.rip.start({
+      id: input.id,
+      user: { base: input.payer as Hex },
+      machineSlug: input.machineSlug,
+      pricePaidUsdc: input.pricePaidUsdc,
+      gachaCostUsdc: input.gachaCostUsdc,
+      vaultRecipient: input.vaultRecipient,
+      gift: true,
+      giftPayer: input.payer as Hex, // refunds (expiry / buy-fail) always go to the BUYER
+    });
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const crypto = require("node:crypto") as typeof import("node:crypto");
+    const token = crypto.randomBytes(18).toString("hex"); // 36-char bearer secret in the link
+    const now = Date.now();
+    // Normalize bindings (mutually exclusive; wallet wins if both somehow arrive).
+    const boundWallet = input.boundWallet && /^0x[0-9a-fA-F]{40}$/.test(input.boundWallet) ? input.boundWallet.toLowerCase() : undefined;
+    const boundXHandle = !boundWallet && input.boundXHandle ? input.boundXHandle.trim().replace(/^@/, "").toLowerCase() || undefined : undefined;
+    const g: GiftRecord = {
+      token,
+      sagaId: input.id,
+      machineSlug: input.machineSlug,
+      payer: input.payer,
+      amountUsd: Number(input.pricePaidUsdc) / 1e6,
+      name: input.name,
+      image: input.image,
+      boundWallet,
+      boundXHandle,
+      createdAt: now,
+      expiresAt: now + 30 * 24 * 60 * 60 * 1000, // 30 days
+    };
+    this.gifts.set(token, g);
+    this.persistGifts();
+    this.log(`🎁 GIFT created ${token.slice(0, 8)}… saga ${input.id} (${input.machineSlug}) by ${input.payer}${boundWallet ? ` -> wallet ${boundWallet}` : boundXHandle ? ` -> @${boundXHandle}` : " (open link)"}`);
+    return { token, sagaId: input.id };
+  }
+
+  /** Is `wallet` (with its verified X handle, if any) allowed to claim/open this gift? Enforces
+   *  the create-time binding: a wallet-lock, an X-handle-lock, or open (bearer). The xHandle MUST
+   *  come from the server-verified wallet↔X link, never the client. */
+  private giftBindingAllows(g: GiftRecord, wallet: string, xHandle?: string): { ok: boolean; error?: string } {
+    if (g.boundWallet) {
+      return g.boundWallet === wallet.toLowerCase()
+        ? { ok: true }
+        : { ok: false, error: "This gift is reserved for a specific wallet. Connect that wallet to open it." };
+    }
+    if (g.boundXHandle) {
+      return xHandle && xHandle.replace(/^@/, "").toLowerCase() === g.boundXHandle
+        ? { ok: true }
+        : { ok: false, error: `This gift is reserved for @${g.boundXHandle}. Link that X account to your wallet to claim it.` };
+    }
+    return { ok: true };
+  }
+
+  /** Public claim-page view — NEVER reveals the card (it is undetermined until opened). Exposes
+   *  the binding so the page can show "for 0xAB…CD" / "for @elon" and guide the claim. */
+  async giftByToken(token: string): Promise<
+    | { found: false }
+    | { found: true; token: string; machineSlug: string; name?: string; image?: string; amountUsd: number; status: GiftStatus; claimedBy?: string; boundWallet?: string; boundXHandle?: string; expiresAt: number }
+  > {
+    this.loadGifts();
+    const g = this.gifts.get(token);
+    if (!g) return { found: false };
+    return { found: true, token, machineSlug: g.machineSlug, name: g.name, image: g.image, amountUsd: g.amountUsd, status: this.giftStatusFrom(g, this.ripInst(g.sagaId)), claimedBy: g.claimedBy, boundWallet: g.boundWallet, boundXHandle: g.boundXHandle, expiresAt: g.expiresAt };
+  }
+
+  /** Bind a gift to the claimer's wallet (first claim wins, subject to the create-time binding).
+   *  `xHandle` is the wallet's SERVER-VERIFIED linked X handle (the route resolves it). */
+  claimGift(input: { token: string; wallet: string; xHandle?: string }): { ok: boolean; status: GiftStatus | "not_found"; error?: string } {
+    this.loadGifts();
+    const g = this.gifts.get(input.token);
+    if (!g) return { ok: false, status: "not_found", error: "gift not found" };
+    const status = this.giftStatusFrom(g, this.ripInst(g.sagaId));
+    if (status === "funding") return { ok: false, status, error: "this gift isn't funded yet — try again in a moment" };
+    if (status === "opened" || status === "opening") return { ok: false, status, error: "this gift has already been opened" };
+    if (status === "reclaimed") return { ok: false, status, error: "this gift expired and was refunded to the sender" };
+    if (g.claimedBy && g.claimedBy.toLowerCase() !== input.wallet.toLowerCase()) return { ok: false, status, error: "this gift was already claimed by another wallet" };
+    const allowed = this.giftBindingAllows(g, input.wallet, input.xHandle);
+    if (!allowed.ok) return { ok: false, status, error: allowed.error };
+    g.claimedBy = input.wallet;
+    this.persistGifts();
+    this.log(`🎁 GIFT claimed ${input.token.slice(0, 8)}… by ${input.wallet}`);
+    return { ok: true, status: "claimed" };
+  }
+
+  /** Open a claimed gift: dispatch REDEEM so the rip runs now and the mirror mints to the
+   *  recipient. Returns the rip sagaId for the frontend to poll + play the reveal. */
+  async openGift(input: { token: string; recipient: string; xHandle?: string }): Promise<{ ok: boolean; sagaId?: string; error?: string }> {
+    this.loadGifts();
+    const g = this.gifts.get(input.token);
+    if (!g) return { ok: false, error: "gift not found" };
+    const status = this.giftStatusFrom(g, this.ripInst(g.sagaId));
+    if (status === "funding") return { ok: false, error: "this gift isn't funded yet" };
+    if (status === "opened" || status === "opening") return { ok: false, error: "this gift has already been opened" };
+    if (status === "reclaimed") return { ok: false, error: "this gift expired and was refunded to the sender" };
+    if (g.claimedBy && g.claimedBy.toLowerCase() !== input.recipient.toLowerCase()) return { ok: false, error: "this gift belongs to another wallet" };
+    const allowed = this.giftBindingAllows(g, input.recipient, input.xHandle); // bind-on-open must respect the lock too
+    if (!allowed.ok) return { ok: false, error: allowed.error };
+    // A gift ALWAYS opens NON-TURBO — the recipient gets a real card, never the turbo cash-out.
+    // So if the machine is low on inventory (a normal rip would need turbo to open it), block the
+    // open and leave the gift parked: they can try again when stock returns. The card stays
+    // undetermined until it actually opens.
+    if (this.engines.deps.cc.probeAvailability) {
+      try {
+        await this.engines.deps.cc.probeAvailability(g.machineSlug, false);
+      } catch {
+        return { ok: false, error: "This pack is low on inventory right now. Your gift is safe — try opening it again in a little while." };
+      }
+    }
+    g.claimedBy = input.recipient; // bind-on-open when opened straight from the link
+    this.persistGifts();
+    this.log(`🎁 GIFT opening ${input.token.slice(0, 8)}… -> ${input.recipient} (rip ${g.sagaId})`);
+    await this.engines.rip.dispatch(g.sagaId, { type: "REDEEM", recipient: input.recipient as Hex });
+    return { ok: true, sagaId: g.sagaId };
+  }
+
+  /** A wallet's UNOPENED gifts (claimed, still parked) — feeds the nav bell + inventory. */
+  giftsForUser(wallet: string): Array<{ token: string; machineSlug: string; name?: string; image?: string; amountUsd: number; at: number; sagaId: string }> {
+    this.loadGifts();
+    const insts = new Map((this.engines.ripStore.list?.() ?? []).map((i) => [i.id, i]));
+    const out: Array<{ token: string; machineSlug: string; name?: string; image?: string; amountUsd: number; at: number; sagaId: string }> = [];
+    for (const g of this.gifts.values()) {
+      if (g.claimedBy?.toLowerCase() !== wallet.toLowerCase()) continue;
+      if (this.giftStatusFrom(g, insts.get(g.sagaId)) !== "claimed") continue;
+      out.push({ token: g.token, machineSlug: g.machineSlug, name: g.name, image: g.image, amountUsd: g.amountUsd, at: g.createdAt, sagaId: g.sagaId });
+    }
+    return out.sort((a, b) => b.at - a.at);
+  }
+
+  /** MAINTENANCE: auto-refund the payer for any unopened gift past its 30-day expiry — no human. */
+  async reclaimExpiredGifts(): Promise<void> {
+    this.loadGifts();
+    const now = Date.now();
+    for (const g of this.gifts.values()) {
+      if (now < g.expiresAt) continue;
+      const st = this.giftStatusFrom(g, this.ripInst(g.sagaId));
+      if (st !== "unclaimed" && st !== "claimed") continue; // only still-parked, unopened gifts
+      try {
+        this.log(`🎁 GIFT EXPIRED ${g.token.slice(0, 8)}… — refunding payer ${g.payer}`);
+        await this.engines.rip.dispatch(g.sagaId, { type: "GIFT_RECLAIM" });
+      } catch (e) {
+        this.log(`gift reclaim ${g.token.slice(0, 8)}… failed (retry next tick): ${String(e).slice(0, 100)}`);
+      }
+    }
+  }
+
+  /** List a member's card on CC's marketplace at their price. AUTH: the caller must OWN the
+   *  mirror on Base, and the mirror must actually back this card mint. */
+  async listCardForUser(input: { user: string; mirrorTokenId: string; cardMint: string; priceUsd: number }): Promise<{ txSig: string }> {
+    this.loadListings();
+    const price = Number(input.priceUsd);
+    if (!Number.isFinite(price) || price < 1 || price > 50_000) throw new Error("price must be between $1 and $50,000");
+    const existing = this.listings.get(input.cardMint);
+    if (existing && existing.status === "live") throw new Error("this card is already listed");
+
+    // AUTH on-chain: mirror owner == caller, and the mirror really backs this mint.
+    const { Contract } = await import("ethers");
+    const mc = new Contract(
+      this.cfg.mirror.address,
+      [
+        "function ownerOf(uint256) view returns (address)",
+        "function solanaMint(uint256) view returns (bytes32)",
+        "function isApprovedForAll(address,address) view returns (bool)",
+      ],
+      this.cfg.evm.signer
+    ) as unknown as {
+      ownerOf(id: string): Promise<string>;
+      solanaMint(id: string): Promise<string>;
+      isApprovedForAll(o: string, op: string): Promise<boolean>;
+    };
+    const owner = await mc.ownerOf(input.mirrorTokenId);
+    if (owner.toLowerCase() !== input.user.toLowerCase()) throw new Error("you don't own this card's mirror");
+    // SETTLEABILITY: a listing must be sellable the moment a buyer pays — the internal
+    // settlement transfers the mirror seller -> buyer, which needs the seller's one-time
+    // approval. Enforced HERE so no listing can exist that a buyer's money gets stuck on.
+    if (!(await mc.isApprovedForAll(input.user, this.cfg.desk ?? this.cfg.treasury))) {
+      throw new Error("approval required: your wallet needs the one-time marketplace approval before listing — retry and approve the popup");
+    }
+    const b32 = await mc.solanaMint(input.mirrorTokenId);
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const bs58 = require("bs58") as { encode(b: Buffer | Uint8Array): string };
+    const backing = bs58.encode(Buffer.from(b32.slice(2), "hex"));
+    if (backing !== input.cardMint) throw new Error("mirror does not back this card mint");
+
+    const r = await this.engines.deps.cc.listCard({ nftAddress: input.cardMint, priceUsd: price, idemKey: `list:${input.cardMint}` });
+    // Display data captured at list time (from rip history) so the marketplace tab is self-contained.
+    const hist = (this.engines.ripStore.list?.() ?? []).find((i) => i.ctx.card?.mint === input.cardMint);
+    const card = hist ? sanitizeCard(hist.ctx.card) : undefined;
+    this.listings.set(input.cardMint, {
+      cardMint: input.cardMint,
+      mirrorTokenId: input.mirrorTokenId,
+      user: input.user,
+      priceUsd: price,
+      status: "live",
+      listedAt: Date.now(),
+      txSig: r.txSig,
+      name: card?.name,
+      image: card?.image,
+      back: card?.back,
+      insuredUsd: card?.insuredUsd,
+      ripAt: hist?.ctx.startedAt,
+    });
+    this.persistListings();
+    this.log(`LISTED ${input.cardMint} at $${price} for ${input.user} (${r.txSig.slice(0, 12)})`);
+    return { txSig: r.txSig };
+  }
+
+  /** Cancel a member's listing (only their own). */
+  async delistCardForUser(input: { user: string; cardMint: string }): Promise<{ txSig: string }> {
+    this.loadListings();
+    const l = this.listings.get(input.cardMint);
+    if (!l || l.status !== "live") throw new Error("no live listing for this card");
+    if (l.user.toLowerCase() !== input.user.toLowerCase()) throw new Error("this listing isn't yours");
+    const r = await this.engines.deps.cc.delistCard({ nftAddress: input.cardMint, idemKey: `delist:${input.cardMint}` });
+    l.status = "delisted";
+    this.persistListings();
+    this.log(`DELISTED ${input.cardMint} for ${input.user}`);
+    return { txSig: r.txSig };
+  }
+
+  /** ADMIN: patch a listing's status (manual reconciliation — e.g. a CC listing consumed
+   *  outside the normal sale path). Token-gated at the route. */
+  setListingStatus(cardMint: string, status: MemberListing["status"]): boolean {
+    this.loadListings();
+    const l = this.listings.get(cardMint);
+    if (!l) return false;
+    l.status = status;
+    this.persistListings();
+    this.log(`ADMIN listing ${cardMint} -> ${status}`);
+    return true;
+  }
+
+  /** All live member listings (public, marketplace SCALPERS tab) — JSON-safe. Lazily
+   *  backfills display fields (name/image/BACK) from rip history for entries created before
+   *  a field existed — e.g. the first real listing predates `back`, which made the 3D card
+   *  mirror its front. */
+  memberListings(): MemberListing[] {
+    this.loadListings();
+    this.syncMemberBuys(); // sync-on-read: a just-completed buy reflects immediately
+    const live = [...this.listings.values()].filter((l) => l.status === "live");
+    let dirty = false;
+    for (const l of live) {
+      if (l.name && l.image && l.back) continue;
+      const hist = (this.engines.ripStore.list?.() ?? []).find((i) => i.ctx.card?.mint === l.cardMint);
+      const card = hist ? sanitizeCard(hist.ctx.card) : undefined;
+      if (!card) continue;
+      l.name = l.name ?? card.name;
+      l.image = l.image ?? card.image;
+      l.back = l.back ?? card.back;
+      l.insuredUsd = l.insuredUsd ?? card.insuredUsd;
+      l.ripAt = l.ripAt ?? hist?.ctx.startedAt;
+      dirty = true;
+    }
+    if (dirty) this.persistListings();
+    return live;
+  }
+
+  // ---------------------------------------------------------------------------
+  // SUPPORT TICKETS — users file issues from the Support modal; the durable store lives on
+  // the data disk (same atomic merge-write pattern as listings). Reading/closing is
+  // ADMIN_TOKEN-gated; creation is public but validated + capped.
+  // ---------------------------------------------------------------------------
+  private tickets = new Map<string, SupportTicket>();
+  private ticketsPath = "";
+
+  private loadTickets(): void {
+    if (this.ticketsPath) return;
+    this.ticketsPath = `${this.cfg.dataDir}/tickets.json`;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const fs = require("node:fs") as typeof import("node:fs");
+      if (fs.existsSync(this.ticketsPath)) {
+        const m = JSON.parse(fs.readFileSync(this.ticketsPath, "utf8")) as Record<string, SupportTicket>;
+        for (const [k, v] of Object.entries(m)) this.tickets.set(k, v);
+      }
+    } catch (e) {
+      this.log(`tickets store load failed (continuing empty): ${String(e).slice(0, 100)}`);
+    }
+  }
+
+  private persistTickets(): void {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const fs = require("node:fs") as typeof import("node:fs");
+    try {
+      if (fs.existsSync(this.ticketsPath)) {
+        const onDisk = JSON.parse(fs.readFileSync(this.ticketsPath, "utf8")) as Record<string, SupportTicket>;
+        for (const [k, v] of Object.entries(onDisk)) if (!this.tickets.has(k)) this.tickets.set(k, v);
+      }
+    } catch {
+      /* merge-write best effort */
+    }
+    const tmp = `${this.ticketsPath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.tickets), null, 2));
+    fs.renameSync(tmp, this.ticketsPath);
+  }
+
+  /** File a ticket (public; validated + capped). Returns the ticket id the user can quote. */
+  createTicket(input: { wallet?: string; contact?: string; category?: string; message?: string }): { id: string } {
+    this.loadTickets();
+    const message = String(input.message ?? "").trim();
+    if (message.length < 10) throw new Error("tell us a bit more — at least 10 characters");
+    if (message.length > 2000) throw new Error("message too long (2000 characters max)");
+    const open = [...this.tickets.values()].filter((t) => t.status === "open").length;
+    if (open > 500) throw new Error("support is briefly overloaded — try again soon");
+    const id = `t_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+    const ticket: SupportTicket = {
+      id,
+      at: Date.now(),
+      wallet: String(input.wallet ?? "").slice(0, 64) || undefined,
+      contact: String(input.contact ?? "").slice(0, 200) || undefined,
+      category: ["rip", "payment", "card", "listing", "other"].includes(String(input.category)) ? (String(input.category) as SupportTicket["category"]) : "other",
+      message,
+      status: "open",
+    };
+    this.tickets.set(id, ticket);
+    this.persistTickets();
+    this.log(`🎫 SUPPORT TICKET ${id} [${ticket.category}] from ${ticket.wallet ?? ticket.contact ?? "anonymous"}: ${message.slice(0, 120)}`);
+    return { id };
+  }
+
+  /** ADMIN: all tickets, newest first. */
+  listTickets(): SupportTicket[] {
+    this.loadTickets();
+    return [...this.tickets.values()].sort((a, b) => b.at - a.at);
+  }
+
+  /** ADMIN: open/close a ticket. */
+  setTicketStatus(id: string, status: "open" | "closed"): boolean {
+    this.loadTickets();
+    const t = this.tickets.get(id);
+    if (!t) return false;
+    t.status = status;
+    this.persistTickets();
+    return true;
+  }
+
+  // ---------------------------------------------------------------------------
+  // MEMBER-BUY — buying a member's resale settles entirely on Base: CC listing cancelled,
+  // mirror transfers seller -> buyer, seller paid from the buyer's deposit. The deposit is
+  // the buyer's authorization (like rips). ALL settleability checks run BEFORE the buyer
+  // deposits a cent.
+  // ---------------------------------------------------------------------------
+
+  async startMemberBuy(input: MemberBuyInput): Promise<void> {
+    this.loadListings();
+    const l = this.listings.get(input.cardMint);
+    if (!l || l.status !== "live") throw new Error("this listing is no longer live");
+    if (l.user.toLowerCase() !== input.seller.base.toLowerCase()) throw new Error("seller mismatch with the listing");
+    if (String(l.mirrorTokenId) !== String(input.mirrorTokenId)) throw new Error("mirror mismatch with the listing");
+    const askBase = BigInt(Math.round(l.priceUsd * 1_000_000));
+    if (BigInt(input.priceUsdc) !== askBase) throw new Error(`price mismatch: the ask is $${l.priceUsd}`);
+    // On-chain settleability: the seller still owns the mirror AND has approved the treasury
+    // (collected at list time). Without these the transfer would revert AFTER the buyer paid.
+    const { Contract } = await import("ethers");
+    const mc = new Contract(
+      this.cfg.mirror.address,
+      ["function ownerOf(uint256) view returns (address)", "function isApprovedForAll(address,address) view returns (bool)"],
+      this.cfg.evm.signer
+    ) as unknown as { ownerOf(id: string): Promise<string>; isApprovedForAll(o: string, op: string): Promise<boolean> };
+    const owner = await mc.ownerOf(String(input.mirrorTokenId));
+    if (owner.toLowerCase() !== input.seller.base.toLowerCase()) throw new Error("the seller no longer owns this card's mirror");
+    if (!(await mc.isApprovedForAll(input.seller.base, this.cfg.desk ?? this.cfg.treasury))) {
+      throw new Error("this listing isn't settleable yet (the seller's approval is missing) — ask them to relist");
+    }
+    await this.engines.memberBuy.start(input);
+    this.log(`startMemberBuy ${input.id} -> await_deposit (${l.name ?? input.cardMint} at $${l.priceUsd})`);
+  }
+
+  /** Poll a member-buy by saga id (public, JSON-safe). */
+  async memberBuyStatus(id: string): Promise<Record<string, unknown>> {
+    const inst = await this.engines.memberBuyStore.load(id);
+    if (!inst) return { found: false };
+    return {
+      found: true,
+      id: inst.id,
+      state: String(inst.state),
+      status: inst.status,
+      cardMint: inst.ctx.cardMint,
+      mirrorTokenId: inst.ctx.mirrorTokenId.toString(),
+      at: inst.ctx.startedAt,
+      card: inst.ctx.card,
+      error: inst.ctx.error,
+    };
+  }
+
+  /** ALL of a user's member listings (any status) — the inventory uses sold_* to drop cards
+   *  whose mirror left them via a marketplace sale. */
+  listingsForUser(base: string): MemberListing[] {
+    this.loadListings();
+    this.syncMemberBuys(); // sync-on-read: the seller sees the sale instantly
+    return [...this.listings.values()].filter((l) => l.user.toLowerCase() === base.toLowerCase());
+  }
+
+  /** AUTO-PAYOUT for CC-filled sales (maintenance tick): a listing the watcher marked
+   *  sold_pending_payout gets its proceeds bridged Solana->Base and paid to the member —
+   *  no human in the loop. Amount = ask minus CC's 2% fill fee (the exact split observed
+   *  on-chain: a $20 fill pays the seller-side $19.60). Both legs are exactly-once (the
+   *  durable bridge store's double-burn guard + the payout store's pinned nonces), so a
+   *  crash or failed tick simply retries next tick without double-paying. */
+  async payoutSoldListings(): Promise<void> {
+    this.loadListings();
+    for (const l of this.listings.values()) {
+      if (l.status !== "sold_pending_payout") continue;
+      const net = BigInt(Math.round(l.priceUsd * 0.98 * 1_000_000)); // ask - CC 2% fill fee
+      try {
+        await this.engines.deps.bridge.bridge({ from: "solana", to: "base", amount: net, idemKey: `salepay:${l.cardMint}:bridge` });
+        const r = await this.engines.deps.wallet.sendUsdc({ chain: "base", to: l.user as Hex, amount: net, idemKey: `salepay:${l.cardMint}` });
+        l.status = "sold_paid";
+        l.payoutTx = r.txHash;
+        this.persistListings();
+        this.log(`✅ MEMBER SALE PAID OUT: ${l.name ?? l.cardMint} — $${(Number(net) / 1e6).toFixed(2)} to ${l.user} (${r.txHash.slice(0, 14)}…)`);
+      } catch (e) {
+        // Transient (bridge mid-flight, RPC) -> retried next tick; the idempotent legs make
+        // that safe. Stays loudly pending until it lands.
+        this.log(`sale payout pending for ${l.cardMint} (retrying next tick): ${String(e).slice(0, 140)}`);
+      }
+    }
+  }
+
+  /** Sync member-buy completions into the listings store (maintenance tick): a completed
+   *  buy means the seller was PAID by the saga — mark sold_paid; a failed transfer after the
+   *  CC cancel leaves the listing delisted (member relists in one click). */
+  syncMemberBuys(): void {
+    this.loadListings();
+    let dirty = false;
+    for (const inst of this.engines.memberBuyStore.list?.() ?? []) {
+      const l = this.listings.get(inst.ctx.cardMint);
+      if (!l || l.status !== "live") continue;
+      if (inst.state === "completed") {
+        l.status = "sold_paid";
+        l.soldAt = Date.now();
+        dirty = true;
+        this.log(`MEMBER SALE SETTLED: ${l.name ?? l.cardMint} at $${l.priceUsd} — seller ${l.user} paid on Base (${inst.ctx.payout?.txHash ?? ""})`);
+      } else if (inst.state === "refunded") {
+        l.status = "delisted"; // CC listing was cancelled mid-flight; the member can relist
+        dirty = true;
+        this.log(`member buy ${inst.id} refunded — listing ${l.cardMint} marked delisted (relistable)`);
+      }
+    }
+    if (dirty) this.persistListings();
+  }
+
+  // ---------------------------------------------------------------------------
+  // OFFERS — a user's escrow-backed bid on a CC-listed card (offer saga). The deposit on
+  // Base IS the start authorization (same as rips); cancel is signature-gated at the route.
+  // ---------------------------------------------------------------------------
+
+  /** Start an OFFER saga in await_deposit. One open offer per card globally — CC escrow is
+   *  per-wallet (our treasury places all offers), so concurrent bids on one card collide. */
+  async startOffer(input: OfferInput): Promise<void> {
+    const open = (this.engines.offerStore.list?.() ?? []).find(
+      (i) => i.ctx.cardMint === input.cardMint && i.status === "running"
+    );
+    if (open) throw new Error(`an offer on ${input.cardMint} is already open (${open.id})`);
+    await this.engines.offer.start(input);
+    this.log(`startOffer ${input.id} -> await_deposit ($${input.priceUsd} on ${input.cardMint})`);
+  }
+
+  /** Signed user action: cancel an open offer -> CC escrow releases -> refund bridges back. */
+  async requestOfferCancel(input: { user: string; id: string }): Promise<void> {
+    const inst = await this.engines.offerStore.load(input.id);
+    if (!inst) throw new Error("unknown offer");
+    if (inst.ctx.user.base.toLowerCase() !== input.user.toLowerCase()) throw new Error("this offer isn't yours");
+    if (inst.state !== "open") throw new Error(`offer is ${String(inst.state)} — only open offers can be cancelled`);
+    await this.engines.offer.dispatch(input.id, { type: "CANCEL_REQUESTED" });
+  }
+
+  /** Poll an offer by saga id (public, JSON-safe). */
+  async offerStatus(id: string): Promise<Record<string, unknown>> {
+    const inst = await this.engines.offerStore.load(id);
+    if (!inst) return { found: false };
+    return {
+      found: true,
+      id: inst.id,
+      state: String(inst.state),
+      status: inst.status,
+      cardMint: inst.ctx.cardMint,
+      priceUsd: inst.ctx.priceUsd,
+      at: inst.ctx.startedAt,
+      card: inst.ctx.card,
+      mirror: inst.ctx.mirror ? { tokenId: inst.ctx.mirror.tokenId.toString(), txHash: inst.ctx.mirror.txHash } : undefined,
+      error: inst.ctx.error,
+    };
+  }
+
+  /** A user's offers (open + terminal) for the UI. JSON-safe. */
+  offersForUser(base: string): Array<Record<string, unknown>> {
+    return (this.engines.offerStore.list?.() ?? [])
+      .filter((i) => i.ctx.user.base.toLowerCase() === base.toLowerCase())
+      .map((i) => ({
+        id: i.id,
+        state: String(i.state),
+        status: i.status,
+        cardMint: i.ctx.cardMint,
+        priceUsd: i.ctx.priceUsd,
+        at: i.ctx.startedAt,
+        cardName: i.ctx.card?.name,
+        error: i.ctx.error,
+      }));
+  }
+
+  /** FILL DETECTION (maintenance tick): an open offer fills when the seller accepts on CC —
+   *  the card lands in OUR Solana custody. Two signals like the sale watcher? Not needed
+   *  here: gaining custody of a card we bid on has exactly one cause. */
+  async checkOffers(): Promise<void> {
+    const custody = this.engines.deps.custody;
+    if (!custody) return;
+    for (const inst of this.engines.offerStore.list?.() ?? []) {
+      if (inst.state !== "open") continue;
+      try {
+        if (await custody.holdsCard(inst.ctx.cardMint)) {
+          this.log(`OFFER FILLED: ${inst.ctx.cardMint} at $${inst.ctx.priceUsd} for ${inst.ctx.user.base} — minting mirror`);
+          await this.engines.offer.dispatch(inst.id, { type: "OFFER_FILLED" });
+        }
+      } catch {
+        /* transient RPC — next tick */
+      }
+    }
+  }
+
+  /** SALE DETECTION (maintenance tick): if a live-listed card's real NFT has LEFT our Solana
+   *  custody, it sold on CC — the proceeds sit in the treasury and the member is owed. Until
+   *  the payout saga ships, mark it loudly for manual payout (never silent). */
+  async checkListings(): Promise<void> {
+    this.loadListings();
+    const custody = this.engines.deps.custody;
+    if (!custody) return;
+    for (const l of this.listings.values()) {
+      // Watch LIVE listings AND delisted ones: "delisted" can be a database fiction while the
+      // on-chain CC listing stays fillable (exactly how the Piplup sold invisibly on
+      // 2026-06-11 — our store said delisted, a real buyer filled the still-active listing).
+      // Custody loss on any not-yet-sold listing means it sold SOMEWHERE; flag it.
+      if (l.status !== "live" && l.status !== "delisted") continue;
+      try {
+        // TWO independent signals before declaring a sale: the NFT left our Solana wallet AND
+        // CC no longer associates the card with us. (A listing may ESCROW the NFT out of our
+        // wallet without any sale — one signal alone would false-alarm.)
+        const held = await custody.holdsCard(l.cardMint);
+        if (held) continue;
+        // An INSTANT SELL (CC buyback) also takes the card out of custody — but the sell saga
+        // already paid the member. Close the listing quietly instead of flagging a payout.
+        const instantSold = (this.engines.sellStore.list?.() ?? []).some(
+          (i) => i.ctx.cardMint === l.cardMint && i.state === "completed"
+        );
+        if (instantSold) {
+          l.status = "sold_paid";
+          this.persistListings();
+          continue;
+        }
+        const stillOurs = await this.engines.deps.cc.ownsCardOnCc(l.cardMint);
+        if (stillOurs) continue; // escrowed for the listing, not sold
+        l.status = "sold_pending_payout";
+        l.soldAt = Date.now();
+        this.persistListings();
+        this.log(
+          `🚨 MEMBER LISTING SOLD: ${l.name ?? l.cardMint} at $${l.priceUsd} — owed to ${l.user}. ` +
+            `Proceeds are in the Solana treasury; pay out manually until the payout saga ships.`
+        );
+      } catch {
+        /* transient RPC — next tick */
+      }
+    }
+  }
+
+  /** Warm the metadata cache for every minted mirror (boot-time, best-effort, sequential —
+   *  a handful of tokens today; revisit if nextId grows past a few hundred). */
+  async prewarmMeta(): Promise<void> {
+    const { Contract } = await import("ethers");
+    const mc = new Contract(this.cfg.mirror.address, ["function nextId() view returns (uint256)"], this.cfg.evm.signer) as unknown as {
+      nextId(): Promise<bigint>;
+    };
+    const next = Number(await mc.nextId());
+    for (let id = 1; id < Math.min(next, 500); id++) {
+      try {
+        await this.mirrorMeta(String(id));
+      } catch {
+        /* transient — the route's 503 path handles live requests */
+      }
+    }
+    this.log(`meta prewarm: ${Math.max(0, next - 1)} token(s) cached`);
+  }
+
+  /**
+   * The user's mirrors straight from the CHAIN (ownerOf scan over nextId) — works on a fresh
+   * worker with zero saga history. The card's metadata resolves from the backing Solana asset.
+   */
+  private async onChainMirrors(base: string): Promise<Array<Exclude<RipStatus, { found: false }>>> {
+    const { Contract } = await import("ethers");
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const bs58 = require("bs58") as { encode(b: Buffer | Uint8Array): string };
+    const mc = new Contract(
+      this.cfg.mirror.address,
+      [
+        "function nextId() view returns (uint256)",
+        "function ownerOf(uint256) view returns (address)",
+        "function solanaMint(uint256) view returns (bytes32)",
+      ],
+      this.cfg.evm.signer
+    ) as unknown as { nextId(): Promise<bigint>; ownerOf(id: number): Promise<string>; solanaMint(id: number): Promise<string> };
+    const next = Number(await mc.nextId());
+    const out: Array<Exclude<RipStatus, { found: false }>> = [];
+    for (let id = 1; id < Math.min(next, 500); id++) {
+      try {
+        const owner = await mc.ownerOf(id);
+        if (owner.toLowerCase() !== base.toLowerCase()) continue;
+        const b32 = await mc.solanaMint(id);
+        const mint = bs58.encode(Buffer.from(b32.slice(2), "hex"));
+        const sol = await this.solanaNftMeta(mint);
+        out.push({
+          found: true,
+          id: `mirror-${id}`,
+          state: "completed",
+          status: "done",
+          card: {
+            mint,
+            name: sol.name ?? "Graded Card",
+            rarity: sol.rarity ?? "Uncommon",
+            insuredUsd: sol.insuredUsd ?? 0,
+            image: sol.image,
+            back: sol.back,
+          },
+          mirror: { tokenId: String(id), txHash: "" as Hex },
+        });
+      } catch {
+        /* burned/nonexistent id — skip */
+      }
+    }
+    return out;
+  }
+
+  /** Read the real card's Metaplex metadata (raw RPC, no DAS dependency) + its hosted JSON. */
+  private async solanaNftMeta(
+    mint: string
+  ): Promise<{ name?: string; image?: string; back?: string; insuredUsd?: number; rarity?: string; attributes?: unknown[] }> {
+    if (!this.cfg.bridge?.solanaRpc) return {};
+    const { Connection, PublicKey } = await import("@solana/web3.js");
+    const conn = new Connection(this.cfg.bridge.solanaRpc, "confirmed");
+    const META_PROG = new PublicKey("metaqbxxUerdq28cj1RbAWkYQm3ybzjb6a8bt518x1s");
+    const [pda] = PublicKey.findProgramAddressSync(
+      [Buffer.from("metadata"), META_PROG.toBuffer(), new PublicKey(mint).toBuffer()],
+      META_PROG
+    );
+    const acc = await conn.getAccountInfo(pda);
+    if (!acc) return {};
+    // Metaplex layout: key(1) updateAuth(32) mint(32), then borsh strings name/symbol/uri
+    // (u32 length + zero-padded utf8).
+    const d = acc.data;
+    let o = 1 + 32 + 32;
+    const readStr = () => {
+      const len = d.readUInt32LE(o);
+      o += 4;
+      const s = d.subarray(o, o + len).toString("utf8").replace(/\0+$/g, "");
+      o += len;
+      return s;
+    };
+    const onChainName = readStr();
+    readStr(); // symbol
+    const uri = readStr();
+    if (!uri) return { name: onChainName };
+    try {
+      const j = (await (await fetch(uri, { signal: AbortSignal.timeout(8000) })).json()) as {
+        name?: string;
+        image?: string;
+        attributes?: unknown[];
+        properties?: { files?: { uri?: string; cc_cdn?: string }[] };
+      };
+      const files = j.properties?.files ?? [];
+      const attrs = new Map(
+        (j.attributes ?? [])
+          .filter((a): a is { trait_type?: unknown; value?: unknown } => !!a && typeof a === "object")
+          .map((a) => [String(a.trait_type), a.value])
+      );
+      const insured = Number(attrs.get("Insured Value"));
+      const rarity = attrs.get("Rarity");
+      return {
+        name: j.name || onChainName,
+        image: files[0]?.cc_cdn || j.image,
+        back: files[1]?.cc_cdn || files[1]?.uri,
+        insuredUsd: Number.isFinite(insured) && insured > 0 ? insured : undefined,
+        rarity: typeof rarity === "string" && rarity ? rarity : undefined,
+        attributes: j.attributes,
+      };
+    } catch {
+      return { name: onChainName };
+    }
+  }
+
+  /**
+   * Ops/migration: import TERMINAL rip instances from another worker instance (e.g. moving
+   * history onto a new host). Running sagas are refused (they'd fight the source worker);
+   * existing ids are skipped, so the call is idempotent.
+   */
+  async importRips(instances: unknown[]): Promise<{ imported: number; skipped: number }> {
+    const TERMINAL = new Set(["completed", "auto_sold", "refunded", "manual_review"]);
+    let imported = 0;
+    let skipped = 0;
+    for (const raw of instances) {
+      const inst = raw as { id?: string; state?: string; status?: string; ctx?: Record<string, unknown> };
+      if (!inst?.id || !inst.state || !TERMINAL.has(String(inst.state)) || !inst.ctx) {
+        skipped++;
+        continue;
+      }
+      if (await this.engines.ripStore.load(inst.id)) {
+        skipped++;
+        continue;
+      }
+      await this.engines.ripStore.save({
+        id: inst.id,
+        kind: "rip",
+        state: inst.state,
+        ctx: inst.ctx,
+        status: inst.status === "manual" ? "manual" : "done",
+        history: ["imported"],
+      } as never);
+      imported++;
+    }
+    this.log(`importRips: ${imported} imported, ${skipped} skipped`);
+    return { imported, skipped };
+  }
+
+  /** A confirmed Intake deposit -> confirm the matching rip OR offer saga. Unknown/duplicate
+   * deposits are ignored (the reducer treats a re-delivered event as a no-op). */
+  async onDeposit(d: DepositSeen): Promise<void> {
+    const inst = await this.engines.ripStore.load(d.sagaId);
+    if (inst) {
+      if (inst.status !== "running") return;
+      this.log(`deposit ${d.sagaId} confirmed (${d.txHash.slice(0, 12)}…)`);
+      await this.engines.rip.dispatch(d.sagaId, { type: "DEPOSIT_CONFIRMED", txHash: d.txHash as Hex });
+      return;
+    }
+    const off = await this.engines.offerStore.load(d.sagaId);
+    if (off) {
+      if (off.status !== "running") return;
+      this.log(`offer deposit ${d.sagaId} confirmed (${d.txHash.slice(0, 12)}…)`);
+      await this.engines.offer.dispatch(d.sagaId, { type: "DEPOSIT_CONFIRMED", txHash: d.txHash as Hex });
+      return;
+    }
+    const mb = await this.engines.memberBuyStore.load(d.sagaId);
+    if (mb) {
+      if (mb.status !== "running") return;
+      this.log(`member-buy deposit ${d.sagaId} confirmed (${d.txHash.slice(0, 12)}…)`);
+      await this.engines.memberBuy.dispatch(d.sagaId, { type: "DEPOSIT_CONFIRMED", txHash: d.txHash as Hex });
+      return;
+    }
+    this.log(`deposit for unknown saga ${d.sagaId} (frontend must start the saga first) — ignored`);
+  }
+
+  /** Boot: resume in-flight sagas, catch up missed deposits, then watch live. */
+  async start(fromBlock = 0): Promise<void> {
+    for (const id of this.engines.ripStore.runningIds()) {
+      this.log(`resume rip ${id}`);
+      await this.engines.rip.resume(id);
+    }
+    for (const id of this.engines.sellStore.runningIds()) {
+      this.log(`resume sell ${id}`);
+      await this.engines.sell.resume(id);
+    }
+    for (const id of this.engines.offerStore.runningIds()) {
+      this.log(`resume offer ${id}`);
+      await this.engines.offer.resume(id);
+    }
+    for (const id of this.engines.memberBuyStore.runningIds()) {
+      this.log(`resume member-buy ${id}`);
+      await this.engines.memberBuy.resume(id);
+    }
+    for (const d of await this.engines.intake.pastDeposits(fromBlock)) {
+      await this.onDeposit(d);
+    }
+    this.unwatch = this.engines.intake.watch((d) => {
+      void this.onDeposit(d).catch((e) => this.log(`onDeposit error: ${String(e)}`));
+    });
+    this.log("worker live — watching Intake deposits");
+  }
+
+  stop(): void {
+    this.unwatch?.();
+    this.unwatch = undefined;
+    this.log("worker stopped");
+  }
+}

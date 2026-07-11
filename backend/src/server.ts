@@ -1,0 +1,641 @@
+// Worker host — a thin HTTP service that wraps the transport-agnostic Worker + runs the
+// background treasury/settlement tick. This is the "home for the robot": deploy it on a
+// persistent host (Railway/Fly/EC2/Temporal-worker — NOT Vercel; sagas are long-lived and
+// the FileStore must survive restarts on a real disk/volume).
+//
+//   POST /rip   { ...RipInput }   -> worker.startRip()   -> 202 { started, id }
+//   POST /sell  { ...SellInput }  -> worker.startSell()  -> 202 { started, id }
+//   GET  /health                  -> 200 { ok, uptimeMs }
+//
+// The pure `route()` is unit-tested; `createHandler`/`startServer` are the thin I/O shell.
+
+import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
+import { POINTS_PER_GRAIL_HIT, POINTS_PER_USD_HYPER, POINTS_PER_USD_SLABZ, type Worker } from "./worker";
+import type { RipInput } from "./orchestrator/rip";
+import type { OfferInput } from "./orchestrator/offer";
+import type { MemberBuyInput } from "./orchestrator/member-buy";
+import type { SellInput } from "./orchestrator/sell";
+import { xLinkMessage, xUnlinkMessage, xTagVisibilityMessage, type XLinkStore } from "./xbot";
+
+export type RouteResult = { status: number; body: unknown; headers?: Record<string, string> };
+/** Read-only snapshot provider for the Offers inbox (the bid-watcher's `current()`). */
+export type OffersProvider = { current: () => unknown[] };
+/** Read-only Grail Break round snapshot (see src/grail.ts). */
+export type GrailProvider = {
+  snapshot: (gameId?: number) => Promise<unknown>;
+  /** Lifetime grail hits per wallet (lowercased) — feeds the points leaderboard. */
+  hitCounts?: () => Promise<Record<string, number>>;
+};
+/** Read-only HYPER PACK snapshot (see src/hyperpack.ts). */
+export type HyperProvider = {
+  snapshot: () => Promise<unknown>;
+  entriesFor: (player: string, count?: number) => Promise<unknown>;
+  /** Per-wallet ticket spend + prize-rip saga ids — feeds the points leaderboard. */
+  pointsScan?: () => Promise<{ byWallet: Record<string, { entries: number; usd: number }>; ripSagaIds: string[] }>;
+};
+/** Read-only SLABZ scratch snapshot (see src/slabz.ts). */
+export type SlabzProvider = {
+  snapshot: () => Promise<unknown>;
+  ticketsFor: (player: string, count?: number) => Promise<unknown>;
+  /** Per-wallet ticket spend — feeds the points leaderboard. */
+  pointsScan?: () => Promise<{ byWallet: Record<string, { tickets: number; usd: number }> }>;
+};
+
+const startedAt = Date.now();
+
+/** Pure router — testable without binding a port. */
+export async function route(
+  worker: Worker,
+  method: string,
+  path: string,
+  body: unknown,
+  offers?: OffersProvider,
+  grail?: GrailProvider,
+  hyper?: HyperProvider,
+  slabz?: SlabzProvider,
+  xlinks?: XLinkStore
+): Promise<RouteResult> {
+  // Indexers/wallets often probe with HEAD before GET (notably for /meta tokenURIs); a 404 on
+  // HEAD makes them mark the URI dead. Node strips the body for HEAD responses automatically.
+  if (method === "HEAD") method = "GET";
+  if (method === "GET" && path === "/health") {
+    return { status: 200, body: { ok: true, uptimeMs: Date.now() - startedAt } };
+  }
+  if (method === "GET" && path === "/config") {
+    // Public deploy config the frontend needs: the escrow/approval target (treasury) and the
+    // MirrorCard address. No secrets — both are already public on-chain.
+    return { status: 200, body: worker.workerConfig(), headers: { "cache-control": "public, max-age=300" } };
+  }
+  if (method === "POST" && path === "/admin/import") {
+    // One-shot history migration between instances/disks. Token-gated (ADMIN_TOKEN env).
+    const b = (body ?? {}) as { token?: string; rip?: string; sell?: string };
+    const expected = process.env.ADMIN_TOKEN;
+    if (!expected || b.token !== expected) return { status: 401, body: { error: "unauthorized" } };
+    return { status: 200, body: worker.importHistory(b.rip, b.sell) };
+  }
+  if (method === "POST" && path === "/admin/listing-status") {
+    // Manual reconciliation of a member listing (token-gated, like /admin/import).
+    const b = (body ?? {}) as { token?: string; cardMint?: string; status?: "live" | "delisted" | "sold_pending_payout" };
+    const expected2 = process.env.ADMIN_TOKEN;
+    if (!expected2 || b.token !== expected2) return { status: 401, body: { error: "unauthorized" } };
+    if (!b.cardMint || !b.status) return { status: 400, body: { error: "missing fields" } };
+    return { status: 200, body: { updated: worker.setListingStatus(b.cardMint, b.status) } };
+  }
+  if (method === "POST" && path === "/admin/rip-retry") {
+    // OPERATOR: re-attempt the mirror mint of a manual_review rip (mint-stage escalations
+    // only — the worker + reducer both enforce the guards). Token-gated.
+    const bR = (body ?? {}) as { token?: string; id?: string };
+    const expectedR = process.env.ADMIN_TOKEN;
+    if (!expectedR || bR.token !== expectedR) return { status: 401, body: { error: "unauthorized" } };
+    if (!bR.id) return { status: 400, body: { error: "missing id" } };
+    return { status: 200, body: await worker.retryRipMint(bR.id) };
+  }
+  if (method === "POST" && path === "/admin/treasury-sweep") {
+    // ADMIN one-off: bridge trapped USDC from the treasury's Solana ATA to Base + send to an
+    // address. Token-gated; idempotent per `tag` (exactly-once bridge + payout). Irreversible.
+    const bT = (body ?? {}) as { token?: string; to?: string; amountUsdc?: number; tag?: string };
+    const expectedT = process.env.ADMIN_TOKEN;
+    if (!expectedT || bT.token !== expectedT) return { status: 401, body: { error: "unauthorized" } };
+    if (!bT.to || !/^0x[0-9a-fA-F]{40}$/.test(bT.to)) return { status: 400, body: { error: "need a valid 0x Base address" } };
+    if (!bT.amountUsdc || bT.amountUsdc <= 0 || !bT.tag) return { status: 400, body: { error: "need amountUsdc > 0 and a unique tag" } };
+    return { status: 200, body: await worker.sweepTreasuryToBase({ to: bT.to, amountUsdc: bT.amountUsdc, tag: bT.tag }) };
+  }
+  if (method === "POST" && path === "/support") {
+    // File a support ticket (public; validated + capped server-side).
+    const b = (body ?? {}) as { wallet?: string; contact?: string; category?: string; message?: string };
+    try {
+      const r = worker.createTicket(b);
+      return { status: 200, body: { filed: true, id: r.id } };
+    } catch (e) {
+      return { status: 400, body: { error: e instanceof Error ? e.message : String(e) } };
+    }
+  }
+  if (method === "POST" && path === "/admin/tickets") {
+    // The owner's ticket inbox (token-gated; POST keeps the token out of URLs/logs).
+    const bT = (body ?? {}) as { token?: string };
+    const expectedT = process.env.ADMIN_TOKEN;
+    if (!expectedT || bT.token !== expectedT) return { status: 401, body: { error: "unauthorized" } };
+    return { status: 200, body: { tickets: worker.listTickets() } };
+  }
+  if (method === "POST" && path === "/admin/ticket-status") {
+    const bS = (body ?? {}) as { token?: string; id?: string; status?: "open" | "closed" };
+    const expectedT2 = process.env.ADMIN_TOKEN;
+    if (!expectedT2 || bS.token !== expectedT2) return { status: 401, body: { error: "unauthorized" } };
+    if (!bS.id || !bS.status) return { status: 400, body: { error: "missing fields" } };
+    return { status: 200, body: { updated: worker.setTicketStatus(bS.id, bS.status) } };
+  }
+  if (method === "GET" && path === "/recent-openings") {
+    // Show EVERY real pull since launch (not a recent-12 window). 500 is far above current
+    // volume and is effectively "all"; add pagination before this is ever reached.
+    return { status: 200, body: { openings: await worker.recentOpenings(500) } };
+  }
+  if (method === "GET" && path === "/leaderboard") {
+    // SCALPERS POINTS leaderboard (public): gacha-rip points from the durable saga store +
+    // HYPER ticket spend, SLABZ ticket spend and Grail Break hits read on-chain. The airdrop
+    // ranks off this exact list — the frontend never computes its own ranking. Each on-chain
+    // side is best-effort: an RPC blip drops that component for this response, never the board.
+    type Entry = {
+      user: string;
+      handle?: string; // linked X @handle, shown on the board unless the user hid it
+      points: number;
+      ripPoints: number;
+      hyperPoints: number;
+      slabzPoints: number;
+      grailPoints: number;
+      rips: number;
+      hyperPacks: number;
+      slabzTickets: number;
+      grailHits: number;
+      lastAt?: number;
+    };
+    const blank = (user: string): Entry => ({ user, points: 0, ripPoints: 0, hyperPoints: 0, slabzPoints: 0, grailPoints: 0, rips: 0, hyperPacks: 0, slabzTickets: 0, grailHits: 0 });
+    const entries = new Map<string, Entry>();
+
+    // HYPER first — its ripSagaIds must exclude prize-fulfillment rips from gacha points.
+    let hyperScan: { byWallet: Record<string, { entries: number; usd: number }>; ripSagaIds: string[] } | null = null;
+    if (hyper?.pointsScan) {
+      try {
+        hyperScan = await hyper.pointsScan();
+      } catch {
+        /* hyper unreachable — gacha + slabz + grail still serve */
+      }
+    }
+    if (hyperScan) {
+      for (const [who, s] of Object.entries(hyperScan.byWallet)) {
+        const e = entries.get(who) ?? blank(who);
+        e.hyperPacks = s.entries;
+        e.hyperPoints = Math.round(s.usd * POINTS_PER_USD_HYPER);
+        entries.set(who, e);
+      }
+    }
+
+    // SLABZ — same posted-odds premium as HYPER; prizes are vaulted cards (no rip sagas),
+    // so there is nothing to exclude from the gacha side.
+    if (slabz?.pointsScan) {
+      try {
+        for (const [who, s] of Object.entries((await slabz.pointsScan()).byWallet)) {
+          const e = entries.get(who) ?? blank(who);
+          e.slabzTickets = s.tickets;
+          e.slabzPoints = Math.round(s.usd * POINTS_PER_USD_SLABZ);
+          entries.set(who, e);
+        }
+      } catch {
+        /* slabz unreachable — the other components still serve */
+      }
+    }
+
+    for (const r of worker.pointsLeaderboard(hyperScan ? new Set(hyperScan.ripSagaIds) : undefined)) {
+      const e = entries.get(r.user) ?? blank(r.user);
+      e.ripPoints = r.ripPoints;
+      e.rips = r.rips;
+      e.lastAt = r.lastAt;
+      entries.set(r.user, e);
+    }
+
+    if (grail?.hitCounts) {
+      try {
+        for (const [who, hits] of Object.entries(await grail.hitCounts())) {
+          const e = entries.get(who) ?? blank(who);
+          e.grailHits = hits;
+          e.grailPoints = hits * POINTS_PER_GRAIL_HIT;
+          entries.set(who, e);
+        }
+      } catch {
+        /* RPC blip — serve the other components rather than failing the whole board */
+      }
+    }
+
+    for (const e of entries.values()) e.points = e.ripPoints + e.hyperPoints + e.slabzPoints + e.grailPoints;
+    const leaderboard = [...entries.values()]
+      .sort((a, b) => b.points - a.points || (b.lastAt ?? 0) - (a.lastAt ?? 0))
+      .slice(0, 100);
+    // Decorate with linked X handles (skipping anyone who hid their tag) — best-effort, never
+    // blocks the board. Only the top 100 are looked up, so this is a tiny pass over the links.
+    if (xlinks) {
+      const byWallet = new Map(xlinks.list().map((l) => [l.wallet.toLowerCase(), l]));
+      for (const e of leaderboard) {
+        const l = byWallet.get(e.user.toLowerCase());
+        if (l && !l.hidden) e.handle = l.handle;
+      }
+    }
+    return { status: 200, body: { leaderboard }, headers: { "cache-control": "public, max-age=30" } };
+  }
+  if (method === "GET" && path === "/member-listings") {
+    // Live member resales (public) — the marketplace's SCALPERS tab.
+    return { status: 200, body: { listings: worker.memberListings() } };
+  }
+  if (method === "POST" && path === "/list") {
+    const b = body as { user?: string; mirrorTokenId?: string; cardMint?: string; priceUsd?: number; ts?: number; sig?: string };
+    if (!b?.user || !b.mirrorTokenId || !b.cardMint || !b.priceUsd) return { status: 400, body: { error: "missing fields" } };
+    // Wallet-signature auth (gasless): proves the request comes from the mirror's owner —
+    // otherwise anyone could list someone else's card at $1 and snipe it. Template must
+    // byte-match SOLANA/lib/rip-live.ts listMessage().
+    const authL = await verifySig(b.user, `SCALPERS: list ${b.cardMint} for ${b.priceUsd} USDC ts ${b.ts}`, b.ts, b.sig);
+    if (authL) return { status: 401, body: { error: authL } };
+    try {
+      const r = await worker.listCardForUser({ user: b.user, mirrorTokenId: b.mirrorTokenId, cardMint: b.cardMint, priceUsd: b.priceUsd });
+      return { status: 200, body: { listed: true, txSig: r.txSig } };
+    } catch (e) {
+      return { status: 409, body: { error: e instanceof Error ? e.message : String(e) } };
+    }
+  }
+  if (method === "POST" && path === "/delist") {
+    const b = body as { user?: string; cardMint?: string; ts?: number; sig?: string };
+    if (!b?.user || !b.cardMint) return { status: 400, body: { error: "missing fields" } };
+    const authD = await verifySig(b.user, `SCALPERS: delist ${b.cardMint} ts ${b.ts}`, b.ts, b.sig);
+    if (authD) return { status: 401, body: { error: authD } };
+    try {
+      const r = await worker.delistCardForUser({ user: b.user, cardMint: b.cardMint });
+      return { status: 200, body: { delisted: true, txSig: r.txSig } };
+    } catch (e) {
+      return { status: 409, body: { error: e instanceof Error ? e.message : String(e) } };
+    }
+  }
+  if (method === "GET" && path === "/offers") {
+    return { status: 200, body: { offers: offers?.current() ?? [] } };
+  }
+  if (method === "GET" && (path === "/grail" || path.startsWith("/grail/"))) {
+    // Grail Break round snapshot (public on-chain reads): /grail = latest round,
+    // /grail/<n> = a specific one. 404 when the game isn't deployed/configured yet.
+    if (!grail) return { status: 404, body: { error: "grail not configured" } };
+    const idPart = path.startsWith("/grail/") ? path.slice("/grail/".length) : "";
+    if (idPart && !/^\d+$/.test(idPart)) return { status: 400, body: { error: "invalid game id" } };
+    try {
+      const snap = await grail.snapshot(idPart ? Number(idPart) : undefined);
+      return { status: 200, body: snap, headers: { "cache-control": "public, max-age=5" } };
+    } catch {
+      // RPC blip — tell pollers to come back, don't cache the failure.
+      return { status: 503, body: { error: "grail temporarily unavailable" }, headers: { "retry-after": "30", "cache-control": "no-store" } };
+    }
+  }
+  if (method === "GET" && path.startsWith("/hyperpack/entries/")) {
+    // A player's HYPER PACK tickets (public on-chain reads), newest first.
+    if (!hyper) return { status: 404, body: { error: "hyperpack not configured" } };
+    const user = decodeURIComponent(path.slice("/hyperpack/entries/".length));
+    if (!/^0x[0-9a-fA-F]{40}$/.test(user)) return { status: 400, body: { error: "invalid user address" } };
+    try {
+      return { status: 200, body: { entries: await hyper.entriesFor(user) }, headers: { "cache-control": "no-store" } };
+    } catch {
+      return { status: 503, body: { error: "hyperpack temporarily unavailable" }, headers: { "retry-after": "15", "cache-control": "no-store" } };
+    }
+  }
+  if (method === "GET" && path === "/hyperpack") {
+    // HYPER PACK game snapshot (tiers + posted odds + pool solvency + recent wins).
+    if (!hyper) return { status: 404, body: { error: "hyperpack not configured" } };
+    try {
+      const snap = await hyper.snapshot();
+      return { status: 200, body: snap, headers: { "cache-control": "public, max-age=5" } };
+    } catch {
+      return { status: 503, body: { error: "hyperpack temporarily unavailable" }, headers: { "retry-after": "30", "cache-control": "no-store" } };
+    }
+  }
+  if (method === "GET" && path.startsWith("/slabz/tickets/")) {
+    // A player's SLABZ scratch tickets (public on-chain reads), newest first.
+    if (!slabz) return { status: 404, body: { error: "slabz not configured" } };
+    const user = decodeURIComponent(path.slice("/slabz/tickets/".length));
+    if (!/^0x[0-9a-fA-F]{40}$/.test(user)) return { status: 400, body: { error: "invalid user address" } };
+    try {
+      return { status: 200, body: { tickets: await slabz.ticketsFor(user) }, headers: { "cache-control": "no-store" } };
+    } catch {
+      return { status: 503, body: { error: "slabz temporarily unavailable" }, headers: { "retry-after": "15", "cache-control": "no-store" } };
+    }
+  }
+  if (method === "GET" && path === "/slabz") {
+    // SLABZ scratch snapshot (the current prize card + posted odds + rack depth + recent wins).
+    if (!slabz) return { status: 404, body: { error: "slabz not configured" } };
+    try {
+      const snap = await slabz.snapshot();
+      return { status: 200, body: snap, headers: { "cache-control": "public, max-age=5" } };
+    } catch {
+      return { status: 503, body: { error: "slabz temporarily unavailable" }, headers: { "retry-after": "30", "cache-control": "no-store" } };
+    }
+  }
+  if (method === "POST" && path === "/xbot/link") {
+    // Link an X account to a wallet (the X-bot's identity map). Two proofs are required:
+    //  - the Next.js app's shared secret (XBOT_LINK_SECRET) — only OUR server, which just
+    //    verified the X login via OAuth, can claim "this xUserId owns @handle";
+    //  - the wallet's EIP-191 signature — only the wallet owner can attach their address.
+    if (!xlinks) return { status: 404, body: { error: "xbot not configured" } };
+    const b = (body ?? {}) as { secret?: string; wallet?: string; xUserId?: string; handle?: string; ts?: number; sig?: string };
+    const expectedX = process.env.XBOT_LINK_SECRET;
+    if (!expectedX || b.secret !== expectedX) return { status: 401, body: { error: "unauthorized" } };
+    if (!b.wallet || !b.xUserId || !b.handle) return { status: 400, body: { error: "missing fields" } };
+    const authX = await verifySig(b.wallet, xLinkMessage(b.handle, b.wallet, b.ts ?? 0), b.ts, b.sig);
+    if (authX) return { status: 401, body: { error: authX } };
+    const l = xlinks.link({ xUserId: b.xUserId, handle: b.handle, wallet: b.wallet as `0x${string}` });
+    return { status: 200, body: { linked: true, handle: l.handle } };
+  }
+  if (method === "POST" && path === "/xbot/unlink") {
+    // Unlink is wallet-signature-only (no secret): the wallet owner may always cut the cord.
+    if (!xlinks) return { status: 404, body: { error: "xbot not configured" } };
+    const b = (body ?? {}) as { wallet?: string; ts?: number; sig?: string };
+    if (!b.wallet) return { status: 400, body: { error: "missing fields" } };
+    const authU = await verifySig(b.wallet, xUnlinkMessage(b.wallet, b.ts ?? 0), b.ts, b.sig);
+    if (authU) return { status: 401, body: { error: authU } };
+    return { status: 200, body: { unlinked: xlinks.unlink(b.wallet) } };
+  }
+  if (method === "POST" && path === "/xbot/tag-visibility") {
+    // Show/hide the wallet's X tag on the public leaderboard. Wallet-signature gated (only the
+    // owner controls their own visibility) — same gasless EIP-191 pattern as link/unlink.
+    if (!xlinks) return { status: 404, body: { error: "xbot not configured" } };
+    const b = (body ?? {}) as { wallet?: string; hidden?: boolean; ts?: number; sig?: string };
+    if (!b.wallet || typeof b.hidden !== "boolean") return { status: 400, body: { error: "missing fields" } };
+    const authV = await verifySig(b.wallet, xTagVisibilityMessage(b.hidden, b.wallet, b.ts ?? 0), b.ts, b.sig);
+    if (authV) return { status: 401, body: { error: authV } };
+    return { status: 200, body: { updated: xlinks.setHidden(b.wallet, b.hidden), hidden: b.hidden } };
+  }
+  if (method === "GET" && path.startsWith("/xbot/link/")) {
+    // Public link status for a wallet — the /link page + first-connect popup read this.
+    if (!xlinks) return { status: 404, body: { error: "xbot not configured" } };
+    const user = decodeURIComponent(path.slice("/xbot/link/".length));
+    if (!/^0x[0-9a-fA-F]{40}$/.test(user)) return { status: 400, body: { error: "invalid user address" } };
+    const link = xlinks.byWallet(user);
+    return { status: 200, body: link ? { linked: true, handle: link.handle, hidden: !!link.hidden } : { linked: false }, headers: { "cache-control": "no-store" } };
+  }
+  if (method === "GET" && path.startsWith("/meta/")) {
+    // ERC-721 tokenURI target: MirrorCard baseURI points here, so explorers/wallets render
+    // the real card behind each mirror. Public + cacheable (metadata is immutable post-mint).
+    const tokenId = decodeURIComponent(path.slice("/meta/".length));
+    if (!/^\d+$/.test(tokenId)) return { status: 400, body: { error: "invalid token id" } };
+    try {
+      const meta = await worker.mirrorMeta(tokenId);
+      return meta
+        ? { status: 200, body: meta, headers: { "cache-control": "public, max-age=86400", "access-control-allow-origin": "*" } }
+        : { status: 404, body: { error: "unknown token" }, headers: { "cache-control": "no-store" } };
+    } catch {
+      // Transient lookup failure (RPC blip / mid-redeploy) — 503 so indexers RETRY instead of
+      // caching a 404 as "permanently no metadata".
+      return { status: 503, body: { error: "metadata temporarily unavailable" }, headers: { "retry-after": "120", "cache-control": "no-store" } };
+    }
+  }
+  if (method === "GET" && path.startsWith("/rips/")) {
+    // A user's terminal rips + sells — the durable inventory + activity source.
+    const user = decodeURIComponent(path.slice("/rips/".length));
+    if (!/^0x[0-9a-fA-F]{40}$/.test(user)) return { status: 400, body: { error: "invalid user address" } };
+    const [rips, sells] = await Promise.all([worker.ripsForUser(user), worker.sellsForUser(user)]);
+    return { status: 200, body: { rips, sells } };
+  }
+  if (method === "GET" && path.startsWith("/rip/")) {
+    const id = decodeURIComponent(path.slice("/rip/".length));
+    if (!id) return { status: 400, body: { error: "missing rip id" } };
+    const s = await worker.ripStatus(id);
+    return { status: s.found ? 200 : 404, body: s };
+  }
+  if (method === "POST" && path === "/rip") {
+    const input = body as RipInput;
+    if (!input || typeof input.id !== "string") return { status: 400, body: { error: "missing/invalid RipInput.id" } };
+    await worker.startRip(input);
+    return { status: 202, body: { started: "rip", id: input.id } };
+  }
+  // ---- GIFT packs (pay now, friend opens later via a claim link) ----
+  if (method === "POST" && path === "/gift/create") {
+    // Start a gift (same shape as a rip, but it parks until opened). Returns a bearer claim token
+    // for the share link; the frontend then deposits tagged with input.id.
+    const g = (body ?? {}) as { id?: string; payer?: string; machineSlug?: string; pricePaidUsdc?: string; gachaCostUsdc?: string; vaultRecipient?: string; name?: string; image?: string; boundWallet?: string; boundXHandle?: string };
+    if (!g.id || !g.payer || !/^0x[0-9a-fA-F]{40}$/.test(g.payer) || !g.machineSlug || !g.pricePaidUsdc || !g.gachaCostUsdc || !g.vaultRecipient) {
+      return { status: 400, body: { error: "missing fields (id, payer, machineSlug, pricePaidUsdc, gachaCostUsdc, vaultRecipient)" } };
+    }
+    return { status: 200, body: await worker.createGift({ id: g.id, payer: g.payer, machineSlug: g.machineSlug, pricePaidUsdc: g.pricePaidUsdc, gachaCostUsdc: g.gachaCostUsdc, vaultRecipient: g.vaultRecipient, name: g.name, image: g.image, boundWallet: g.boundWallet, boundXHandle: g.boundXHandle }) };
+  }
+  if (method === "POST" && path === "/gift/claim") {
+    const c = (body ?? {}) as { token?: string; wallet?: string };
+    if (!c.token || !c.wallet || !/^0x[0-9a-fA-F]{40}$/.test(c.wallet)) return { status: 400, body: { error: "missing token or wallet" } };
+    // X-binding check uses the SERVER-VERIFIED linked handle for this wallet (never client input).
+    const xHandle = xlinks?.byWallet(c.wallet)?.handle;
+    return { status: 200, body: worker.claimGift({ token: c.token, wallet: c.wallet, xHandle }) };
+  }
+  if (method === "POST" && path === "/gift/open") {
+    const o = (body ?? {}) as { token?: string; recipient?: string };
+    if (!o.token || !o.recipient || !/^0x[0-9a-fA-F]{40}$/.test(o.recipient)) return { status: 400, body: { error: "missing token or recipient" } };
+    const xHandle = xlinks?.byWallet(o.recipient)?.handle;
+    return { status: 200, body: await worker.openGift({ token: o.token, recipient: o.recipient, xHandle }) };
+  }
+  if (method === "GET" && path.startsWith("/gifts/")) {
+    const wallet = decodeURIComponent(path.slice("/gifts/".length));
+    if (!/^0x[0-9a-fA-F]{40}$/.test(wallet)) return { status: 400, body: { error: "invalid wallet address" } };
+    return { status: 200, body: { gifts: worker.giftsForUser(wallet) } };
+  }
+  if (method === "GET" && path.startsWith("/gift/")) {
+    const token = decodeURIComponent(path.slice("/gift/".length));
+    if (!token) return { status: 400, body: { error: "missing token" } };
+    const g = await worker.giftByToken(token);
+    return { status: g.found ? 200 : 404, body: g };
+  }
+  if (method === "GET" && path.startsWith("/sell-quote/")) {
+    // CC's LIVE buyback quote for a custodied card — the frontend must sell at exactly this.
+    const mint = decodeURIComponent(path.slice("/sell-quote/".length));
+    if (!mint) return { status: 400, body: { error: "missing mint" } };
+    return { status: 200, body: await worker.sellQuote(mint) };
+  }
+  if (method === "GET" && path.startsWith("/sell/")) {
+    const id = decodeURIComponent(path.slice("/sell/".length));
+    if (!id) return { status: 400, body: { error: "missing sell id" } };
+    const s = await worker.sellStatus(id);
+    return { status: s.found ? 200 : 404, body: s };
+  }
+  if (method === "POST" && path === "/member-buy") {
+    // Buy a member's resale (Base-only settlement). The on-chain deposit (tagged with this
+    // saga id) is the buyer's authorization; all settleability checks run before any deposit.
+    const input = body as MemberBuyInput;
+    if (!input || typeof input.id !== "string" || !input.cardMint || !input.mirrorTokenId || !input.priceUsdc) {
+      return { status: 400, body: { error: "missing/invalid MemberBuyInput" } };
+    }
+    try {
+      await worker.startMemberBuy(input);
+      return { status: 202, body: { started: "member-buy", id: input.id } };
+    } catch (e) {
+      return { status: 409, body: { error: e instanceof Error ? e.message : String(e) } };
+    }
+  }
+  if (method === "GET" && path.startsWith("/member-buy/")) {
+    const id = decodeURIComponent(path.slice("/member-buy/".length));
+    const s = await worker.memberBuyStatus(id);
+    return { status: s.found ? 200 : 404, body: s };
+  }
+  if (method === "GET" && path.startsWith("/listings/")) {
+    const user = decodeURIComponent(path.slice("/listings/".length));
+    if (!/^0x[0-9a-fA-F]{40}$/.test(user)) return { status: 400, body: { error: "invalid user address" } };
+    return { status: 200, body: { listings: worker.listingsForUser(user) } };
+  }
+  if (method === "POST" && path === "/offer") {
+    // Start an offer saga. No signature needed — the on-chain deposit (tagged with this saga
+    // id) IS the user's authorization, exactly like a rip.
+    const input = body as OfferInput;
+    if (!input || typeof input.id !== "string" || !input.cardMint || !input.ccCardId || !input.priceUsd || !input.offerUsdc) {
+      return { status: 400, body: { error: "missing/invalid OfferInput" } };
+    }
+    try {
+      await worker.startOffer(input);
+      return { status: 202, body: { started: "offer", id: input.id } };
+    } catch (e) {
+      return { status: 409, body: { error: e instanceof Error ? e.message : String(e) } };
+    }
+  }
+  if (method === "POST" && path === "/offer-cancel") {
+    // Cancelling RELEASES escrowed funds back to the bidder — signature-gated.
+    const b = body as { user?: string; id?: string; cardMint?: string; ts?: number; sig?: string };
+    if (!b?.user || !b.id || !b.cardMint) return { status: 400, body: { error: "missing fields" } };
+    const authO = await verifySig(b.user, `SCALPERS: cancel-offer ${b.cardMint} saga ${b.id} ts ${b.ts}`, b.ts, b.sig);
+    if (authO) return { status: 401, body: { error: authO } };
+    try {
+      await worker.requestOfferCancel({ user: b.user, id: b.id });
+      return { status: 202, body: { cancelling: true } };
+    } catch (e) {
+      return { status: 409, body: { error: e instanceof Error ? e.message : String(e) } };
+    }
+  }
+  if (method === "GET" && path.startsWith("/offer/")) {
+    const id = decodeURIComponent(path.slice("/offer/".length));
+    const s = await worker.offerStatus(id);
+    return { status: s.found ? 200 : 404, body: s };
+  }
+  if (method === "GET" && path.startsWith("/offers-mine/")) {
+    const user = decodeURIComponent(path.slice("/offers-mine/".length));
+    if (!/^0x[0-9a-fA-F]{40}$/.test(user)) return { status: 400, body: { error: "invalid user address" } };
+    return { status: 200, body: { offers: worker.offersForUser(user) } };
+  }
+  if (method === "POST" && path === "/sell") {
+    const input = body as SellInput & { ts?: number; sig?: string };
+    if (!input || typeof input.id !== "string") return { status: 400, body: { error: "missing/invalid SellInput.id" } };
+    // Signature auth (gasless; saga id in the message kills replays) + worker-side ownership
+    // check. Template must byte-match SOLANA/lib/rip-live.ts sellMessage().
+    const authS = await verifySig(input.user?.base, `SCALPERS: sell ${input.cardMint} saga ${input.id} ts ${input.ts}`, input.ts, input.sig);
+    if (authS) return { status: 401, body: { error: authS } };
+    await worker.startSell(input);
+    return { status: 202, body: { started: "sell", id: input.id } };
+  }
+  return { status: 404, body: { error: "not found" } };
+}
+
+/** EIP-191 auth check for user-initiated money actions. Returns an error string (or null when
+ *  valid): the signer must be `user` and `ts` within ±10 minutes (limits replay; the sell
+ *  message also pins the saga id, making its replay a no-op). */
+async function verifySig(user: string | undefined, message: string, ts?: number, sig?: string): Promise<string | null> {
+  if (!user || !ts || !sig) return "missing signature — sign the request in your wallet";
+  if (Math.abs(Date.now() - ts) > 10 * 60_000) return "signature expired — try again";
+  try {
+    const { verifyMessage } = await import("ethers");
+    const signer = verifyMessage(message, sig);
+    return signer.toLowerCase() === user.toLowerCase() ? null : "signature does not match the wallet";
+  } catch {
+    return "invalid signature";
+  }
+}
+
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  if (req.method === "GET" || req.method === "HEAD") return undefined;
+  const chunks: Buffer[] = [];
+  for await (const c of req) chunks.push(c as Buffer);
+  const raw = Buffer.concat(chunks).toString("utf8").trim();
+  if (!raw) return undefined;
+  return JSON.parse(raw);
+}
+
+export function createHandler(worker: Worker, log: (m: string) => void = () => {}, offers?: OffersProvider, grail?: GrailProvider, hyper?: HyperProvider, slabz?: SlabzProvider, xlinks?: XLinkStore) {
+  // CORS: a request Origin is allowed if it's in the explicit CORS_ORIGIN list ("*" or a
+  // comma-separated list) OR it matches a built-in pattern — any SCALPERS domain/subdomain,
+  // any *.onrender.com preview, or localhost. This means NEW custom domains "just work" with
+  // no env edit / redeploy. We echo the caller's Origin back when allowed.
+  const allow = (process.env.CORS_ORIGIN || "").split(",").map((s) => s.trim()).filter(Boolean);
+  const PATTERNS = [
+    /^https?:\/\/localhost(:\d+)?$/i,
+    /^https?:\/\/127\.0\.0\.1(:\d+)?$/i,
+    /^https:\/\/([a-z0-9-]+\.)*scalpers\.rip$/i,
+    /^https:\/\/([a-z0-9-]+\.)*scalpers\.cards$/i,
+    /^https:\/\/([a-z0-9-]+\.)*onrender\.com$/i,
+  ];
+  const allowed = (origin?: string): boolean =>
+    !!origin && (allow.includes("*") || allow.includes(origin) || PATTERNS.some((re) => re.test(origin)));
+  const corsFor = (origin?: string): Record<string, string> => ({
+    "access-control-allow-origin": allow.includes("*") ? "*" : allowed(origin) ? (origin as string) : allow[0] ?? "null",
+    "access-control-allow-methods": "GET,POST,OPTIONS",
+    "access-control-allow-headers": "content-type",
+    vary: "Origin",
+  });
+  return (req: IncomingMessage, res: ServerResponse): void => {
+    const path = (req.url ?? "/").split("?")[0] ?? "/";
+    const cors = corsFor(req.headers.origin);
+    void (async () => {
+      if (req.method === "OPTIONS") {
+        res.writeHead(204, cors);
+        res.end();
+        return;
+      }
+      let result: RouteResult;
+      try {
+        const body = await readJsonBody(req);
+        result = await route(worker, req.method ?? "GET", path, body, offers, grail, hyper, slabz, xlinks);
+      } catch (e) {
+        log(`request error ${req.method} ${path}: ${String(e)}`);
+        result = { status: e instanceof SyntaxError ? 400 : 500, body: { error: String(e) } };
+      }
+      // Route-level headers (cache-control, retry-after, public CORS for /meta) come LAST so
+      // they can override the default CORS where the route deliberately serves everyone.
+      res.writeHead(result.status, { "content-type": "application/json", ...cors, ...result.headers });
+      res.end(JSON.stringify(result.body));
+    })();
+  };
+}
+
+/** Run a background tick (treasury rebalance + settlement cranks) on an interval. */
+export function startTicker(
+  manager: { tick: () => Promise<unknown> },
+  ms: number,
+  log: (m: string) => void = () => {}
+): () => void {
+  let running = false;
+  const id = setInterval(() => {
+    if (running) return; // never overlap ticks
+    running = true;
+    manager
+      .tick()
+      .catch((e) => log(`tick error: ${String(e)}`))
+      .finally(() => {
+        running = false;
+      });
+  }, ms);
+  return () => clearInterval(id);
+}
+
+export type ServeOpts = {
+  worker: Worker;
+  port: number;
+  manager?: { tick: () => Promise<unknown> };
+  /** Bid-watcher — started on boot; its snapshot is served at GET /offers. */
+  offers?: OffersProvider & { start?: () => void; stop?: () => void };
+  /** Grail Break reader — served at GET /grail (+ /grail/<id>). */
+  grail?: GrailProvider;
+  /** HYPER PACK reader — served at GET /hyperpack (+ /hyperpack/entries/<addr>). */
+  hyper?: HyperProvider;
+  /** SLABZ scratch reader — served at GET /slabz (+ /slabz/tickets/<addr>). */
+  slabz?: SlabzProvider;
+  /** X-bot link store — serves /xbot/link (+ /xbot/unlink, /xbot/link/<addr>). */
+  xlinks?: XLinkStore;
+  tickMs?: number;
+  fromBlock?: number;
+  log?: (m: string) => void;
+};
+
+/** Boot the worker (resume + watch), start the HTTP server + the background tick, and wire
+ *  graceful shutdown. Returns a stop() for tests / clean exit. */
+export async function startServer(opts: ServeOpts): Promise<{ server: Server; stop: () => Promise<void> }> {
+  const log = opts.log ?? (() => {});
+  await opts.worker.start(opts.fromBlock ?? 0);
+  const stopTicker = opts.manager ? startTicker(opts.manager, opts.tickMs ?? 30_000, log) : () => {};
+  opts.offers?.start?.();
+  const server = createServer(createHandler(opts.worker, log, opts.offers, opts.grail, opts.hyper, opts.slabz, opts.xlinks));
+  await new Promise<void>((resolve) => server.listen(opts.port, resolve));
+  log(`worker host listening on :${opts.port}`);
+
+  const stop = async () => {
+    stopTicker();
+    opts.offers?.stop?.();
+    opts.worker.stop();
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+    log("worker host stopped");
+  };
+  for (const sig of ["SIGTERM", "SIGINT"] as const) {
+    process.once(sig, () => void stop().then(() => process.exit(0)));
+  }
+  return { server, stop };
+}
