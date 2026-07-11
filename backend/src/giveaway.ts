@@ -54,7 +54,10 @@ export type GiveawayConfig = {
   vaultRecipient: string; // Solana CC vault
   fletcherToken: string; // $FLETCHER ERC20
   machineSlug: string; // "pokemon_25"
-  minTokens: bigint; // eligibility floor, 18-dec base units
+  minUsd: number; // eligibility floor in USD — holders must hold >= this much $FLETCHER by market value
+  minTokensOverride?: bigint; // optional absolute floor (GIVEAWAY_MIN_TOKENS); when set, skips live pricing
+  dexChain: string; // dexscreener chain slug, "robinhood"
+  dexPairAddress?: string; // known FLETCHER pair — fallback price read if the token-search route hiccups
   intervalMs: number;
   maxPerDay: number;
   ccGachaUrl: string;
@@ -99,7 +102,7 @@ export function giveawayEngine(cfg: GiveawayConfig): { tick: () => Promise<void>
   const intake = new Contract(cfg.intakeAddress, INTAKE_DEPOSIT_ABI, cfg.giveawaySigner);
 
   /** Snapshot eligible holders: real EOAs holding >= minTokens, excluding contracts/treasury/self. */
-  async function eligibleHolders(): Promise<{ addr: Hex; bal: bigint }[]> {
+  async function eligibleHolders(minTokens: bigint): Promise<{ addr: Hex; bal: bigint }[]> {
     const out: { addr: Hex; bal: bigint }[] = [];
     let url = cfg.holdersApi;
     for (let page = 0; page < 20; page++) {
@@ -113,7 +116,7 @@ export function giveawayEngine(cfg: GiveawayConfig): { tick: () => Promise<void>
         if (!a || h.address?.is_contract) continue; // skip LP / bonding curve / any contract
         if (cfg.exclude.has(a.toLowerCase())) continue;
         const bal = BigInt(h.value ?? "0");
-        if (bal < cfg.minTokens) continue; // below the dust floor
+        if (bal < minTokens) continue; // below the eligibility floor
         out.push({ addr: a as Hex, bal });
       }
       if (!j.next_page_params) break;
@@ -121,6 +124,41 @@ export function giveawayEngine(cfg: GiveawayConfig): { tick: () => Promise<void>
       url = `${cfg.holdersApi}?${qs.toString()}`;
     }
     return out;
+  }
+
+  /** Live $FLETCHER price in USD from DexScreener — the most-liquid pair where $FLETCHER is the base
+   *  token, with the known-pair route as a fallback. Returns null if no sane positive price is found
+   *  (caller then skips the hour rather than run an unpriced eligibility check). */
+  async function fletcherPriceUsd(): Promise<number | null> {
+    const pickFrom = (pairs: unknown): number | null => {
+      if (!Array.isArray(pairs)) return null;
+      const mine = (pairs as any[])
+        .filter((p) => String(p?.baseToken?.address ?? "").toLowerCase() === cfg.fletcherToken.toLowerCase() && Number(p?.priceUsd) > 0)
+        .sort((a, b) => Number(b?.liquidity?.usd ?? 0) - Number(a?.liquidity?.usd ?? 0));
+      const px = Number(mine[0]?.priceUsd);
+      return Number.isFinite(px) && px > 0 ? px : null;
+    };
+    try {
+      const r = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${cfg.fletcherToken}`, { headers: { accept: "application/json" } });
+      if (r.ok) {
+        const px = pickFrom(((await r.json()) as { pairs?: unknown }).pairs);
+        if (px) return px;
+      }
+    } catch {
+      /* fall through to the known-pair route */
+    }
+    if (cfg.dexPairAddress) {
+      try {
+        const r = await fetch(`https://api.dexscreener.com/latest/dex/pairs/${cfg.dexChain}/${cfg.dexPairAddress}`, { headers: { accept: "application/json" } });
+        if (r.ok) {
+          const px = pickFrom(((await r.json()) as { pairs?: unknown }).pairs);
+          if (px) return px;
+        }
+      } catch {
+        /* give up — caller skips the hour */
+      }
+    }
+    return null;
   }
 
   async function packPriceUsd(): Promise<number> {
@@ -229,16 +267,35 @@ export function giveawayEngine(cfg: GiveawayConfig): { tick: () => Promise<void>
           return;
         }
 
-        const holders = await eligibleHolders();
+        // Eligibility floor: a live USD value (default $50) unless an absolute token count is pinned.
+        // Price only decides WHO qualifies; the spend is one pack capped by the wallet, so a price
+        // swing can never change how much money leaves.
+        let minTokens: bigint;
+        let floorLabel: string;
+        if (cfg.minTokensOverride && cfg.minTokensOverride > 0n) {
+          minTokens = cfg.minTokensOverride;
+          floorLabel = `${fmtWhole(Number(formatUnits(minTokens, 18)))} $FLETCHER (pinned)`;
+        } else {
+          const px = await fletcherPriceUsd();
+          if (!px) {
+            log(`giveaway: $FLETCHER price unavailable — skipping this hour rather than run an unpriced $${cfg.minUsd} eligibility check`);
+            return;
+          }
+          const whole = cfg.minUsd / px; // tokens worth $minUsd at the current price
+          minTokens = BigInt(Math.ceil(whole * 1e6)) * 10n ** 12n; // 6-dec precision, rounded up, to 18-dec base units
+          floorLabel = `$${cfg.minUsd} ≈ ${fmtWhole(whole)} $FLETCHER @ $${px.toPrecision(4)}`;
+        }
+
+        const holders = await eligibleHolders(minTokens);
         if (!holders.length) {
-          log(`giveaway: no eligible holders this hour (min ${formatUnits(cfg.minTokens, 18)} $FLETCHER) — skipping`);
+          log(`giveaway: no eligible holders this hour (floor ${floorLabel}) — skipping`);
           return;
         }
         const win = holders[randomInt(holders.length)]!;
         const link = cfg.links.byWallet(win.addr);
         const handle = link && !link.hidden ? link.handle : undefined;
         const tokens = fmtWhole(Number(formatUnits(win.bal, 18)));
-        log(`giveaway: picked ${handle ? "@" + handle : short(win.addr)} from ${holders.length} eligible holders (${tokens} $FLETCHER)`);
+        log(`giveaway: picked ${handle ? "@" + handle : short(win.addr)} from ${holders.length} holders over ${floorLabel} (winner holds ${tokens} $FLETCHER)`);
 
         // Arm the saga to mint to the WINNER; refunds route to the giveaway wallet.
         const sagaId = genSagaId();

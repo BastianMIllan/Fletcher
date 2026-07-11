@@ -246,7 +246,10 @@ async function main(): Promise<void> {
       vaultRecipient: env("VAULT_ADDRESS"),
       fletcherToken,
       machineSlug: machine,
-      minTokens: parseUnits(process.env.GIVEAWAY_MIN_TOKENS || "1000", 18),
+      minUsd: Number(process.env.GIVEAWAY_MIN_USD || 50),
+      minTokensOverride: process.env.GIVEAWAY_MIN_TOKENS ? parseUnits(process.env.GIVEAWAY_MIN_TOKENS, 18) : undefined,
+      dexChain: process.env.GIVEAWAY_DEX_CHAIN || "robinhood",
+      dexPairAddress: process.env.GIVEAWAY_DEX_PAIR || "0x3859304dB902E3cc529e4418FE200A22B8De027B",
       intervalMs,
       maxPerDay,
       ccGachaUrl: process.env.CC_GACHA || "https://gacha.collectorcrypt.com",
@@ -259,7 +262,8 @@ async function main(): Promise<void> {
       exclude: new Set([(process.env.TREASURY || signer.address).toLowerCase(), giveawaySigner.address.toLowerCase(), "0x0000000000000000000000000000000000000000"]),
       log,
     });
-    log(`GIVEAWAY: armed (wallet ${giveawaySigner.address}, ${machine}, every ${Math.round(intervalMs / 60000)}min, max ${maxPerDay}/day, min ${process.env.GIVEAWAY_MIN_TOKENS || "1000"} $FLETCHER)`);
+    const floorDesc = process.env.GIVEAWAY_MIN_TOKENS ? `${process.env.GIVEAWAY_MIN_TOKENS} $FLETCHER (pinned)` : `$${Number(process.env.GIVEAWAY_MIN_USD || 50)} of $FLETCHER (live-priced)`;
+    log(`GIVEAWAY: armed (wallet ${giveawaySigner.address}, ${machine}, every ${Math.round(intervalMs / 60000)}min, max ${maxPerDay}/day, min ${floorDesc})`);
     return e;
   })();
 
