@@ -533,15 +533,14 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
 
 export function createHandler(worker: Worker, log: (m: string) => void = () => {}, offers?: OffersProvider, grail?: GrailProvider, hyper?: HyperProvider, slabz?: SlabzProvider, xlinks?: XLinkStore) {
   // CORS: a request Origin is allowed if it's in the explicit CORS_ORIGIN list ("*" or a
-  // comma-separated list) OR it matches a built-in pattern — any SCALPERS domain/subdomain,
+  // comma-separated list) OR it matches a built-in pattern — any FLETCHER domain/subdomain,
   // any *.onrender.com preview, or localhost. This means NEW custom domains "just work" with
   // no env edit / redeploy. We echo the caller's Origin back when allowed.
   const allow = (process.env.CORS_ORIGIN || "").split(",").map((s) => s.trim()).filter(Boolean);
   const PATTERNS = [
     /^https?:\/\/localhost(:\d+)?$/i,
     /^https?:\/\/127\.0\.0\.1(:\d+)?$/i,
-    /^https:\/\/([a-z0-9-]+\.)*scalpers\.rip$/i,
-    /^https:\/\/([a-z0-9-]+\.)*scalpers\.cards$/i,
+    /^https:\/\/([a-z0-9-]+\.)*fletcher\.cards$/i,
     /^https:\/\/([a-z0-9-]+\.)*onrender\.com$/i,
   ];
   const allowed = (origin?: string): boolean =>
