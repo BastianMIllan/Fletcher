@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import bs58 from "bs58";
 
 // Pre-rip availability gate. CC machines run low on *Common* cards minute-to-minute; a
 // low machine returns 500 "Machine is empty" to a turbo-off buy. We probe with the SAME
@@ -6,8 +7,18 @@ import { NextResponse } from "next/server";
 // so an empty machine is caught with zero wallet interaction and zero funds moved.
 // The generated tx is never signed/submitted — the reservation just expires.
 const CC_GACHA = process.env.NEXT_PUBLIC_CC_GACHA ?? "https://gacha.collectorcrypt.com";
-// Any valid Solana pubkey works for the probe (verified: result is address-independent).
-const PROBE_ADDR = process.env.NEXT_PUBLIC_VAULT_RECIPIENT ?? "3k5rCbQ44orBqC5xdR9MJFnzK1FmR2pCM75dr9UAMYsX";
+
+// A FRESH throwaway address per probe. generatePack's stock result is address-independent
+// (verified) and the reservation is never signed/submitted — so a unique random address per
+// probe means we NEVER pollute the real treasury's pending-pack count, and no single account
+// ever hits CC's "too many pending packs" cap.
+// BUG FIXED 2026-07-11: this used NEXT_PUBLIC_VAULT_RECIPIENT (the treasury = the CC player),
+// so every page load reserved a pending pack on the real account until CC blocked all rips.
+function throwawayAddr(): string {
+  const b = new Uint8Array(32);
+  crypto.getRandomValues(b);
+  return bs58.encode(b);
+}
 
 export async function GET(req: Request): Promise<NextResponse> {
   const url = new URL(req.url);
@@ -18,18 +29,22 @@ export async function GET(req: Request): Promise<NextResponse> {
     const res = await fetch(`${CC_GACHA}/api/generatePack`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ playerAddress: PROBE_ADDR, packType: slug, turbo, slug: "cc", token: "USDC" }),
+      body: JSON.stringify({ playerAddress: throwawayAddr(), packType: slug, turbo, slug: "cc", token: "USDC" }),
       cache: "no-store",
     });
     if (res.ok) return NextResponse.json({ available: true });
-    const body = (await res.json().catch(() => ({}))) as { details?: string };
-    const empty = /empty|low|off/i.test(body.details ?? "");
+    const body = (await res.json().catch(() => ({}))) as { details?: string; error?: string };
+    const msg = body.details ?? body.error ?? "";
+    // "Too many pending packs" is a probe-account saturation state, NOT a machine-stock signal —
+    // never hard-block a rip on it (the worker buys on a clean treasury player anyway).
+    if (/too many pending/i.test(msg)) return NextResponse.json({ available: true, soft: true });
+    const empty = /empty|low|off/i.test(msg);
     return NextResponse.json({
       available: false,
       lowInventory: empty,
       reason: empty
         ? "This machine is currently low on inventory. Turn on Turbo to open it now, try a different pack, or check back in a few minutes."
-        : body.details ?? "This pack can’t be opened right now.",
+        : msg || "This pack can’t be opened right now.",
     });
   } catch (e) {
     // Network hiccup checking CC — don't hard-block the rip; let the worker's probe decide.
