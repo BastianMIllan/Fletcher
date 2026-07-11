@@ -462,11 +462,15 @@ export async function waitForSell(workerUrl: string, id: string): Promise<SellSt
   return { ...last, error: last.error ?? "sell timed out — check your wallet; the payout may still land" };
 }
 
-/** Bridge-fee buffer: the worker burns with maxFee = amount/1000 + 1 (0.1% cap; the bridge's actual
- *  fast fee is ~1bp). buffer = ccPrice/999 + 2 guarantees minted-on-Solana >= ccPrice even at
- *  the worst-case fee: 999*buffer >= ccPrice + 1000  =>  buffer >= maxFee(ccPrice + buffer). */
+/** Bridge-fee buffer (Across: Robinhood USDG -> Solana USDC). Across charges a near-FIXED relayer
+ *  cost (~$0.16, mostly Solana gas) plus a ~0.06% LP fee — it is NOT a flat percentage. Measured
+ *  live on the real route (2026-07-11): $0.16 @ $2, $0.17 @ $20, $0.22 @ $100, $0.46 @ $500. We
+ *  buffer with a ~1.5x safety margin — $0.25 fixed + 0.10% — so the FULL pack price survives the
+ *  bridge; any leftover dust stays in the treasury. (The old ccBase/999 buffer was sized for CCTP's
+ *  ~1bp fee and would leave every rip short on Solana under Across.) If the deposit ever arrives
+ *  short (fee spike), the worker's auto-heal refunds the buyer — a failed rip, never lost funds. */
 export function bridgeFeeBuffer(ccBase: bigint): bigint {
-  return ccBase / 999n + 2n;
+  return 250_000n + ccBase / 1000n; // $0.25 fixed + 0.10% variable (6-dec USDG base units)
 }
 
 /** CC's LIVE price for a machine, in USD — the only number money math may trust. */
