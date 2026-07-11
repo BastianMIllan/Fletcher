@@ -383,7 +383,10 @@ function parseDecision(text: string): "sell" | "keep" | "unclear" {
 }
 
 /** Same few-cent buffer as the browser flow: the full pack price must survive Circle's fee. */
-const bridgeFeeBuffer = (ccBase: bigint): bigint => ccBase / 999n + 2n;
+// Across bridge-fee buffer — MUST match QUIVER/lib/rip-live.ts bridgeFeeBuffer. Across charges a
+// near-FIXED ~$0.16-0.46 relayer cost + ~0.06% (measured live 2026-07-11), NOT a percentage. The
+// old ccBase/999n (0.1%) buffer left every rip short on Solana — same bug the browser path had.
+const bridgeFeeBuffer = (ccBase: bigint): bigint => 250_000n + ccBase / 1000n;
 
 const genSagaId = (): Hex => ("0x" + randomBytes(32).toString("hex")) as Hex;
 
