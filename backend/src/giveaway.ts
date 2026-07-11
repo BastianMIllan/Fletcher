@@ -138,25 +138,36 @@ export function giveawayEngine(cfg: GiveawayConfig): { tick: () => Promise<void>
       const px = Number(mine[0]?.priceUsd);
       return Number.isFinite(px) && px > 0 ? px : null;
     };
-    try {
-      const r = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${cfg.fletcherToken}`, { headers: { accept: "application/json" } });
-      if (r.ok) {
-        const px = pickFrom(((await r.json()) as { pairs?: unknown }).pairs);
-        if (px) return px;
-      }
-    } catch {
-      /* fall through to the known-pair route */
-    }
-    if (cfg.dexPairAddress) {
+    // One pass over both DexScreener routes (token-search, then the known pair).
+    const attempt = async (): Promise<number | null> => {
       try {
-        const r = await fetch(`https://api.dexscreener.com/latest/dex/pairs/${cfg.dexChain}/${cfg.dexPairAddress}`, { headers: { accept: "application/json" } });
+        const r = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${cfg.fletcherToken}`, { headers: { accept: "application/json" } });
         if (r.ok) {
           const px = pickFrom(((await r.json()) as { pairs?: unknown }).pairs);
           if (px) return px;
         }
       } catch {
-        /* give up — caller skips the hour */
+        /* fall through to the known-pair route */
       }
+      if (cfg.dexPairAddress) {
+        try {
+          const r = await fetch(`https://api.dexscreener.com/latest/dex/pairs/${cfg.dexChain}/${cfg.dexPairAddress}`, { headers: { accept: "application/json" } });
+          if (r.ok) {
+            const px = pickFrom(((await r.json()) as { pairs?: unknown }).pairs);
+            if (px) return px;
+          }
+        } catch {
+          /* both routes failed this pass */
+        }
+      }
+      return null;
+    };
+    // Retry a few times — the very first outbound fetch right after a boot can cold-start/blip, and a
+    // transient miss must never skip a whole giveaway hour.
+    for (let i = 0; i < 3; i++) {
+      const px = await attempt();
+      if (px) return px;
+      if (i < 2) await sleep(1500);
     }
     return null;
   }
@@ -249,6 +260,7 @@ export function giveawayEngine(cfg: GiveawayConfig): { tick: () => Promise<void>
         }
         if (Date.now() - state.lastRunAt < cfg.intervalMs) return; // not due yet
 
+        const prevLastRunAt = state.lastRunAt;
         state.lastRunAt = Date.now(); // claim the hour up front (skips are still hourly, not spammy)
         persist();
 
@@ -278,7 +290,11 @@ export function giveawayEngine(cfg: GiveawayConfig): { tick: () => Promise<void>
         } else {
           const px = await fletcherPriceUsd();
           if (!px) {
-            log(`giveaway: $FLETCHER price unavailable — skipping this hour rather than run an unpriced $${cfg.minUsd} eligibility check`);
+            // Transient price-feed blip (a cold-start hiccup on the first request right after a boot).
+            // Don't burn the whole hour on it — roll the clock back so the next 45s tick retries.
+            state.lastRunAt = prevLastRunAt;
+            persist();
+            log(`giveaway: $FLETCHER price unavailable — will retry shortly (hour not consumed)`);
             return;
           }
           const whole = cfg.minUsd / px; // tokens worth $minUsd at the current price
