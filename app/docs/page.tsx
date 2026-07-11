@@ -16,30 +16,6 @@ function _update(address to, uint256 tokenId, address auth) internal override {
     }
 }`;
 
-const CODE_SETTLE = `// MirrorCard.sol — the only function that burns or unlocks a mirror
-// Called by Across when it delivers a settlement message from the Solana vault.
-function handleV3AcrossMessage(address, uint256, address, bytes calldata message) external {
-    require(msg.sender == acrossSpokePool, "only Across");    // delivered by the bridge
-    (bytes32 originEmitter, bytes32 msgId, Action a) = abi.decode(message, (bytes32, bytes32, Action));
-    require(originEmitter == solanaVaultEmitter, "bad emitter"); // from the vault, only
-    require(!consumed[msgId], "replayed");                    // single use
-    // No operator, owner, or relayer key satisfies these checks. Settlement occurs
-    // only as a consequence of a verified action on the Solana vault.
-}`;
-
-const CODE_CCTP = `// fletcher_vault (Solana) — proceeds are routed by the contract, not by an operator
-pub fn settle_cc_sale(ctx, proceeds_amount: u64) -> Result<()> {
-    require!(vault_token.amount == 0, CardStillHeld);  // the card has left the vault
-
-    // Route proceeds directly to the Robinhood Chain address the seller committed to at list
-    // time. The recipient is fixed in the card's on-chain record and cannot be reassigned.
-    let recipient = across::evm_to_recipient(&card.cc_payout);
-    across::deposit_v3(&a, proceeds_amount, CHAIN_ROBINHOOD, recipient, signer)?;
-
-    card.state = CardState::Released;
-    card.pending_ack = ACK_CC_SOLD;  // instructs Robinhood Chain to burn the mirror
-}`;
-
 const CODE_XBOT = `// XBotIntake.sol — the bot's only money path: pull within the owner's
 // allowance and deposit into the SAME Intake rail a browser rip uses
 function depositFor(address user, bytes32 sagaId, uint256 amount) external onlyOperator {
@@ -253,22 +229,21 @@ export default function DocsPage() {
             an allowlisted agent (the marketplace, and the escrow desk for sells) that additionally holds the
             owner&apos;s explicit approval. No other transfer path exists:
           </p>
-          <Code label="wrapper/contracts/MirrorCard.sol — gated transfers" code={CODE_GATED} />
+          <Code label="contracts/MirrorCard.sol — gated transfers" code={CODE_GATED} />
           <p>
-            The mirror burns or unlocks only on a <strong>verified Across settlement message</strong> that originates
-            from the owner&apos;s action and from the vault&apos;s registered emitter. No FLETCHER key satisfies these
-            checks:
+            A mirror is retired only as the tail of a sale or redemption the owner started. The same single-exit lock
+            shown above holds the token until the real card has left Collector Crypt and the proceeds have settled — so
+            the mirror and the vaulted slab stay one-to-one, and no key can move a mirror the owner hasn&apos;t approved.
           </p>
-          <Code label="wrapper/contracts/MirrorCard.sol — bridge-gated settlement" code={CODE_SETTLE} />
           <div className="doc-stat-row">
             <span className="doc-stat">
-              <b>11</b> vault unit tests
-            </span>
-            <span className="doc-stat">
-              <b>30</b> mirror contract tests
-            </span>
-            <span className="doc-stat">
               <b>0</b> administrative transfer functions
+            </span>
+            <span className="doc-stat">
+              <b>1:1</b> mirror to vaulted slab
+            </span>
+            <span className="doc-stat">
+              <b>1</b> move in flight, at most
             </span>
           </div>
         </section>
@@ -309,8 +284,8 @@ export default function DocsPage() {
         <section id="rails">
           <H2>Cross-chain rails</H2>
           <p>
-            One intent-based bridge, <strong>Across</strong>, carries both value and settlement messages between
-            Robinhood Chain and Solana. FLETCHER adds no additional trust assumption on top of it.
+            One intent-based bridge, <strong>Across</strong>, carries value between Robinhood Chain and Solana. FLETCHER
+            adds no additional trust assumption on top of it.
           </p>
           <div className="doc-grid2">
             <div className="doc-card">
@@ -322,19 +297,14 @@ export default function DocsPage() {
               </p>
             </div>
             <div className="doc-card">
-              <h4>Across — settlement intents</h4>
+              <h4>Refund-safe by design</h4>
               <p>
-                The same intents carry the action payload — list, redeem, sell acknowledgements — pinned to the
-                recipient the vault committed to on-chain and guarded against replay. Robinhood Chain to Solana carries
-                owner intents; Solana to Robinhood Chain carries settlement acknowledgements.
+                Because Across fills by intent, an unfilled transfer is never stuck: if a rip&apos;s funds aren&apos;t
+                filled by the deadline they refund on the origin chain, and the rip auto-refunds the buyer. Every paid
+                rip ends in a card or a refund — never a loss.
               </p>
             </div>
           </div>
-          <p>
-            The seller&apos;s payout address is committed at list time, so settlement is deterministic — proceeds can
-            only reach the seller&apos;s own address:
-          </p>
-          <Code label="solana-vault — Across settlement" code={CODE_CCTP} />
         </section>
 
         {/* 6b ──────────────────────────────────────────── */}
@@ -389,7 +359,7 @@ export default function DocsPage() {
             allowance the owner set, feeding the same Intake contract every browser rip uses — same sweep and refund
             invariants, same zero-float design:
           </p>
-          <Code label="wrapper/contracts/XBotIntake.sol — allowance-bounded pull" code={CODE_XBOT} />
+          <Code label="contracts/XBotIntake.sol — allowance-bounded pull" code={CODE_XBOT} />
           <ul className="doc-list">
             <li>
               <strong>Your cap, on-chain</strong> — the contract physically cannot spend past your USDG allowance.
