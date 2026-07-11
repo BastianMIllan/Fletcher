@@ -18,9 +18,9 @@ import {
 } from "@/lib/points";
 import "./points.css";
 
-// Byte-match wrapper/src/xbot.ts (the worker verifies this exact string).
+// Byte-match fletcher-backend/src/xbot.ts (the worker verifies this exact string).
 const xTagVisibilityMessage = (hidden: boolean, wallet: string, ts: number) =>
-  `SCALPERS: x-tag ${hidden ? "hide" : "show"} ${wallet.toLowerCase()} ts ${ts}`;
+  `FLETCHER: x-tag ${hidden ? "hide" : "show"} ${wallet.toLowerCase()} ts ${ts}`;
 
 export default function PointsPage() {
   const { user, mounted, walletConnected, userRips } = useScalpers();

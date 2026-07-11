@@ -91,7 +91,7 @@ export async function exchangeCodeForIdentity(code: string, redirectUri: string,
   return { xUserId: me.data.id, handle: me.data.username };
 }
 
-// Canonical wallet-auth messages — MUST byte-match wrapper/src/xbot.ts.
+// Canonical wallet-auth messages — MUST byte-match fletcher-backend/src/xbot.ts.
 export const xLinkMessage = (handle: string, wallet: string, ts: number) =>
-  `SCALPERS: link X @${handle} to ${wallet.toLowerCase()} ts ${ts}`;
-export const xUnlinkMessage = (wallet: string, ts: number) => `SCALPERS: unlink X from ${wallet.toLowerCase()} ts ${ts}`;
+  `FLETCHER: link X @${handle} to ${wallet.toLowerCase()} ts ${ts}`;
+export const xUnlinkMessage = (wallet: string, ts: number) => `FLETCHER: unlink X from ${wallet.toLowerCase()} ts ${ts}`;

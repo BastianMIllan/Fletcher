@@ -15,10 +15,10 @@ import { ripLiveConfig, ERC20_APPROVE_ABI } from "@/lib/rip-live";
 const XBOT_INTAKE = (process.env.NEXT_PUBLIC_XBOT_INTAKE_ADDR ?? "") as `0x${string}`;
 const BOT_HANDLE = process.env.NEXT_PUBLIC_X_BOT_HANDLE ?? "Fletcher_cards";
 
-// Byte-match wrapper/src/xbot.ts (the worker verifies these exact strings).
+// Byte-match fletcher-backend/src/xbot.ts (the worker verifies these exact strings).
 const linkMessage = (handle: string, wallet: string, ts: number) =>
-  `SCALPERS: link X @${handle} to ${wallet.toLowerCase()} ts ${ts}`;
-const unlinkMessage = (wallet: string, ts: number) => `SCALPERS: unlink X from ${wallet.toLowerCase()} ts ${ts}`;
+  `FLETCHER: link X @${handle} to ${wallet.toLowerCase()} ts ${ts}`;
+const unlinkMessage = (wallet: string, ts: number) => `FLETCHER: unlink X from ${wallet.toLowerCase()} ts ${ts}`;
 
 const UNLIMITED = (1n << 256n) - 1n;
 const PRESETS = [50, 100, 500, 1000] as const;
