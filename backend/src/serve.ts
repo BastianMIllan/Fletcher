@@ -81,6 +81,10 @@ async function main(): Promise<void> {
   process.on("uncaughtException", onFault("uncaughtException"));
 
   const provider = new JsonRpcProvider(env("ROBINHOOD_RPC"));
+  // Ease the RPC / Alchemy compute-unit burn: poll for new blocks every ~12s instead of ethers'
+  // default 4s. Deposits are never missed (getLogs covers the whole gap) — just seen up to ~12s
+  // later, negligible next to the Across bridge leg. Cuts the idle watcher cost ~3x. Override POLL_MS.
+  provider.pollingInterval = Number(process.env.POLL_MS || "12000");
   const signer = new Wallet(env("ROBINHOOD_PRIVATE_KEY"), provider);
 
   // Durable state dir — resolved to an ABSOLUTE path anchored at the package root (dist/..),
