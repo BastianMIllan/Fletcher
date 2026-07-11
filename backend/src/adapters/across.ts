@@ -41,7 +41,11 @@ const AUTH = process.env.ACROSS_API_KEY;
 /** Minimal SpokePool ABI — only the pieces the EVM leg (across.live.ts) needs. */
 export const SPOKE_POOL_ABI = [
   // V3 deposit. recipient/inputToken/outputToken are bytes32 (SVM-compatible encoding).
-  "function depositV3(bytes32 depositor, bytes32 recipient, bytes32 inputToken, bytes32 outputToken, uint256 inputAmount, uint256 outputAmount, uint256 destinationChainId, bytes32 exclusiveRelayer, uint32 quoteTimestamp, uint32 fillDeadline, uint32 exclusivityDeadline, bytes calldata message) payable",
+  // Across V3.5 unified deposit — bytes32 addresses so an EVM origin can target an SVM (Solana)
+  // destination. NOTE: this is `deposit`, NOT `depositV3` — depositV3 is the EVM-only address-param
+  // variant and does NOT exist with bytes32 params, so calling it reverts with no data. (Verified
+  // against the live SpokePool impl 2026-07-11: selector 0xad5425c6 present, depositV3(bytes32) absent.)
+  "function deposit(bytes32 depositor, bytes32 recipient, bytes32 inputToken, bytes32 outputToken, uint256 inputAmount, uint256 outputAmount, uint256 destinationChainId, bytes32 exclusiveRelayer, uint32 quoteTimestamp, uint32 fillDeadline, uint32 exclusivityParameter, bytes calldata message) payable",
   // The event carrying the depositId we track for fill polling.
   "event FundsDeposited(bytes32 inputToken, bytes32 outputToken, uint256 inputAmount, uint256 outputAmount, uint256 indexed destinationChainId, uint256 indexed depositId, uint32 quoteTimestamp, uint32 fillDeadline, uint32 exclusivityDeadline, bytes32 indexed depositor, bytes32 recipient, bytes32 exclusiveRelayer, bytes message)",
 ] as const;

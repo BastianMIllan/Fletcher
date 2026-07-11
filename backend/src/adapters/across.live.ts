@@ -120,7 +120,7 @@ export function acrossBridge(cfg: LiveAcrossConfig): BridgeRouter {
       approve: (s: string, a: bigint) => Promise<{ wait: () => Promise<unknown> }>;
     };
     const pool = new Contract(spoke, SPOKE_POOL_ABI as unknown as string[], cfg.evm.signer) as unknown as {
-      depositV3: (...a: unknown[]) => Promise<{ wait: () => Promise<{ hash?: string } | null>; hash: string }>;
+      deposit: (...a: unknown[]) => Promise<{ wait: () => Promise<{ hash?: string } | null>; hash: string }>;
     };
     const owner = await cfg.evm.signer.getAddress();
     const allowance = await erc20.allowance(owner, spoke);
@@ -139,7 +139,7 @@ export function acrossBridge(cfg: LiveAcrossConfig): BridgeRouter {
     const exclusive = evmToBytes32(input.exclusiveRelayer); // 20-byte relayer addr (or zero) -> bytes32
     // beforeSend/onSent bound the only ambiguous window to the send itself (see CCTP notes).
     await hooks?.beforeSend?.();
-    const tx = await pool.depositV3(
+    const tx = await pool.deposit(
       depositor,
       input.recipientBytes32,
       inputTokenB32,
