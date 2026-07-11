@@ -181,7 +181,12 @@ export async function pollUntilFilled(
   opts?: { intervalMs?: number; timeoutMs?: number; log?: (m: string) => void }
 ): Promise<{ filled: boolean; status: string; fillTx?: string }> {
   const interval = opts?.intervalMs ?? 2500;
-  const timeout = opts?.timeoutMs ?? 5 * 60_000;
+  // Across's /deposit/status indexing lags on the new Robinhood->Solana route — the fill lands on
+  // Solana in seconds, but the API can take several minutes to report "filled". 5 min was too tight
+  // (rips timed out at "pending" moments before the API flipped to filled). A long window is safe:
+  // the poll returns the instant status is "filled" OR "refunded", so we never over-wait a real
+  // outcome — only give a slow indexer time to catch up. Tunable via ACROSS_FILL_TIMEOUT_MS.
+  const timeout = opts?.timeoutMs ?? Number(process.env.ACROSS_FILL_TIMEOUT_MS ?? 15 * 60_000);
   const start = nowMs();
   for (;;) {
     const s = await depositStatus(input).catch((e) => {
