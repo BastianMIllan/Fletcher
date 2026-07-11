@@ -360,6 +360,8 @@ type XBotState = {
   ripTimes: Record<string, number[]>; // xUserId -> epoch ms of recent rips (hourly cap)
   botTweets: string[]; // ids WE posted — the loop guard skips exactly these, so a human
   //                      tweeting manually FROM the bot account still works like anyone else
+  invitedAt?: Record<string, number>; // xUserId -> last invite/menu reply (per-user cooldown vs spam)
+  replyBudget?: number[]; // epoch ms of guarded (invite/menu) replies in the last 24h (global cap)
 };
 
 const XBOT_INTAKE_ABI = [
@@ -476,6 +478,31 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
     }
   };
 
+  // SPAM/CREDIT GUARD for the CHEAP replies a non-paying stranger can trigger (the "you're not
+  // linked" invite + the "which pack?" menu). Paid-path replies (rip confirm, result, sell) NEVER
+  // go through this. Two valves: a per-user cooldown so one troll can't be answered repeatedly,
+  // and a global daily cap so a botnet can't drain X credits via invite replies. Tunable via env.
+  const INVITE_COOLDOWN_MS = Number(process.env.XBOT_INVITE_COOLDOWN_MS ?? 6 * 3_600_000);
+  const MAX_GUARDED_REPLIES_DAY = Number(process.env.XBOT_MAX_INVITES_PER_DAY ?? 150);
+  const guardedReply = async (userId: string, text: string, tweetId: string): Promise<void> => {
+    const now = Date.now();
+    state.replyBudget = (state.replyBudget ?? []).filter((t) => now - t < 24 * 3_600_000);
+    state.invitedAt = Object.fromEntries(Object.entries(state.invitedAt ?? {}).filter(([, t]) => now - t < INVITE_COOLDOWN_MS));
+    if (now - (state.invitedAt[userId] ?? 0) < INVITE_COOLDOWN_MS) {
+      persist();
+      return; // this user was already invited recently — stay silent
+    }
+    if (state.replyBudget.length >= MAX_GUARDED_REPLIES_DAY) {
+      log(`xbot: daily invite/menu reply cap (${MAX_GUARDED_REPLIES_DAY}) hit — dropping cheap replies to protect credits`);
+      persist();
+      return;
+    }
+    state.replyBudget.push(now);
+    state.invitedAt[userId] = now;
+    persist();
+    await reply(text, tweetId);
+  };
+
   /** CC's live public machines — the only price source money math may trust. */
   async function liveMachines(): Promise<CcMachine[]> {
     const r = await fetch(`${ccGacha}/api/machines`, { cache: "no-store" } as RequestInit);
@@ -502,6 +529,12 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
    *  one-time setApprovalForAll — so pre-check it and send the user to /link if it's missing,
    *  rather than starting a saga that would dead-end at manual_review. */
   async function startTweetSell(m: Mention, d: Decision): Promise<void> {
+    // SECURITY (defense in depth): a sell may be driven ONLY by the card's linked owner. The caller
+    // already matches author==owner, but re-assert here so no future refactor can open a force-sale.
+    if (d.xUserId !== m.authorId) {
+      log(`xbot: SELL author ${m.authorId} != card owner ${d.xUserId} — refused (grief attempt)`);
+      return;
+    }
     // 1) Approval gate (the only thing a tweet alone can't grant).
     const approved = (await mirror.getFunction("isApprovedForAll")(d.wallet, mover)) as boolean;
     if (!approved) {
@@ -552,7 +585,11 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
     // "user has exactly one open decision" fallback applies ONLY when the text actually says
     // sell/keep — otherwise an unanswered decision would hijack the user's NEXT rip ask
     // ("open a $25 gacha" answered with "Reply SELL or KEEP…" instead of a rip).
-    const byRef = m.replyTo.map((id) => state.decisions[id]).find(Boolean);
+    // SECURITY: a decision belongs to the wallet owner ONLY. Match by referenced tweet id AND
+    // author — otherwise a stranger replying "SELL" to someone else's result tweet would
+    // force-sell the owner's card (attacker gains nothing, but it's a griefing hole). The `mine`
+    // fallback already filters by author; byRef must too.
+    const byRef = m.replyTo.map((id) => state.decisions[id]).find((d) => d && d.xUserId === m.authorId);
     const mine = Object.values(state.decisions).filter((d) => d.xUserId === m.authorId);
     const decision = byRef ?? (mine.length === 1 && parseDecision(m.text) !== "unclear" ? mine[0] : undefined);
     if (decision) {
@@ -582,16 +619,28 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
       return; // transient — do NOT mark processed
     }
 
+    // CREDIT GUARD: a mention with ZERO rip signal (GM, "scam?", random replies, tag-spam) never
+    // reaches the paid Claude call OR a reply — mark it done and move on. A tweet must contain a
+    // rip verb, a franchise, a machine tier, or a price to be worth parsing. This is the main
+    // defense against someone draining X/Anthropic credits by spam-tagging the bot.
+    const RIP_SIGNAL = /\b(open|rip|pull|gacha|pack|starter|elite|mythic|grail|legendary|sealed|turbo|pokemon|pokémon|one\s?piece|onepiece|sports|charizard|slab)\b|\$\s?\d/i;
+    if (!RIP_SIGNAL.test(m.text)) {
+      done("no-rip-signal"); // silent — not a rip ask, don't spend a Claude call or a reply on it
+      return;
+    }
+
     const intent = await parseTweetIntent(m.text, machines, anthropic);
     if (intent.action === "ignore") {
       done("ignored");
-      return; // mentioned without a rip ask — stay quiet rather than spam (linked or not)
+      return; // Claude judged it not a rip ask — stay quiet rather than spam (linked or not)
     }
     // Only NOW does linking matter: they expressed rip intent. Unlinked spam/greeting mentions
-    // above stay silent — the invite reply goes only to people actually trying to use the bot.
+    // above stay silent — the invite reply goes only to people actually trying to use the bot,
+    // and is rate-valved (guardedReply) so a troll can't be answered on a loop.
     if (!link) {
       done("not-linked");
-      await reply(
+      await guardedReply(
+        m.authorId,
         `You're not linked yet. Connect your wallet and sign in with X on our Link page (link in bio) — then you can rip packs straight from a tweet.`,
         m.id
       );
@@ -603,7 +652,7 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
         .slice(0, 4)
         .map((x) => `$${x.price}`)
         .join(", ");
-      await reply(`Tell me which pack to open — like "open a $25 gacha" or "open a starter pack". Live machines: ${menu} and more (link in bio)`, m.id);
+      await guardedReply(m.authorId, `Tell me which pack to open — like "open a $25 gacha" or "open a starter pack". Live machines: ${menu} and more (link in bio)`, m.id);
       return;
     }
 
