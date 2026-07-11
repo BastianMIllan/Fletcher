@@ -309,7 +309,7 @@ export default function PointsPage() {
           <div className="pts-panel">
             <div className="pts-panel-title is-red">The airdrop</div>
             <p className="pts-note">
-              We will airdrop <b>$SCALPERS</b> to the users with the most points. Allocations are
+              We will airdrop <b>$FLETCHER</b> to the users with the most points. Allocations are
               ranked off this exact leaderboard at the snapshot — the more points you stack before
               it, the bigger your share. Date announced ahead of time.
             </p>

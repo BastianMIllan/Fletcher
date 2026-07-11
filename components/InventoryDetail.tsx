@@ -279,7 +279,7 @@ export default function InventoryDetail({
                       {card.mirrorTokenId && (
                         <a
                           className="inv-onchain"
-                          href={`https://basescan.org/nft/${MIRROR_CARD_ADDRESS}/${card.mirrorTokenId}`}
+                          href={`https://robinhoodchain.blockscout.com/token/${MIRROR_CARD_ADDRESS}/instance/${card.mirrorTokenId}`}
                           target="_blank"
                           rel="noopener noreferrer"
                         >
