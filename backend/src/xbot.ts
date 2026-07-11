@@ -180,6 +180,7 @@ async function uploadMedia(creds: XCreds, imageUrl: string, log?: (m: string) =>
     const uploadUrl = "https://api.x.com/2/media/upload";
     const form = new FormData();
     form.append("media", new Blob([bytes], { type: img.headers.get("content-type") || "image/png" }));
+    form.append("media_category", "tweet_image"); // REQUIRED on v2 — omitting it is a 400 (seen live 2026-07-11)
     const r = await fetch(uploadUrl, { method: "POST", headers: { authorization: oauth1Header("POST", uploadUrl, creds) }, body: form });
     if (!r.ok) {
       log?.(`xbot: media upload ${r.status}: ${(await r.text()).slice(0, 120)}`); // visible, never silent
@@ -504,7 +505,7 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
     // 1) Approval gate (the only thing a tweet alone can't grant).
     const approved = (await mirror.getFunction("isApprovedForAll")(d.wallet, mover)) as boolean;
     if (!approved) {
-      await reply(`To sell from X you need to switch on instant-sell once — visit ${cfg.siteUrl}/link, enable it, then reply SELL again. Your ${d.cardName} is safe in the vault until then.`, m.id);
+      await reply(`To sell from X you need to switch on instant-sell once — open the Link page (link in our bio), enable it, then reply SELL again. Your ${d.cardName} is safe in the vault until then.`, m.id);
       return; // keep the decision open so a later SELL (post-approval) still works
     }
     // 2) CC's LIVE buyback quote (the payout must equal exactly this; the saga re-checks too).
@@ -513,7 +514,7 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
       const q = await cfg.worker.sellQuote(d.cardMint);
       if (!q.available || BigInt(q.amountUsdc) <= 0n) {
         delete state.decisions[d.resultTweetId];
-        await reply(`Collector Crypt isn't buying that card back right now (the 72h instant-buyback window may have closed). It stays yours in the vault — ${cfg.siteUrl}/inventory.`, m.id);
+        await reply(`Collector Crypt isn't buying that card back right now (the 72h instant-buyback window may have closed). It stays yours in the vault — see it in your inventory (link in bio).`, m.id);
         return;
       }
       quoteUsdc = BigInt(q.amountUsdc);
@@ -564,7 +565,7 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
       if (verdict === "keep") {
         done("kept");
         delete state.decisions[decision.resultTweetId];
-        await reply(`Kept. Your ${decision.cardName} stays safe in the vault — sell it any time here or on ${cfg.siteUrl}/inventory.`, m.id);
+        await reply(`Kept. Your ${decision.cardName} stays safe in the vault — sell it any time by replying here or from your inventory (link in bio).`, m.id);
         return;
       }
       // SELL — the heavy path; its own helper handles approval check + quote + saga.
@@ -591,7 +592,7 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
     if (!link) {
       done("not-linked");
       await reply(
-        `You're not linked yet. Connect your wallet and sign in with X at ${cfg.siteUrl}/link — then you can rip packs straight from a tweet.`,
+        `You're not linked yet. Connect your wallet and sign in with X on our Link page (link in bio) — then you can rip packs straight from a tweet.`,
         m.id
       );
       return;
@@ -602,7 +603,7 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
         .slice(0, 4)
         .map((x) => `$${x.price}`)
         .join(", ");
-      await reply(`Tell me which pack to open — like "open a $25 gacha" or "open a starter pack". Live machines: ${menu} and more at ${cfg.siteUrl}/gacha`, m.id);
+      await reply(`Tell me which pack to open — like "open a $25 gacha" or "open a starter pack". Live machines: ${menu} and more (link in bio)`, m.id);
       return;
     }
 
@@ -662,7 +663,7 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
     }
     if (allowance < deposit) {
       done("no-allowance");
-      await reply(`Your tweet-rip allowance doesn't cover this $${machine.price} pack. Raise it any time at ${cfg.siteUrl}/link and tweet again.`, m.id);
+      await reply(`Your tweet-rip allowance doesn't cover this $${machine.price} pack. Raise it any time on the Link page (link in bio) and tweet again.`, m.id);
       return;
     }
 
@@ -809,7 +810,7 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
         // Turbo auto-sold a Common for cash — there's no card to keep, just confirm the payout.
         if (card?.autoSoldUsd) {
           const soldImg = cardImageUrl(cfg.siteUrl, card, card.name ? parseCardMeta(card.name) : {}, { soldUsd: card.autoSoldUsd });
-          await reply(`Turbo rip: pulled ${card.name ?? "a card"} and auto-sold it for $${card.autoSoldUsd.toFixed(2)} USDC, paid straight to your wallet. ${cfg.siteUrl}/inventory`, p.tweetId, soldImg);
+          await reply(`Turbo rip: pulled ${card.name ?? "a card"} and auto-sold it for $${card.autoSoldUsd.toFixed(2)} USDC, paid straight to your wallet.`, p.tweetId, soldImg);
           delete state.pending[p.sagaId];
           persist();
           continue;
@@ -835,8 +836,10 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
         const market = card?.insuredUsd ? ` Market ~$${card.insuredUsd.toLocaleString()}.` : "";
         const buyback = buybackUsdc > 0n ? ` Instant buyback $${(Number(buybackUsdc) / 1e6).toFixed(2)}.` : ""; // no hardcoded % — CC quotes 85/90/93 by machine
         const canSell = !!(card?.mint && s.mirror?.tokenId && buybackUsdc > 0n);
-        const ask = canSell ? " Reply SELL to cash out now, or KEEP to vault it." : ` It's in your vault — ${cfg.siteUrl}/inventory.`;
-        const plug = ` Open more gachas at ${cfg.siteUrl} powered by @collector_crypt`;
+        const ask = canSell ? " Reply SELL to cash out now, or KEEP to vault it." : " It's in your vault — see your inventory (link in bio).";
+        // NO raw URLs in tweet text: X renders link-preview cards from ITS OWN cache (it served a stale
+        // SCALPERS thumbnail for fletcher.cards on launch day), and URL tweets bill ~13x on pay-per-use.
+        const plug = " Open more gachas — link in bio. Powered by @collector_crypt";
         const text = `You pulled: ${bits.join(", ")}.${market}${buyback}${ask}${plug}`;
 
         const resultId = await reply(text, p.tweetId, cardImageUrl(cfg.siteUrl, card ?? {}, meta, { mirrorTokenId: s.mirror?.tokenId }));
