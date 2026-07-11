@@ -189,10 +189,9 @@ export default function DocsPage() {
               <p>
                 Every sale or listing starts with a signature from the owner&apos;s wallet, and the mirror contract
                 refuses transfers from anyone the owner hasn&apos;t explicitly approved. The physical side is held in
-                Collector Crypt&apos;s insured vault; the on-chain card sits in FLETCHER custody during the rip and
-                buyback window and settles into the <strong>vault program</strong> on Solana — which acts only on a{" "}
-                <strong>guardian-verified message</strong> proving the owner authorized the action on Robinhood Chain — as that
-                rollout completes.
+                Collector Crypt&apos;s insured vault; the on-chain card is held in <strong>FLETCHER custody</strong> on
+                Solana throughout the rip and buyback window, and moves only when the owner authorizes the action from
+                their Robinhood Chain wallet.
               </p>
             </div>
           </div>
@@ -472,15 +471,11 @@ export default function DocsPage() {
           <div className="doc-addr">
             <div className="doc-addr-row">
               <span className="doc-addr-k">FLETCHER MirrorCard (Robinhood Chain)</span>
-              <code>pending mainnet deployment</code>
+              <code>0x95f075bEcc129c1f410D8221fe4855d13Bf20dBB</code>
             </div>
             <div className="doc-addr-row">
               <span className="doc-addr-k">FLETCHER XBotIntake (Robinhood Chain)</span>
-              <code>pending mainnet deployment</code>
-            </div>
-            <div className="doc-addr-row">
-              <span className="doc-addr-k">FLETCHER vault program (Solana)</span>
-              <code>FfXaQgzVNhP92UehpQYSMK5eXjdS7Y4MNXuehnLBeymM</code>
+              <code>0x1b7d24c34f30246CE4Dc3F427A98f226aB90de34</code>
             </div>
             <div className="doc-addr-row">
               <span className="doc-addr-k">Collector Crypt marketplace</span>
