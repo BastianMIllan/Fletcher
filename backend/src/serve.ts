@@ -175,9 +175,22 @@ async function main(): Promise<void> {
   // X BOT — tweet-to-rip. The link store (X account <-> wallet) is always on so users can
   // link before the bot itself launches; the bot needs the deployed XBotIntake + X API creds.
   const xlinks = xLinkStore(dataDir);
-  const xEnvOk = ["XBOT_INTAKE_ADDR", "X_BEARER_TOKEN", "X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_SECRET", "X_BOT_USER_ID"].filter((k) => !process.env[k]);
+  const botHandle = process.env.X_BOT_HANDLE || "Fletcher_cards";
+  const xEnvOk = ["XBOT_INTAKE_ADDR", "X_BEARER_TOKEN", "X_API_KEY", "X_API_SECRET", "X_ACCESS_TOKEN", "X_ACCESS_SECRET"].filter((k) => !process.env[k]);
+  // X_BOT_USER_ID auto-derives from the bearer + handle when unset — one manual step fewer.
+  let botUserId = process.env.X_BOT_USER_ID;
+  if (xEnvOk.length === 0 && !botUserId) {
+    try {
+      const r = await fetch(`https://api.x.com/2/users/by/username/${botHandle}`, { headers: { authorization: `Bearer ${process.env.X_BEARER_TOKEN}` } });
+      const j = (await r.json()) as { data?: { id?: string } };
+      botUserId = j.data?.id;
+      log(botUserId ? `X bot user id resolved: @${botHandle} -> ${botUserId}` : `X bot user id lookup returned no id (HTTP ${r.status}) — set X_BOT_USER_ID manually`);
+    } catch (e) {
+      log(`X bot user id lookup failed (${String(e).slice(0, 80)}) — set X_BOT_USER_ID manually`);
+    }
+  }
   const bot =
-    xEnvOk.length === 0 && process.env.VAULT_ADDRESS
+    xEnvOk.length === 0 && botUserId && process.env.VAULT_ADDRESS
       ? xBot({
           worker,
           signer,
@@ -186,15 +199,15 @@ async function main(): Promise<void> {
           usdcAddress: env("USDC"),
           vaultRecipient: env("VAULT_ADDRESS"),
           dataDir,
-          siteUrl: process.env.SITE_URL || "https://scalpers.cards",
+          siteUrl: process.env.SITE_URL || "https://fletcher.cards",
           x: {
             bearer: env("X_BEARER_TOKEN"),
             apiKey: env("X_API_KEY"),
             apiSecret: env("X_API_SECRET"),
             accessToken: env("X_ACCESS_TOKEN"),
             accessSecret: env("X_ACCESS_SECRET"),
-            botUserId: env("X_BOT_USER_ID"),
-            botHandle: process.env.X_BOT_HANDLE || "scalpers_cards",
+            botUserId,
+            botHandle,
           },
           anthropicKey: process.env.ANTHROPIC_API_KEY,
           pollMs: process.env.XBOT_POLL_MS ? Number(process.env.XBOT_POLL_MS) : undefined,
@@ -202,8 +215,8 @@ async function main(): Promise<void> {
           log,
         })
       : undefined;
-  if (bot) log(`X BOT: live (@${process.env.X_BOT_HANDLE || "scalpers_cards"}, parser ${process.env.ANTHROPIC_API_KEY ? "Claude Haiku" : "keyword fallback"})`);
-  else log(`X BOT: off — missing ${[...xEnvOk, ...(process.env.VAULT_ADDRESS ? [] : ["VAULT_ADDRESS"])].join(", ") || "nothing?"} (link endpoints still up)`);
+  if (bot) log(`X BOT: live (@${botHandle}, parser ${process.env.ANTHROPIC_API_KEY ? "Claude Haiku" : "keyword fallback"})`);
+  else log(`X BOT: off — missing ${[...xEnvOk, ...(xEnvOk.length === 0 && !botUserId ? ["X_BOT_USER_ID (auto-derive failed)"] : []), ...(process.env.VAULT_ADDRESS ? [] : ["VAULT_ADDRESS"])].join(", ") || "nothing?"} (link endpoints still up)`);
 
   // NOTE: the background TreasuryManager (rebalance + settlement cranks) slots in via
   // startServer({ manager }) once its sources are fully wired. The host runs RIP/SELL today.
