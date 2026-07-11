@@ -224,6 +224,14 @@ export function liveCc(cfg: CcLiveConfig): CcAdapter {
   const pulls = pullStore(cfg.stateFile);
   const defaultTurbo = cfg.turbo ?? false; // fallback when a rip doesn't specify (config default)
   const token = cfg.token ?? "USDC";
+  // A fresh THROWAWAY player for stock probes — the reservation is never signed/submitted, and a
+  // unique address per probe keeps CC's per-account "too many pending packs" cap off the real
+  // treasury player (the buy below runs on the treasury and COMPLETES the pack, clearing it).
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const _bs58 = require("bs58") as { encode: (b: Uint8Array) => string };
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const _randomBytes = (require("node:crypto") as typeof import("node:crypto")).randomBytes;
+  const probePlayerAddr = (): string => _bs58.encode(_randomBytes(32));
   // CC's own frontend posts exactly these fields (verified from their bundle 2026-06-09):
   // { playerAddress, turbo, packType, slug:"cc", token }. The slug + token were missing and
   // are what make our request match CC's.
@@ -241,7 +249,7 @@ export function liveCc(cfg: CcLiveConfig): CcAdapter {
       // public stock numbers lie). The returned tx is never signed/submitted, so nothing
       // moves; the reservation just expires. MUST mirror the real buy's `turbo`, or the
       // probe would false-fail. With turbo off, a low-on-commons machine throws here.
-      await post<GenerateResp>(`${base}/api/generatePack`, cfg.apiKey, genBody(machineSlug, turbo ?? defaultTurbo));
+      await post<GenerateResp>(`${base}/api/generatePack`, cfg.apiKey, genBody(machineSlug, turbo ?? defaultTurbo, { playerAddress: probePlayerAddr() }));
     },
 
     async buyAndOpen({ machineSlug, altRecipient, idemKey, turbo }): Promise<CardRef> {
