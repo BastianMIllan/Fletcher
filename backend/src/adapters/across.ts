@@ -85,7 +85,7 @@ function qs(params: Record<string, string | number | undefined>): string {
 
 async function acrossGet<T>(path: string, params: Record<string, string | number | undefined>): Promise<T> {
   const url = `${ACROSS_API_BASE}${path}?${qs({ ...params, integratorId: INTEGRATOR_ID })}`;
-  const r = await fetch(url, { headers: AUTH ? { Authorization: `Bearer ${AUTH}` } : {}, cache: "no-store" as RequestCache });
+  const r = await fetch(url, { headers: AUTH ? { Authorization: `Bearer ${AUTH}` } : {} });
   const j = (await r.json()) as T & { code?: string; message?: string };
   if (!r.ok || j.code) throw new Error(`Across ${path} ${r.status}: ${j.code ?? ""} ${j.message ?? ""}`.trim());
   return j;
