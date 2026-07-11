@@ -1,6 +1,6 @@
-// SCALPERS X BOT — tweet-to-rip.
+// FLETCHER X BOT — tweet-to-rip.
 //
-// A linked user tweets "@scalpers_cards open a $25 gacha" and the bot runs a REAL rip on the
+// A linked user tweets "@Fletcher_cards open a $25 gacha" and the bot runs a REAL rip on the
 // existing saga rail:
 //
 //   mention -> Claude Haiku parses intent -> link lookup (X account <-> wallet) ->
@@ -91,13 +91,14 @@ export function xLinkStore(dataDir: string): XLinkStore {
   };
 }
 
-// Canonical link/unlink auth messages — MUST byte-match SOLANA/app/link (the wallet signs
-// these, gasless, so nobody can claim someone else's wallet just by logging into X).
+// Canonical link/unlink auth messages — MUST byte-match the FLETCHER frontend (QUIVER
+// lib/x-oauth.ts + app/link + app/points; the wallet signs these, gasless, so nobody can
+// claim someone else's wallet just by logging into X). Changing one side breaks linking.
 export const xLinkMessage = (handle: string, wallet: string, ts: number) =>
-  `SCALPERS: link X @${handle} to ${wallet.toLowerCase()} ts ${ts}`;
-export const xUnlinkMessage = (wallet: string, ts: number) => `SCALPERS: unlink X from ${wallet.toLowerCase()} ts ${ts}`;
+  `FLETCHER: link X @${handle} to ${wallet.toLowerCase()} ts ${ts}`;
+export const xUnlinkMessage = (wallet: string, ts: number) => `FLETCHER: unlink X from ${wallet.toLowerCase()} ts ${ts}`;
 export const xTagVisibilityMessage = (hidden: boolean, wallet: string, ts: number) =>
-  `SCALPERS: x-tag ${hidden ? "hide" : "show"} ${wallet.toLowerCase()} ts ${ts}`;
+  `FLETCHER: x-tag ${hidden ? "hide" : "show"} ${wallet.toLowerCase()} ts ${ts}`;
 
 // =============================================================================
 // X API — app-only reads (mentions) + OAuth 1.0a user-context writes (replies).
@@ -109,7 +110,7 @@ export type XCreds = {
   apiSecret: string;
   accessToken: string;
   accessSecret: string;
-  botUserId: string; //    @scalpers_cards' numeric id (GET /2/users/me once to find it)
+  botUserId: string; //    @Fletcher_cards' numeric id (GET /2/users/me once to find it)
   botHandle: string; //    without the @
 };
 
@@ -720,7 +721,7 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
     for (const m of mentions) {
       // Loop guard: skip exactly the tweets WE posted (recorded at post time). A human tweeting
       // MANUALLY from the bot account is processed like any other user — so the team can use
-      // and demo the bot from @scalpers_cards itself. CRITICAL: mark + advance since_id past
+      // and demo the bot from @Fletcher_cards itself. CRITICAL: mark + advance since_id past
       // skipped posts, or they'd be refetched (and billed as reads) on EVERY poll forever.
       if (m.authorId === cfg.x.botUserId && state.botTweets.includes(m.id)) {
         state.processed[m.id] = "self-post";
