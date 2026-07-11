@@ -83,14 +83,14 @@ export default function Nav() {
         <span className="sc-spacer" />
         <a
           className="sc-nav-social"
-          href="https://dexscreener.com"
+          href="https://gmgn.ai/robinhood/token/0x5f18b02b8320ef1c5b7d7a5a8bad482a767f4716"
           target="_blank"
           rel="noopener noreferrer"
-          title="FLETCHER on Dexscreener"
-          aria-label="FLETCHER on Dexscreener"
+          title="FLETCHER chart on GMGN"
+          aria-label="FLETCHER chart on GMGN"
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/dexscreener-logo.png" width={16} height={16} alt="Dexscreener" className="sc-nav-social-img" />
+          <img src="/dexscreener-logo.png" width={16} height={16} alt="Chart" className="sc-nav-social-img" />
         </a>
         <a
           className="sc-nav-social"
