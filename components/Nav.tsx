@@ -8,6 +8,7 @@ import { usd } from "@/lib/engine";
 import { ripLiveConfig } from "@/lib/rip-live";
 import ConnectButton from "./ConnectButton";
 import SupportModal from "./SupportModal";
+import GiveawaysModal from "./GiveawaysModal";
 import XLinkModal, { XLogo } from "./XLinkModal";
 import UsdcLogo from "./UsdcLogo";
 import GiftBell from "./GiftBell";
@@ -35,6 +36,7 @@ export default function Nav() {
   const path = usePathname();
   const { user, mounted, walletConnected } = useScalpers();
   const [showSupport, setShowSupport] = useState(false);
+  const [showGiveaways, setShowGiveaways] = useState(false);
   const [showXLink, setShowXLink] = useState(false);
 
   // Link status drives the nav chip: "Link X" for a connected-but-unlinked wallet; the
@@ -77,9 +79,11 @@ export default function Nav() {
             </Link>
           ))}
           {/* no inline font style — it overrode the tab typography and made SUPPORT look off */}
+          <button onClick={() => setShowGiveaways(true)}>Giveaways</button>
           <button onClick={() => setShowSupport(true)}>Support</button>
         </div>
         {showSupport && <SupportModal onClose={() => setShowSupport(false)} />}
+        {showGiveaways && <GiveawaysModal onClose={() => setShowGiveaways(false)} />}
         <span className="sc-spacer" />
         <a
           className="sc-nav-social"
