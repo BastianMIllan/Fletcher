@@ -168,20 +168,25 @@ async function fetchMentions(creds: XCreds, sinceId?: string): Promise<Mention[]
 
 /** Download an image and upload it to X; returns a media_id to attach to a tweet (null on any
  *  failure — a missing image must never block the result reply). Multipart body is excluded
- *  from the OAuth1 signature base, so only the oauth params are signed. */
-async function uploadMedia(creds: XCreds, imageUrl: string): Promise<string | null> {
+ *  from the OAuth1 signature base, so only the oauth params are signed.
+ *  Uses the v2 media endpoint — the v1.1 upload.x.com endpoint is SUNSET on current API tiers
+ *  and fails silently, which would strip the card image from every result tweet. */
+async function uploadMedia(creds: XCreds, imageUrl: string, log?: (m: string) => void): Promise<string | null> {
   try {
     const img = await fetch(imageUrl);
     if (!img.ok) return null;
     const bytes = Buffer.from(await img.arrayBuffer());
     if (bytes.length > 5_000_000) return null; // X image cap; skip oversized art rather than fail
-    const uploadUrl = "https://upload.x.com/1.1/media/upload.json";
+    const uploadUrl = "https://api.x.com/2/media/upload";
     const form = new FormData();
     form.append("media", new Blob([bytes], { type: img.headers.get("content-type") || "image/png" }));
     const r = await fetch(uploadUrl, { method: "POST", headers: { authorization: oauth1Header("POST", uploadUrl, creds) }, body: form });
-    if (!r.ok) return null;
-    const j = (await r.json()) as { media_id_string?: string };
-    return j.media_id_string ?? null;
+    if (!r.ok) {
+      log?.(`xbot: media upload ${r.status}: ${(await r.text()).slice(0, 120)}`); // visible, never silent
+      return null;
+    }
+    const j = (await r.json()) as { data?: { id?: string }; media_id_string?: string };
+    return j.data?.id ?? j.media_id_string ?? null; // v2 shape, v1.1 kept as a fallback parse
   } catch {
     return null;
   }
@@ -319,6 +324,7 @@ type PendingRip = {
   depositUsdc: string; // exact pull amount — the settle loop can re-attempt funding with it
   turbo: boolean;
   startedAt: number;
+  replyTries?: number; // failed result-reply attempts — retried next tick, capped (a 402/429 window must not eat the result)
 };
 
 // After a kept-able rip lands, the bot's result tweet asks SELL or KEEP; this is what it needs
@@ -374,15 +380,21 @@ function parseCardMeta(name: string): { year?: string; grade?: string } {
   return { year, grade: grade ? `${grade[1]!.toUpperCase()} ${grade[2]!}` : undefined };
 }
 
-/** "sell" / "keep" / unclear, from the user's reply to a result tweet. */
+/** "sell" / "keep" / unclear, from the user's reply to a result tweet.
+ *  A sale is IRREVERSIBLE, so this errs conservative: negated verbs don't count
+ *  ("keep it, don't sell" is a KEEP, not a sell — the old sell-first check got that wrong),
+ *  and if both intents appear un-negated we ask again rather than guess. */
 function parseDecision(text: string): "sell" | "keep" | "unclear" {
   const t = text.toLowerCase();
-  if (/\b(sell|cash\s?out|cash it|dump|liquidate)\b/.test(t)) return "sell";
-  if (/\b(keep|vault|hold|hodl|stay|mine)\b/.test(t)) return "keep";
+  const negated = (verbs: string) => new RegExp(`\\b(?:don'?t|do\\s+not|not|no|never|won'?t)\\s+(?:\\w+\\s+)?(?:${verbs})`).test(t);
+  const saysSell = /\b(sell|cash\s?out|cash it|dump|liquidate)\b/.test(t) && !negated("sell|dump|liquidate|cash");
+  const saysKeep = /\b(keep|vault|hold|hodl|stay|mine)\b/.test(t) && !negated("keep|hold|vault|hodl");
+  if (saysSell && saysKeep) return "unclear"; // conflicting words — never guess on an irreversible sale
+  if (saysSell) return "sell";
+  if (saysKeep) return "keep";
   return "unclear";
 }
 
-/** Same few-cent buffer as the browser flow: the full pack price must survive Circle's fee. */
 // Across bridge-fee buffer — MUST match QUIVER/lib/rip-live.ts bridgeFeeBuffer. Across charges a
 // near-FIXED ~$0.16-0.46 relayer cost + ~0.06% (measured live 2026-07-11), NOT a percentage. The
 // old ccBase/999n (0.1%) buffer left every rip short on Solana — same bug the browser path had.
@@ -448,7 +460,7 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
 
   const reply = async (text: string, tweetId: string, imageUrl?: string): Promise<string | null> => {
     try {
-      const mediaIds = imageUrl ? [await uploadMedia(cfg.x, imageUrl)].filter((x): x is string => !!x) : undefined;
+      const mediaIds = imageUrl ? [await uploadMedia(cfg.x, imageUrl, log)].filter((x): x is string => !!x) : undefined;
       const id = await postReply(cfg.x, text, tweetId, mediaIds);
       // Record OUR posts immediately — the loop guard keys off this list, so a bot reply that
       // contains rip-ish words ("Ripping a … ($25)") can never re-trigger the bot.
@@ -774,8 +786,13 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
 
       if (s.status === "done" && s.state === "refunded") {
         // Pre-purchase compensation: Intake refunded XBotIntake — push it on to the user.
+        // ONLY forward when the refund actually LANDED in XBotIntake (the pre-sweep path marks
+        // the saga error "deposit auto-refunded"). A POST-sweep refund is paid by the saga
+        // directly to the user's wallet — forwarding on that path would pay the user a SECOND
+        // time out of XBotIntake's pooled balance (i.e. out of other users' in-flight deposits).
         try {
-          if (!(await intake.getFunction("refundForwarded")(p.sagaId))) {
+          const refundHeldByXBotIntake = (s.error ?? "").includes("deposit auto-refunded");
+          if (refundHeldByXBotIntake && !(await intake.getFunction("refundForwarded")(p.sagaId))) {
             await (await intake.getFunction("forwardRefund")(p.sagaId)).wait();
           }
           await reply(`That rip couldn't complete (the machine emptied mid-buy) — your $${p.priceUsd} came straight back to your wallet. Tweet again any time.`, p.tweetId);
@@ -816,7 +833,7 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
           meta.grade && !new RegExp(meta.grade.split(" ")[0] ?? "PSA", "i").test(card?.name ?? "") ? meta.grade : null,
         ].filter(Boolean);
         const market = card?.insuredUsd ? ` Market ~$${card.insuredUsd.toLocaleString()}.` : "";
-        const buyback = buybackUsdc > 0n ? ` Instant buyback $${(Number(buybackUsdc) / 1e6).toFixed(2)} (85%).` : "";
+        const buyback = buybackUsdc > 0n ? ` Instant buyback $${(Number(buybackUsdc) / 1e6).toFixed(2)}.` : ""; // no hardcoded % — CC quotes 85/90/93 by machine
         const canSell = !!(card?.mint && s.mirror?.tokenId && buybackUsdc > 0n);
         const ask = canSell ? " Reply SELL to cash out now, or KEEP to vault it." : ` It's in your vault — ${cfg.siteUrl}/inventory.`;
         const plug = ` Open more gachas at ${cfg.siteUrl} powered by @collector_crypt`;
@@ -836,6 +853,16 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
             at: Date.now(),
           };
         }
+        // A failed reply (X 402/429 window) must NOT eat the result — the card is real and the
+        // user was charged. Keep the pending entry and retry next tick, capped at 5 attempts.
+        if (!resultId) {
+          p.replyTries = (p.replyTries ?? 0) + 1;
+          if (p.replyTries < 5) {
+            persist();
+            continue;
+          }
+          log(`xbot: giving up on result reply for ${p.sagaId.slice(0, 12)}… after ${p.replyTries} tries — card is safe in @${p.handle}'s inventory`);
+        }
         delete state.pending[p.sagaId];
         persist();
         continue;
@@ -852,7 +879,7 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
       const s = await cfg.worker.sellStatus(ps.sellSagaId);
       if (!s.found || s.status === "running") continue;
       if (s.status === "done") {
-        const txLink = s.payoutTx ? ` https://basescan.org/tx/${s.payoutTx}` : "";
+        const txLink = s.payoutTx ? ` https://robinhoodchain.blockscout.com/tx/${s.payoutTx}` : ""; // Robinhood explorer (was basescan — wrong chain)
         await reply(`Sold — your ${ps.cardName} buyback is in your wallet.${txLink}`, ps.replyToTweetId);
       } else {
         await reply(`Your ${ps.cardName} sale needs a human look — support is on it and your funds are safe.`, ps.replyToTweetId);
@@ -862,14 +889,26 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
     }
   }
 
+  // IN-FLIGHT LATCH: the host fires tick() on a bare 45s setInterval with no await, so ticks
+  // overlap freely. A poll batch slower than pollMs would let a SECOND pollMentions refetch the
+  // same since_id and process a tweet that's mid-handleMention — two sagas, two depositFor pulls,
+  // the user charged twice. One latch serializes both poll and settle; a skipped tick just
+  // retries 45s later (since_id + pending recovery already tolerate deferral).
+  let busy = false;
   return {
     async tick(): Promise<void> {
-      // Settle every tick (local store reads, free); poll mentions on the slower X budget.
-      await settlePending();
-      if (Date.now() - state.lastPollAt >= pollMs) {
-        state.lastPollAt = Date.now();
-        persist();
-        await pollMentions();
+      if (busy) return;
+      busy = true;
+      try {
+        // Settle every tick (local store reads, free); poll mentions on the slower X budget.
+        await settlePending();
+        if (Date.now() - state.lastPollAt >= pollMs) {
+          state.lastPollAt = Date.now();
+          persist();
+          await pollMentions();
+        }
+      } finally {
+        busy = false;
       }
     },
   };
