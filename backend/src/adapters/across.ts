@@ -178,7 +178,7 @@ export async function depositStatus(input: { originChainId: number; depositTxHas
  */
 export async function pollUntilFilled(
   input: { originChainId: number; depositTxHash?: string; depositId?: string },
-  opts?: { intervalMs?: number; timeoutMs?: number; log?: (m: string) => void }
+  opts?: { intervalMs?: number; timeoutMs?: number; log?: (m: string) => void; shouldStop?: () => boolean }
 ): Promise<{ filled: boolean; status: string; fillTx?: string }> {
   const interval = opts?.intervalMs ?? 2500;
   // Across's /deposit/status indexing lags on the new Robinhood->Solana route — the fill lands on
@@ -189,6 +189,7 @@ export async function pollUntilFilled(
   const timeout = opts?.timeoutMs ?? Number(process.env.ACROSS_FILL_TIMEOUT_MS ?? 15 * 60_000);
   const start = nowMs();
   for (;;) {
+    if (opts?.shouldStop?.()) return { filled: false, status: "superseded" }; // fast path already confirmed
     const s = await depositStatus(input).catch((e) => {
       opts?.log?.(`deposit/status transient: ${String(e).slice(0, 120)}`);
       return { status: "pending" } as DepositStatus;

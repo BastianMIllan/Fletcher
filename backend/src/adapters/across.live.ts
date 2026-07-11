@@ -88,6 +88,9 @@ export interface AcrossSolana {
   recipientOwner(): string;
   /** Route liveness gate (env ACROSS_ROUTE_ENABLED) — fundRip refuses to deposit if false. */
   canFill(): boolean;
+  /** Treasury USDC balance in base units — enables the FAST fill confirmation (balance-watch).
+   *  Optional so test fakes without a Solana connection still satisfy the interface. */
+  usdcBalance?(): Promise<bigint>;
 }
 
 export type LiveAcrossConfig = {
@@ -200,6 +203,13 @@ export function acrossBridge(cfg: LiveAcrossConfig): BridgeRouter {
     // NO-FLOAT rip funding: Robinhood USDG -> Solana USDC, resolving ONLY once the relayer fill
     // on Solana is confirmed. Exact-output quote so EXACTLY `amount` USDC arrives to buy the card;
     // the input (amount + relay fee) is covered by the user's price buffer (fee passed to user).
+    //
+    // FILL CONFIRMATION races two watchers — first confirmation wins:
+    //   FAST: watch the Solana treasury USDC balance for +outputAmount (the fill lands in SECONDS;
+    //         this is what keeps a rip at ~30s instead of minutes).
+    //   SLOW: Across /deposit/status — authoritative but its indexer lags MINUTES on this new
+    //         route (a rip once timed out at "pending" moments before it flipped to "filled").
+    //         Also the only source of a definitive expired/refunded verdict.
     async fundRip({ amount: rawAmount, idemKey }) {
       const amount = BigInt(rawAmount);
       if (!cfg.solana.canFill()) throw new Error("fundRip: Across Solana route not enabled — refusing to deposit into an unfillable leg");
@@ -208,13 +218,18 @@ export function acrossBridge(cfg: LiveAcrossConfig): BridgeRouter {
       if (cached?.ref === "PENDING") throw new Error(`fundRip ${idemKey}: a deposit may be in flight from a crashed attempt — manual check before re-depositing (avoid double-spend)`);
 
       let depositTx = cached?.ref;
+      let expectedOut: bigint | undefined; // fast path only for FRESH deposits (resume has no pre-balance)
+      let preBal: bigint | undefined;
       if (!depositTx) {
         const q = await quoteForExactOutput({ from: "robinhood", to: "solana", wantOut: amount, recipient: cfg.solana.recipientOwner() });
+        // Snapshot BEFORE the deposit; the fill credits the treasury ATA with exactly outputAmount.
+        preBal = cfg.solana.usdcBalance ? await cfg.solana.usdcBalance().catch(() => undefined) : undefined;
         depositTx = await evmDeposit(
           { inputAmount: q.inputAmount, outputAmount: q.outputAmount, recipientBytes32: solanaToBytes32(cfg.solana.recipientOwner()), destChainId: ACROSS_CHAIN_ID.solana, quoteTimestamp: q.quoteTimestamp, fillDeadline: q.fillDeadline, exclusiveRelayer: q.exclusiveRelayer, exclusivityDeadline: q.exclusivityDeadline },
           { beforeSend: async () => store.put(idemKey, { route: ROUTE, ref: "PENDING" }), onSent: async (h) => store.put(idemKey, { route: ROUTE, ref: h }) }
         );
         await store.put(idemKey, { route: ROUTE, ref: depositTx });
+        expectedOut = q.outputAmount;
         log(`fundRip ${idemKey} deposited on Robinhood: ${depositTx}`);
       } else {
         log(`fundRip ${idemKey} resume from deposit ${depositTx}`);
@@ -223,11 +238,34 @@ export function acrossBridge(cfg: LiveAcrossConfig): BridgeRouter {
       // Across is relayer-fill, NOT self-mint: block until the Solana fill is confirmed. If it
       // expires/refunds (no relayer took it), throw — the saga's post-funding failure path
       // refunds the user from origin. This is the material difference from CCTP's always-mint.
-      const fill = await pollUntilFilled({ originChainId: ACROSS_CHAIN_ID.robinhood, depositTxHash: depositTx }, { log });
+      let fastWon = false;
+      const apiPoll = pollUntilFilled(
+        { originChainId: ACROSS_CHAIN_ID.robinhood, depositTxHash: depositTx },
+        { log, shouldStop: () => fastWon }
+      );
+      const balanceWatch = async (): Promise<{ filled: true; status: string; fillTx?: string } | null> => {
+        if (expectedOut === undefined || preBal === undefined || !cfg.solana.usdcBalance) return null;
+        const windowMs = Number(process.env.ACROSS_FAST_FILL_WINDOW_MS ?? 120_000);
+        const start = Date.now();
+        while (Date.now() - start < windowMs) {
+          const bal = await cfg.solana.usdcBalance().catch(() => null);
+          if (bal !== null && bal >= preBal + expectedOut) return { filled: true, status: "balance-confirmed" };
+          await sleep(2000);
+        }
+        return null; // window over — leave it to the API poll
+      };
+      const fill = await new Promise<{ filled: boolean; status: string; fillTx?: string }>((resolve) => {
+        let done = false;
+        void balanceWatch().then((r) => {
+          if (r && !done) { done = true; fastWon = true; log(`fundRip ${idemKey} fill FAST-confirmed via Solana balance (+${expectedOut} base units)`); resolve(r); }
+        }).catch(() => { /* fast path is best-effort */ });
+        void apiPoll.then((r) => { if (!done) { done = true; resolve(r); } })
+          .catch((e) => { if (!done) { done = true; resolve({ filled: false, status: `error:${String(e).slice(0, 80)}` }); } });
+      });
       if (!fill.filled) throw new Error(`fundRip ${idemKey}: Across fill not confirmed (${fill.status}) — deposit refundable on Robinhood; escalate rather than spend on Solana`);
-      await store.put(idemKey, { route: ROUTE, ref: depositTx, mintRef: fill.fillTx });
-      log(`fundRip ${idemKey} filled on Solana: ${fill.fillTx}`);
-      return { route: ROUTE, burnRef: depositTx, mintRef: fill.fillTx ?? "filled", available: true };
+      await store.put(idemKey, { route: ROUTE, ref: depositTx, mintRef: fill.fillTx ?? "balance-confirmed" });
+      log(`fundRip ${idemKey} filled on Solana: ${fill.fillTx ?? "(balance-confirmed)"}`);
+      return { route: ROUTE, burnRef: depositTx, mintRef: fill.fillTx ?? "balance-confirmed", available: true };
     },
   };
 }

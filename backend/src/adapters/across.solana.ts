@@ -68,6 +68,13 @@ export function acrossSolana(cfg: AcrossSolanaConfig): AcrossSolana {
     recipientOwner: () => depositor.toBase58(),
     canFill: () => process.env.ACROSS_ROUTE_ENABLED === "1",
 
+    /** Treasury's USDC balance (base units). Powers the FAST fill confirmation: an inbound
+     *  Across fill credits this ATA within seconds, minutes before the status API reports it. */
+    async usdcBalance(): Promise<bigint> {
+      const bal = await cfg.connection.getTokenAccountBalance(depositorAta, "confirmed").catch(() => null);
+      return BigInt(bal?.value?.amount ?? "0");
+    },
+
     async deposit(input) {
       // Robinhood is the DESTINATION here (Solana USDC -> Robinhood USDG).
       const args = Buffer.concat([
