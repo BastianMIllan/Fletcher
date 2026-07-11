@@ -32,6 +32,25 @@ export function ripLiveConfig(): RipLiveConfig | null {
   return { workerUrl, intakeAddress, usdcAddress, vaultRecipient };
 }
 
+/** Is the worker reachable right now? Used to (a) show a "we're updating" banner and (b) gate a
+ *  rip BEFORE any wallet interaction during a deploy. Short timeout; a definitive unreachable/non-2xx
+ *  (connection refused, 502/503 mid-deploy) returns false. Money safety does NOT depend on this — the
+ *  worker's boot catch-up recovers any deposit regardless — this is UX so users see a clear message. */
+export async function workerHealth(workerUrl: string, timeoutMs = 3500): Promise<boolean> {
+  try {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), timeoutMs);
+    const r = await fetch(`${workerUrl}/health`, { cache: "no-store", signal: ctrl.signal });
+    clearTimeout(t);
+    return r.ok;
+  } catch {
+    return false; // unreachable or timed out — treat as "updating"
+  }
+}
+
+/** Friendly, non-alarming copy for the "worker is down / deploying" case. */
+export const UPDATING_MESSAGE = "FLETCHER is updating — back in a minute or two. Nothing was charged and your funds are safe. Please try again shortly.";
+
 export type ListingBuyInput = {
   nftAddress: string;
   priceUsd: number; // listing ask in USDC dollars

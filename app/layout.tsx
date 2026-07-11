@@ -5,6 +5,7 @@ import "./collector.css";
 import { Providers } from "@/components/providers";
 import WalletProvider from "@/components/WalletProvider";
 import Nav from "@/components/Nav";
+import MaintenanceBanner from "@/components/MaintenanceBanner";
 import Footer from "@/components/Footer";
 import MobileTabBar from "@/components/MobileTabBar";
 import RevealOverlay from "@/components/RevealOverlay";
@@ -64,6 +65,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <BackgroundParticles />
         <WalletProvider>
           <Providers>
+            <MaintenanceBanner />
             <div className="sc-shell">
               <Nav />
               <main>{children}</main>

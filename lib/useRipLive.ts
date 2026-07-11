@@ -22,6 +22,8 @@ import {
   waitForRip,
   waitForOfferPlacement,
   waitForMemberBuy,
+  workerHealth,
+  UPDATING_MESSAGE,
   ERC20_APPROVE_ABI,
   INTAKE_DEPOSIT_ABI,
   type RipStatus,
@@ -58,6 +60,11 @@ export function useRipLive() {
       if (!cfg) throw new Error("rip-live not configured (deploy addresses missing)");
       if (!address) throw new Error("connect your wallet");
       if (!publicClient) throw new Error("no Robinhood RPC client");
+
+      // MAINTENANCE GATE: never start a deposit flow while the worker is mid-deploy. The backend
+      // catch-up would still recover a stray deposit, but stopping here means the user gets a clear
+      // "we're updating" message instead of a confusing error — and no money moves at all.
+      if (!(await workerHealth(cfg.workerUrl))) throw new Error(UPDATING_MESSAGE);
 
       // 0) PRE-RIP AVAILABILITY GATE: catch a low/empty machine BEFORE any wallet interaction,
       // so the user never deposits into a pack CC can't fulfill. (CC stock fluctuates by the
@@ -196,6 +203,11 @@ export function useRipLive() {
       if (!address) throw new Error("connect your wallet");
       if (!publicClient) throw new Error("no Robinhood RPC client");
 
+      // MAINTENANCE GATE: never start a deposit flow while the worker is mid-deploy. The backend
+      // catch-up would still recover a stray deposit, but stopping here means the user gets a clear
+      // "we're updating" message instead of a confusing error — and no money moves at all.
+      if (!(await workerHealth(cfg.workerUrl))) throw new Error(UPDATING_MESSAGE);
+
       const { input, depositBase } = buildBuy(cfg, listing, address);
 
       // 1) Arm the worker's Intake watcher BEFORE the deposit lands.
@@ -271,6 +283,11 @@ export function useRipLive() {
       if (!address) throw new Error("connect your wallet");
       if (!publicClient) throw new Error("no Robinhood RPC client");
 
+      // MAINTENANCE GATE: never start a deposit flow while the worker is mid-deploy. The backend
+      // catch-up would still recover a stray deposit, but stopping here means the user gets a clear
+      // "we're updating" message instead of a confusing error — and no money moves at all.
+      if (!(await workerHealth(cfg.workerUrl))) throw new Error(UPDATING_MESSAGE);
+
       const { input, depositBase } = buildOffer(cfg, listing, bidUsd, address);
       await postOffer(cfg.workerUrl, input); // arm the watcher BEFORE the deposit lands
 
@@ -339,6 +356,11 @@ export function useRipLive() {
       if (!address) throw new Error("connect your wallet");
       if (!publicClient) throw new Error("no Robinhood RPC client");
 
+      // MAINTENANCE GATE: never start a deposit flow while the worker is mid-deploy. The backend
+      // catch-up would still recover a stray deposit, but stopping here means the user gets a clear
+      // "we're updating" message instead of a confusing error — and no money moves at all.
+      if (!(await workerHealth(cfg.workerUrl))) throw new Error(UPDATING_MESSAGE);
+
       const { input, depositBase } = buildMemberBuy(listing, address);
       await postMemberBuy(cfg.workerUrl, input); // settleability checks + watcher armed BEFORE money
 
@@ -406,6 +428,11 @@ export function useRipLive() {
       if (!cfg) throw new Error("rip-live not configured (deploy addresses missing)");
       if (!address) throw new Error("connect your wallet");
       if (!publicClient) throw new Error("no Robinhood RPC client");
+
+      // MAINTENANCE GATE: never start a deposit flow while the worker is mid-deploy. The backend
+      // catch-up would still recover a stray deposit, but stopping here means the user gets a clear
+      // "we're updating" message instead of a confusing error — and no money moves at all.
+      if (!(await workerHealth(cfg.workerUrl))) throw new Error(UPDATING_MESSAGE);
 
       const { input, depositBase } = await buildGift(cfg, machine, address, bind);
       // 1) Register the gift + start its parked saga (arms the Intake watcher), get the token.
