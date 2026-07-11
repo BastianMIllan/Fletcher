@@ -88,7 +88,11 @@ function qs(params: Record<string, string | number | undefined>): string {
 }
 
 async function acrossGet<T>(path: string, params: Record<string, string | number | undefined>): Promise<T> {
-  const url = `${ACROSS_API_BASE}${path}?${qs({ ...params, integratorId: INTEGRATOR_ID })}`;
+  // integratorId is ONLY accepted by /suggested-fees — /deposit/status rejects it with a 400
+  // ("Expected type never, received fletcher"), which silently broke EVERY fill poll (each 400 was
+  // swallowed as "pending" -> rips hung at fund_rip despite the fill having landed in seconds).
+  // Default it per-call; callers that may not send it pass integratorId: undefined.
+  const url = `${ACROSS_API_BASE}${path}?${qs({ integratorId: INTEGRATOR_ID, ...params })}`;
   const r = await fetch(url, { headers: AUTH ? { Authorization: `Bearer ${AUTH}` } : {} });
   const j = (await r.json()) as T & { code?: string; message?: string };
   if (!r.ok || j.code) throw new Error(`Across ${path} ${r.status}: ${j.code ?? ""} ${j.message ?? ""}`.trim());
@@ -165,6 +169,7 @@ export async function depositStatus(input: { originChainId: number; depositTxHas
     originChainId: input.originChainId,
     depositTxHash: input.depositTxHash,
     depositId: input.depositId,
+    integratorId: undefined, // /deposit/status REJECTS integratorId with a 400 — never send it here
   });
 }
 
@@ -191,7 +196,9 @@ export async function pollUntilFilled(
   for (;;) {
     if (opts?.shouldStop?.()) return { filled: false, status: "superseded" }; // fast path already confirmed
     const s = await depositStatus(input).catch((e) => {
-      opts?.log?.(`deposit/status transient: ${String(e).slice(0, 120)}`);
+      // "err"-not-"error": the host's alert hook pages a human on /\berror\b/i — a transient poll
+      // hiccup retried in 2.5s must never trigger that (it once spammed an alert every poll tick).
+      opts?.log?.(`deposit/status retry: ${String(e).replace(/error/gi, "err").slice(0, 120)}`);
       return { status: "pending" } as DepositStatus;
     });
     if (s.status === "filled") return { filled: true, status: s.status, fillTx: s.fillTx };

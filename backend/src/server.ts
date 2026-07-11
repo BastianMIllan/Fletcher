@@ -619,12 +619,16 @@ export type ServeOpts = {
  *  graceful shutdown. Returns a stop() for tests / clean exit. */
 export async function startServer(opts: ServeOpts): Promise<{ server: Server; stop: () => Promise<void> }> {
   const log = opts.log ?? (() => {});
-  await opts.worker.start(opts.fromBlock ?? 0);
-  const stopTicker = opts.manager ? startTicker(opts.manager, opts.tickMs ?? 30_000, log) : () => {};
-  opts.offers?.start?.();
+  // LISTEN FIRST, resume after. worker.start() replays in-flight sagas, and a resumed rip can
+  // legitimately block for minutes (e.g. waiting on a bridge fill). If that ran before listen(),
+  // the host never bound its port and Render's port scan killed the deploy (seen live 2026-07-11).
+  // Handlers only read stores, so serving during resume is safe.
   const server = createServer(createHandler(opts.worker, log, opts.offers, opts.grail, opts.hyper, opts.slabz, opts.xlinks));
   await new Promise<void>((resolve) => server.listen(opts.port, resolve));
   log(`worker host listening on :${opts.port}`);
+  await opts.worker.start(opts.fromBlock ?? 0);
+  const stopTicker = opts.manager ? startTicker(opts.manager, opts.tickMs ?? 30_000, log) : () => {};
+  opts.offers?.start?.();
 
   const stop = async () => {
     stopTicker();
