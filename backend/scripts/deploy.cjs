@@ -27,10 +27,10 @@ async function main() {
   const feeWallet = process.env.FEE_WALLET || treasury;
   const quoteSigner = process.env.QUOTE_SIGNER || treasury;
   const feeBps = Number(process.env.FEE_BPS || "0"); // no SCALPERS take rate on P2P sales
-  const baseURI = process.env.BASE_URI || "https://meta.scalpers/";
+  const baseURI = process.env.BASE_URI || "https://meta.fletcher.cards/";
 
   const log = (k, v) => console.log(`  ${k.padEnd(18)} ${v}`);
-  console.log(`\nDeploying SCALPERS Base contracts to "${network.name}" as ${deployer.address}\n`);
+  console.log(`\nDeploying FLETCHER contracts to "${network.name}" as ${deployer.address}\n`);
 
   // USDC: real address on mainnet, else a fresh MockUSDC.
   let usdc = process.env.USDC;
@@ -68,6 +68,14 @@ async function main() {
   const intakeAddr = await intake.getAddress();
   log("Intake", intakeAddr);
 
+  // SettlementDesk — the verified contract users grant setApprovalForAll to, so the orchestrator
+  // can escrow their mirror for a sell without users approving the raw treasury EOA.
+  const SettlementDesk = await ethers.getContractFactory("SettlementDesk");
+  const desk = await SettlementDesk.deploy(mirrorAddr, ov());
+  await desk.waitForDeployment();
+  const deskAddr = await desk.getAddress();
+  log("SettlementDesk", deskAddr);
+
   // ---- wiring ----
   await (await mirror.setMarketplace(marketAddr, ov())).wait(); // marketplace becomes a mover
   // NOTE (capital model A, 2026-06-04): the on-chain Buyback "float desk" is NOT
@@ -82,36 +90,31 @@ async function main() {
   // the frontend prompts that before the first sell). Missing this line is why the first
   // real third-party sell ever attempted reverted on mainnet (2026-06-10).
   await (await mirror.setMover(treasury, true, ov())).wait(); // orchestrator escrows for sells
+  await (await mirror.setMover(deskAddr, true, ov())).wait(); // SettlementDesk moves on the user's approval
+  await (await desk.setOperator(treasury, true, ov())).wait(); // orchestrator drives the desk
   await (await intake.setOperator(treasury, true, ov())).wait(); // orchestrator sweeps/refunds
   await (await intake.setFeeRecipient(feeWallet, ov())).wait();
 
-  // Wormhole core bridge: real address on mainnet, else a MockWormhole for local runs.
-  let wormhole = process.env.WORMHOLE;
-  if (!wormhole) {
-    const MockWormhole = await ethers.getContractFactory("MockWormhole");
-    const w = await MockWormhole.deploy();
-    await w.waitForDeployment();
-    wormhole = await w.getAddress();
-    log("MockWormhole", wormhole);
+  // PROGRAMLESS FLETCHER: no Solana vault program => no Wormhole VAA settlement layer, so we
+  // NEVER wire Wormhole. MirrorCard._publish() early-returns when wormhole==address(0), so
+  // mint/escrow/transfer all work; only the on-chain settle/redeem publish stays inert (custody
+  // is a treasury wallet reconciled off-chain). Only wire Wormhole if explicitly opted in.
+  if (process.env.WIRE_WORMHOLE === "1" && process.env.WORMHOLE) {
+    await (await mirror.setWormhole(process.env.WORMHOLE, Number(process.env.CONSISTENCY || "1"), ov())).wait();
+    log("Wormhole (wired)", process.env.WORMHOLE);
+    if (process.env.SOLANA_EMITTER) {
+      await (await mirror.setSolanaEmitter(process.env.SOLANA_EMITTER, ov())).wait();
+      log("SolanaEmitter set", process.env.SOLANA_EMITTER);
+    }
   } else {
-    log("Wormhole (given)", wormhole);
-  }
-  await (await mirror.setWormhole(wormhole, Number(process.env.CONSISTENCY || "1"), ov())).wait();
-
-  // The canonical Solana vault emitter — only set once the vault program id is known.
-  if (process.env.SOLANA_EMITTER) {
-    await (await mirror.setSolanaEmitter(process.env.SOLANA_EMITTER, ov())).wait();
-    log("SolanaEmitter set", process.env.SOLANA_EMITTER);
-  } else {
-    console.log("\n  NOTE: SOLANA_EMITTER not set — run scripts/derive-emitters.cjs after the");
-    console.log("        vault is deployed, then call mirror.setSolanaEmitter(<bytes32>).");
+    console.log("\n  Wormhole: NOT wired (programless model — on-chain settle/redeem is inert, by design).");
   }
 
   console.log("\nDeployed + wired. Addresses:");
-  const out = { network: network.name, usdc, mirror: mirrorAddr, marketplace: marketAddr, buyback: buybackAddr, intake: intakeAddr, wormhole };
+  const out = { network: network.name, usdc, mirror: mirrorAddr, marketplace: marketAddr, buyback: buybackAddr, intake: intakeAddr, settlementDesk: deskAddr };
   console.log(JSON.stringify(out, null, 2));
-  console.log("\nBase emitter for the vault's initialize(base_emitter):");
-  console.log("  " + ethers.zeroPadValue(mirrorAddr, 32));
+  console.log("\nPut these in .env:");
+  console.log(`  USDC=${usdc}\n  MIRROR_ADDR=${mirrorAddr}\n  INTAKE_ADDR=${intakeAddr}\n  DESK_ADDR=${deskAddr}\n  MARKET_ADDR=${marketAddr}`);
 }
 
 main().catch((e) => {

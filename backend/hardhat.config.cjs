@@ -23,16 +23,36 @@ module.exports = {
     artifacts: "artifacts",
   },
   networks: {
-    // Dry-run: fork real Base mainnet locally (FORK_BASE=1) so we can rehearse the deploy
-    // against the REAL USDC/Wormhole state with a fake funded account — zero real ETH spent.
-    hardhat: process.env.FORK_BASE
-      ? { forking: { url: process.env.BASE_RPC || "https://mainnet.base.org" }, chainId: 8453 }
+    // Dry-run: fork Robinhood Chain locally (FORK_RH=1) to rehearse the deploy against real
+    // chain state with a fake funded account — zero real ETH spent.
+    hardhat: process.env.FORK_RH
+      ? { forking: { url: process.env.ROBINHOOD_RPC || process.env.BASE_RPC || "https://rpc.mainnet.chain.robinhood.com" }, chainId: 4663 }
       : {},
-    // Base MAINNET. url + key come from wrapper/.env (BASE_RPC, BASE_PRIVATE_KEY).
-    base: {
-      url: process.env.BASE_RPC || "https://mainnet.base.org",
-      chainId: 8453,
+    // Robinhood Chain MAINNET (the FLETCHER settlement chain). ETH gas, chainId 4663.
+    // url + key come from .env (ROBINHOOD_RPC or BASE_RPC, BASE_PRIVATE_KEY). Deploy with:
+    //   npx hardhat run scripts/deploy.cjs --network robinhood
+    robinhood: {
+      url: process.env.ROBINHOOD_RPC || process.env.BASE_RPC || "https://rpc.mainnet.chain.robinhood.com",
+      chainId: 4663,
       accounts: PK,
     },
+    // Robinhood testnet (chainId 46630) for a free dry-run before mainnet.
+    robinhoodTestnet: {
+      url: process.env.ROBINHOOD_TESTNET_RPC || "https://rpc.testnet.chain.robinhood.com",
+      chainId: 46630,
+      accounts: PK,
+    },
+  },
+  // Blockscout verification (robinhoodchain.blockscout.com). Verify with:
+  //   npx hardhat verify --network robinhood <address> <constructor args>
+  etherscan: {
+    apiKey: { robinhood: "blockscout" },
+    customChains: [
+      {
+        network: "robinhood",
+        chainId: 4663,
+        urls: { apiURL: "https://robinhoodchain.blockscout.com/api", browserURL: "https://robinhoodchain.blockscout.com" },
+      },
+    ],
   },
 };

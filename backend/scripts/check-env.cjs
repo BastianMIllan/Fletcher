@@ -27,7 +27,7 @@ function solKeypair(secret) {
 async function main() {
   const env = loadEnv(".env");
   let problems = 0;
-  console.log("\n══════════ SCALPERS env preflight (no secrets shown) ══════════\n");
+  console.log("\n══════════ FLETCHER env preflight (no secrets shown) ══════════\n");
 
   // --- Base key ---
   let baseAddr;
@@ -60,15 +60,15 @@ async function main() {
       const net = await p.getNetwork();
       const ethBal = await p.getBalance(baseAddr);
       const eth = Number(formatEther(ethBal));
-      console.log(ok(`Base RPC reachable (chainId ${net.chainId})`));
-      console.log(`      Base wallet balance:  ${eth.toFixed(5)} ETH`);
+      console.log(ok(`Robinhood RPC reachable (chainId ${net.chainId})`));
+      console.log(`      Robinhood wallet ETH:  ${eth.toFixed(6)} ETH`);
       try {
-        const usdc = new Contract(env.USDC, ["function balanceOf(address) view returns (uint256)"], p);
-        const u = Number(await usdc.balanceOf(baseAddr)) / 1e6;
-        console.log(`      Base wallet USDC:     ${u.toFixed(2)} USDC`);
-      } catch { /* USDC read optional */ }
-      if (Number(net.chainId) !== 8453) { console.log(bad("Base RPC is NOT Base mainnet (chainId should be 8453)")); problems++; }
-      if (eth < 0.01) { console.log(bad(`only ${eth.toFixed(5)} ETH — fund ~0.02-0.03 ETH for deploy`)); problems++; }
+        const usdg = new Contract(env.USDC, ["function balanceOf(address) view returns (uint256)"], p);
+        const u = Number(await usdg.balanceOf(baseAddr)) / 1e6;
+        console.log(`      Robinhood wallet USDG: ${u.toFixed(2)} USDG`);
+      } catch { /* USDG read optional */ }
+      if (Number(net.chainId) !== 4663) { console.log(bad("RPC is NOT Robinhood Chain (chainId should be 4663)")); problems++; }
+      if (eth < 0.002) { console.log(bad(`only ${eth.toFixed(6)} ETH — fund ETH on Robinhood for gas (~$10-15)`)); problems++; }
     } catch (e) { console.log(bad(`Base RPC failed: ${String(e.message || e).slice(0, 120)}`)); problems++; }
   }
 
@@ -80,8 +80,15 @@ async function main() {
       const sol = lamports / 1e9;
       console.log(ok(`Solana RPC reachable`));
       console.log(`      Solana wallet balance: ${sol.toFixed(4)} SOL`);
-      if (sol < 4.5) { console.log(bad(`only ${sol.toFixed(4)} SOL — deploy locks ~3.69 (recoverable); fund ~5+ SOL`)); problems++; }
+      if (sol < 0.15) { console.log(bad(`only ${sol.toFixed(4)} SOL — programless has no program deploy; fund ~0.2 SOL (fees + refundable card rent)`)); problems++; }
     } catch (e) { console.log(bad(`Solana RPC failed: ${String(e.message || e).slice(0, 120)}`)); problems++; }
+  }
+
+  // --- VAULT_ADDRESS must equal the treasury wallet (programless custody) ---
+  if (solAddr) {
+    if (!env.VAULT_ADDRESS) console.log(bad("VAULT_ADDRESS not set — set it to the Solana treasury pubkey (card custody)")), problems++;
+    else if (env.VAULT_ADDRESS !== solAddr) console.log(bad(`VAULT_ADDRESS ${env.VAULT_ADDRESS} != treasury ${solAddr} — pulls would land where custody can't sign`)), problems++;
+    else console.log(ok("VAULT_ADDRESS = treasury wallet (custody OK)"));
   }
 
   console.log("\n──────────────────────────────────────────────");
