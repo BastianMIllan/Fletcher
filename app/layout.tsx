@@ -41,14 +41,14 @@ export const metadata: Metadata = {
     url: "/",
     siteName: "FLETCHER",
     type: "website",
-    images: [{ url: "/og.png", width: 1536, height: 1024, alt: "FLETCHER — real-asset TCG gacha on Robinhood Chain" }],
+    images: [{ url: "/og.jpg", width: 1200, height: 600, alt: "FLETCHER — real-asset TCG gacha on Robinhood Chain" }],
   },
   twitter: {
     card: "summary_large_image",
     title: "FLETCHER | Robinhood's first real-asset TCG gacha",
     description:
       "The first real-asset TCG gacha on Robinhood Chain, bringing collector liquidity on-chain. Win authentic graded cards, backed 1:1 by the real slab.",
-    images: ["/og.png"],
+    images: ["/og.jpg"],
   },
   /* installed-to-home-screen behavior (iOS reads these, Android reads the manifest) */
   appleWebApp: { capable: true, statusBarStyle: "black-translucent", title: "FLETCHER" },
