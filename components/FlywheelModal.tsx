@@ -83,14 +83,18 @@ export default function FlywheelModal({ onClose }: { onClose: () => void }) {
   const [rows, setRows] = useState<Drop[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [rem, setRem] = useState(0);
+  const [nextDropAt, setNextDropAt] = useState<number | null>(null);
   useEffect(() => setHost(document.body), []);
 
-  // Live countdown to the next hourly drop.
+  // Live countdown to the REAL next drop (the worker's nextDropAt = last run + interval). Falls back
+  // to the next wall-clock hour only until the schedule loads / when the flywheel isn't armed. Because
+  // nextDropAt is server-truth and persists across deploys, the counter no longer resets on updates.
   useEffect(() => {
-    setRem(msToNextHour());
-    const t = setInterval(() => setRem(msToNextHour()), 1000);
+    const compute = () => (nextDropAt ? Math.max(0, nextDropAt - Date.now()) : msToNextHour());
+    setRem(compute());
+    const t = setInterval(() => setRem(compute()), 1000);
     return () => clearInterval(t);
-  }, []);
+  }, [nextDropAt]);
 
   useEffect(() => {
     const worker = process.env.NEXT_PUBLIC_WORKER_URL;
@@ -99,15 +103,20 @@ export default function FlywheelModal({ onClose }: { onClose: () => void }) {
       return;
     }
     let alive = true;
-    fetch(`${worker}/giveaways`, { cache: "no-store" })
-      .then((r) => r.json())
-      .then((j: { giveaways?: Drop[] }) => {
-        if (!alive) return;
-        setRows((j.giveaways ?? []).filter((g) => g.card?.name)); // completed drops only
-      })
-      .catch(() => alive && setErr("Couldn't load the flywheel feed."));
+    const load = () =>
+      fetch(`${worker}/giveaways`, { cache: "no-store" })
+        .then((r) => r.json())
+        .then((j: { giveaways?: Drop[]; nextDropAt?: number | null }) => {
+          if (!alive) return;
+          setRows((j.giveaways ?? []).filter((g) => g.card?.name)); // completed drops only
+          setNextDropAt(typeof j.nextDropAt === "number" ? j.nextDropAt : null);
+        })
+        .catch(() => alive && setErr("Couldn't load the flywheel feed."));
+    void load();
+    const t = setInterval(load, 30000); // refresh so the counter rolls over after a drop
     return () => {
       alive = false;
+      clearInterval(t);
     };
   }, []);
 
