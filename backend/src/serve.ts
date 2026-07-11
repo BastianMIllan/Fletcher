@@ -5,7 +5,7 @@
 // survive restarts). NOT Vercel/serverless.
 //
 // Required env:
-//   BASE_RPC, BASE_PRIVATE_KEY, MIRROR_ADDR, INTAKE_ADDR, USDC, TREASURY
+//   ROBINHOOD_RPC, ROBINHOOD_PRIVATE_KEY, MIRROR_ADDR, INTAKE_ADDR, USDC, TREASURY
 // Optional:
 //   PORT (8080), DATA_DIR (./.saga-state), MIRROR_ABI, INTAKE_ABI (artifact json paths),
 //   SOLANA_RPC + SOLANA_TREASURY_SECRET (json byte array) -> enables the real CCTP bridge.
@@ -67,8 +67,8 @@ function decodeSolSecret(s: string): Uint8Array {
 
 async function main(): Promise<void> {
   const log = withAlerts((m: string) => console.log(`[${new Date().toISOString()}] ${m}`));
-  const provider = new JsonRpcProvider(env("BASE_RPC"));
-  const signer = new Wallet(env("BASE_PRIVATE_KEY"), provider);
+  const provider = new JsonRpcProvider(env("ROBINHOOD_RPC"));
+  const signer = new Wallet(env("ROBINHOOD_PRIVATE_KEY"), provider);
 
   // Durable state dir — resolved to an ABSOLUTE path anchored at the package root (dist/..),
   // so running under pm2/systemd/another cwd can't silently fork the saga/bridge/pull state.

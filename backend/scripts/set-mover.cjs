@@ -7,8 +7,8 @@ try { require("dotenv").config(); } catch {}
 const { JsonRpcProvider, Wallet, Contract } = require("ethers");
 
 (async () => {
-  const provider = new JsonRpcProvider(process.env.BASE_RPC);
-  const signer = new Wallet(process.env.BASE_PRIVATE_KEY, provider);
+  const provider = new JsonRpcProvider(process.env.ROBINHOOD_RPC);
+  const signer = new Wallet(process.env.ROBINHOOD_PRIVATE_KEY, provider);
   const mover = process.env.MOVER || signer.address;
   const mc = new Contract(
     process.env.MIRROR_ADDR,

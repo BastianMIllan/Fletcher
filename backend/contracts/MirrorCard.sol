@@ -107,7 +107,7 @@ contract MirrorCard is ERC721, Ownable {
     event CancelCCRequested(uint256 indexed tokenId, address indexed by, bytes32 solanaMint);
 
     constructor(address owner_, string memory baseURI_)
-        ERC721("SCALPERS Mirror Card", "SCMC")
+        ERC721("FLETCHER Mirror Card", "FMC")
         Ownable(owner_)
     {
         _base = baseURI_;

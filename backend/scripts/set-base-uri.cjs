@@ -6,8 +6,8 @@ const { JsonRpcProvider, Wallet, Contract } = require("ethers");
 
 (async () => {
   const uri = process.env.NEW_BASE_URI || "https://scalpers-worker.onrender.com/meta/";
-  const provider = new JsonRpcProvider(process.env.BASE_RPC);
-  const signer = new Wallet(process.env.BASE_PRIVATE_KEY, provider);
+  const provider = new JsonRpcProvider(process.env.ROBINHOOD_RPC);
+  const signer = new Wallet(process.env.ROBINHOOD_PRIVATE_KEY, provider);
   const mc = new Contract(
     process.env.MIRROR_ADDR,
     ["function setBaseURI(string baseURI_)", "function tokenURI(uint256) view returns (string)"],

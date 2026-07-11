@@ -12,8 +12,8 @@ const ts = () => new Date().toISOString().slice(11, 19);
 
 (async () => {
   const amount = BigInt(Math.round(Number(process.env.USDC || "42") * 1e6));
-  const provider = new JsonRpcProvider(process.env.BASE_RPC);
-  const signer = new Wallet(process.env.BASE_PRIVATE_KEY, provider);
+  const provider = new JsonRpcProvider(process.env.ROBINHOOD_RPC);
+  const signer = new Wallet(process.env.ROBINHOOD_PRIVATE_KEY, provider);
   const connection = new Connection(process.env.SOLANA_RPC, "confirmed");
   const treasury = solKp(process.env.SOLANA_TREASURY_SECRET);
   const evmAddr = await signer.getAddress();

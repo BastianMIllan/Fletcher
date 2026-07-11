@@ -6,7 +6,7 @@
 //
 //   npm run build && node dist/probe/across-d1.js
 //
-// Requires .env: BASE_RPC (Robinhood), BASE_PRIVATE_KEY, SOLANA_RPC, SOLANA_TREASURY_SECRET,
+// Requires .env: ROBINHOOD_RPC (Robinhood), ROBINHOOD_PRIVATE_KEY, SOLANA_RPC, SOLANA_TREASURY_SECRET,
 // ACROSS_ROUTE_ENABLED=1, and the treasury funded with ~$2 USDG on Robinhood + gas (ETH/SOL).
 
 import { Wallet, JsonRpcProvider } from "ethers";
@@ -28,8 +28,8 @@ async function main() {
   const env = process.env;
   const need = (k: string) => { const v = env[k]; if (!v) throw new Error(`missing env ${k}`); return v; };
 
-  const provider = new JsonRpcProvider(need("BASE_RPC"));
-  const signer = new Wallet(need("BASE_PRIVATE_KEY"), provider);
+  const provider = new JsonRpcProvider(need("ROBINHOOD_RPC"));
+  const signer = new Wallet(need("ROBINHOOD_PRIVATE_KEY"), provider);
   const treasuryRobinhood = await signer.getAddress();
   const connection = new Connection(need("SOLANA_RPC"), "confirmed");
   const treasury = Keypair.fromSecretKey(solSecret(need("SOLANA_TREASURY_SECRET")));

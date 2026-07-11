@@ -29,14 +29,14 @@ async function main() {
   let problems = 0;
   console.log("\n══════════ FLETCHER env preflight (no secrets shown) ══════════\n");
 
-  // --- Base key ---
+  // --- Robinhood key ---
   let baseAddr;
   try {
-    const w = new Wallet(env.BASE_PRIVATE_KEY || "");
+    const w = new Wallet(env.ROBINHOOD_PRIVATE_KEY || "");
     baseAddr = w.address;
-    console.log(ok(`Base wallet (deployer): ${baseAddr}`));
+    console.log(ok(`Robinhood wallet (deployer): ${baseAddr}`));
   } catch {
-    console.log(bad("BASE_PRIVATE_KEY invalid — must be a 0x + 64-hex private key")); problems++;
+    console.log(bad("ROBINHOOD_PRIVATE_KEY invalid — must be a 0x + 64-hex private key")); problems++;
   }
 
   // --- Solana key ---
@@ -51,12 +51,12 @@ async function main() {
 
   // --- treasury ---
   const treasury = env.TREASURY && env.TREASURY.length ? env.TREASURY : baseAddr;
-  console.log(ok(`Base treasury: ${treasury || "?"}${env.TREASURY ? "" : " (defaults to deployer)"}`));
+  console.log(ok(`Robinhood treasury: ${treasury || "?"}${env.TREASURY ? "" : " (defaults to deployer)"}`));
 
-  // --- Base RPC + balance ---
+  // --- Robinhood RPC + balance ---
   if (baseAddr) {
     try {
-      const p = new JsonRpcProvider(env.BASE_RPC);
+      const p = new JsonRpcProvider(env.ROBINHOOD_RPC);
       const net = await p.getNetwork();
       const ethBal = await p.getBalance(baseAddr);
       const eth = Number(formatEther(ethBal));
@@ -69,7 +69,7 @@ async function main() {
       } catch { /* USDG read optional */ }
       if (Number(net.chainId) !== 4663) { console.log(bad("RPC is NOT Robinhood Chain (chainId should be 4663)")); problems++; }
       if (eth < 0.002) { console.log(bad(`only ${eth.toFixed(6)} ETH — fund ETH on Robinhood for gas (~$10-15)`)); problems++; }
-    } catch (e) { console.log(bad(`Base RPC failed: ${String(e.message || e).slice(0, 120)}`)); problems++; }
+    } catch (e) { console.log(bad(`Robinhood RPC failed: ${String(e.message || e).slice(0, 120)}`)); problems++; }
   }
 
   // --- Solana RPC + balance ---

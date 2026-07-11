@@ -52,7 +52,7 @@ contract Buyback is Ownable, EIP712, ReentrancyGuard {
 
     constructor(address owner_, address usdc_, address mirror_, address quoteSigner_, address treasury_)
         Ownable(owner_)
-        EIP712("SCALPERS Buyback", "1")
+        EIP712("FLETCHER Buyback", "1")
     {
         require(usdc_ != address(0) && mirror_ != address(0) && treasury_ != address(0), "zero addr");
         usdc = IERC20(usdc_);
