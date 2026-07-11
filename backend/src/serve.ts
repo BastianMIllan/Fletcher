@@ -67,6 +67,19 @@ function decodeSolSecret(s: string): Uint8Array {
 
 async function main(): Promise<void> {
   const log = withAlerts((m: string) => console.log(`[${new Date().toISOString()}] ${m}`));
+
+  // RESILIENCE: a transient RPC error (429 rate-limit, timeout, socket reset) inside ethers'
+  // event-subscription poller surfaces as an unhandled rejection. With no handler, Node kills the
+  // whole process — a single blip crash-loops the worker. Log and keep running: the poller retries
+  // on its next tick, and every rip is durable (FileStore) + auto-healed, so surviving a transient
+  // fault is always safe. We do NOT exit — Render restarts on true death; we don't want a restart
+  // storm on ordinary RPC hiccups. (Root cause of the storm was the rate-limited PUBLIC RPC; the
+  // operator RPC should be a paid endpoint — but the worker must never die on one bad response.)
+  const onFault = (kind: string) => (e: unknown) =>
+    console.log(`[${new Date().toISOString()}] ${kind} (recovered, not exiting): ${String((e as Error)?.message ?? e).slice(0, 200)}`);
+  process.on("unhandledRejection", onFault("unhandledRejection"));
+  process.on("uncaughtException", onFault("uncaughtException"));
+
   const provider = new JsonRpcProvider(env("ROBINHOOD_RPC"));
   const signer = new Wallet(env("ROBINHOOD_PRIVATE_KEY"), provider);
 
