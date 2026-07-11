@@ -12,9 +12,11 @@
 
 import "dotenv/config"; // load wrapper/.env so all the deployed addresses + keys are present
 import { readFileSync } from "node:fs";
-import { JsonRpcProvider, Wallet } from "ethers";
+import { JsonRpcProvider, Wallet, parseUnits } from "ethers";
 import { Worker } from "./worker";
 import { startServer } from "./server";
+import { giveawayEngine } from "./giveaway";
+import type { XCreds } from "./xbot";
 import { grailReader } from "./grail";
 import { hyperReader, hyperFulfiller } from "./hyperpack";
 import { slabzReader, slabzKeeper } from "./slabz";
@@ -189,8 +191,21 @@ async function main(): Promise<void> {
       log(`X bot user id lookup failed (${String(e).slice(0, 80)}) — set X_BOT_USER_ID manually`);
     }
   }
+  // Build the X creds once — the bot AND the holder-giveaway announcer share them.
+  const xCreds: XCreds | undefined =
+    xEnvOk.length === 0 && botUserId
+      ? {
+          bearer: env("X_BEARER_TOKEN"),
+          apiKey: env("X_API_KEY"),
+          apiSecret: env("X_API_SECRET"),
+          accessToken: env("X_ACCESS_TOKEN"),
+          accessSecret: env("X_ACCESS_SECRET"),
+          botUserId,
+          botHandle,
+        }
+      : undefined;
   const bot =
-    xEnvOk.length === 0 && botUserId && process.env.VAULT_ADDRESS
+    xCreds && process.env.VAULT_ADDRESS
       ? xBot({
           worker,
           signer,
@@ -200,15 +215,7 @@ async function main(): Promise<void> {
           vaultRecipient: env("VAULT_ADDRESS"),
           dataDir,
           siteUrl: process.env.SITE_URL || "https://fletcher.cards",
-          x: {
-            bearer: env("X_BEARER_TOKEN"),
-            apiKey: env("X_API_KEY"),
-            apiSecret: env("X_API_SECRET"),
-            accessToken: env("X_ACCESS_TOKEN"),
-            accessSecret: env("X_ACCESS_SECRET"),
-            botUserId,
-            botHandle,
-          },
+          x: xCreds,
           anthropicKey: process.env.ANTHROPIC_API_KEY,
           pollMs: process.env.XBOT_POLL_MS ? Number(process.env.XBOT_POLL_MS) : undefined,
           maxRipsPerHour: process.env.XBOT_MAX_RIPS_PER_HOUR ? Number(process.env.XBOT_MAX_RIPS_PER_HOUR) : undefined,
@@ -218,9 +225,47 @@ async function main(): Promise<void> {
   if (bot) log(`X BOT: live (@${botHandle}, parser ${process.env.ANTHROPIC_API_KEY ? "Claude Haiku" : "keyword fallback"})`);
   else log(`X BOT: off — missing ${[...xEnvOk, ...(xEnvOk.length === 0 && !botUserId ? ["X_BOT_USER_ID (auto-derive failed)"] : []), ...(process.env.VAULT_ADDRESS ? [] : ["VAULT_ADDRESS"])].join(", ") || "nothing?"} (link endpoints still up)`);
 
+  // HOLDER FLYWHEEL GIVEAWAY — hourly, off unless GIVEAWAY_ENABLED=1 + a funded GIVEAWAY_PRIVATE_KEY
+  // wallet + the X creds (for the announce tweet). Delivers a free rip to a random eligible $FLETCHER
+  // holder and tweets it. The wallet's balance is the natural spend cap; GIVEAWAY_MAX_PER_DAY bounds it.
+  const giveaway = (() => {
+    if (process.env.GIVEAWAY_ENABLED !== "1") { log("GIVEAWAY: off (set GIVEAWAY_ENABLED=1 to arm)"); return undefined; }
+    if (!process.env.GIVEAWAY_PRIVATE_KEY) { log("GIVEAWAY: off — GIVEAWAY_PRIVATE_KEY not set"); return undefined; }
+    if (!xCreds) { log("GIVEAWAY: off — X creds not set (the announce tweet needs them)"); return undefined; }
+    const gwKey = process.env.GIVEAWAY_PRIVATE_KEY.startsWith("0x") ? process.env.GIVEAWAY_PRIVATE_KEY : `0x${process.env.GIVEAWAY_PRIVATE_KEY}`;
+    const giveawaySigner = new Wallet(gwKey, provider);
+    const fletcherToken = process.env.FLETCHER_TOKEN || "0x5f18b02b8320ef1c5b7d7a5a8bad482a767f4716";
+    const machine = process.env.GIVEAWAY_MACHINE || "pokemon_25";
+    const intervalMs = Number(process.env.GIVEAWAY_INTERVAL_MS || 3_600_000);
+    const maxPerDay = Number(process.env.GIVEAWAY_MAX_PER_DAY || 24);
+    const e = giveawayEngine({
+      worker,
+      giveawaySigner,
+      intakeAddress: env("INTAKE_ADDR"),
+      usdcAddress: env("USDC"),
+      vaultRecipient: env("VAULT_ADDRESS"),
+      fletcherToken,
+      machineSlug: machine,
+      minTokens: parseUnits(process.env.GIVEAWAY_MIN_TOKENS || "1000", 18),
+      intervalMs,
+      maxPerDay,
+      ccGachaUrl: process.env.CC_GACHA || "https://gacha.collectorcrypt.com",
+      holdersApi: `https://robinhoodchain.blockscout.com/api/v2/tokens/${fletcherToken}/holders`,
+      explorerTxBase: "https://robinhoodchain.blockscout.com/tx/",
+      x: xCreds,
+      links: xlinks,
+      siteUrl: process.env.SITE_URL || "https://fletcher.cards",
+      dataDir,
+      exclude: new Set([(process.env.TREASURY || signer.address).toLowerCase(), giveawaySigner.address.toLowerCase(), "0x0000000000000000000000000000000000000000"]),
+      log,
+    });
+    log(`GIVEAWAY: armed (wallet ${giveawaySigner.address}, ${machine}, every ${Math.round(intervalMs / 60000)}min, max ${maxPerDay}/day, min ${process.env.GIVEAWAY_MIN_TOKENS || "1000"} $FLETCHER)`);
+    return e;
+  })();
+
   // NOTE: the background TreasuryManager (rebalance + settlement cranks) slots in via
   // startServer({ manager }) once its sources are fully wired. The host runs RIP/SELL today.
-  await startServer({ worker, port: Number(process.env.PORT || "8080"), fromBlock, grail, hyper, slabz, xlinks, log });
+  await startServer({ worker, port: Number(process.env.PORT || "8080"), fromBlock, grail, hyper, slabz, xlinks, giveaway, log });
   log("SCALPERS worker host up");
 
   // MAINTENANCE TICK (boot + every 45s):
@@ -241,6 +286,7 @@ async function main(): Promise<void> {
       hyperFul?.tick() ?? Promise.resolve(), // HYPER PACK wins -> real pack rips
       slabzKeep?.tick() ?? Promise.resolve(), // SLABZ: retry stuck randomness requests
       bot?.tick() ?? Promise.resolve(), // X BOT: poll mentions + settle tweet-rips
+      giveaway?.tick() ?? Promise.resolve(), // HOLDER GIVEAWAY: hourly pick + rip + tweet
     ]).then((rs) => {
       for (const r of rs) if (r.status === "rejected") log(`maintenance tick: ${String(r.reason).slice(0, 120)}`);
     });

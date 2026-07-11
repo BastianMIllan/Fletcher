@@ -41,6 +41,9 @@ export type SlabzProvider = {
   pointsScan?: () => Promise<{ byWallet: Record<string, { tickets: number; usd: number }> }>;
 };
 
+/** Read-only holder-giveaway history (see src/giveaway.ts) — served at GET /giveaways. */
+export type GiveawayProvider = { list: () => unknown[] };
+
 const startedAt = Date.now();
 
 /** Pure router — testable without binding a port. */
@@ -53,7 +56,8 @@ export async function route(
   grail?: GrailProvider,
   hyper?: HyperProvider,
   slabz?: SlabzProvider,
-  xlinks?: XLinkStore
+  xlinks?: XLinkStore,
+  giveaway?: GiveawayProvider
 ): Promise<RouteResult> {
   // Indexers/wallets often probe with HEAD before GET (notably for /meta tokenURIs); a 404 on
   // HEAD makes them mark the URI dead. Node strips the body for HEAD responses automatically.
@@ -128,6 +132,10 @@ export async function route(
     // Show EVERY real pull since launch (not a recent-12 window). 500 is far above current
     // volume and is effectively "all"; add pagination before this is ever reached.
     return { status: 200, body: { openings: await worker.recentOpenings(500) } };
+  }
+  if (method === "GET" && path === "/giveaways") {
+    // Holder-flywheel giveaway history for the frontend popup (newest first).
+    return { status: 200, body: { giveaways: giveaway?.list() ?? [] }, headers: { "cache-control": "no-store" } };
   }
   if (method === "GET" && path === "/leaderboard") {
     // SCALPERS POINTS leaderboard (public): gacha-rip points from the durable saga store +
@@ -531,7 +539,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   return JSON.parse(raw);
 }
 
-export function createHandler(worker: Worker, log: (m: string) => void = () => {}, offers?: OffersProvider, grail?: GrailProvider, hyper?: HyperProvider, slabz?: SlabzProvider, xlinks?: XLinkStore) {
+export function createHandler(worker: Worker, log: (m: string) => void = () => {}, offers?: OffersProvider, grail?: GrailProvider, hyper?: HyperProvider, slabz?: SlabzProvider, xlinks?: XLinkStore, giveaway?: GiveawayProvider) {
   // CORS: a request Origin is allowed if it's in the explicit CORS_ORIGIN list ("*" or a
   // comma-separated list) OR it matches a built-in pattern — any FLETCHER domain/subdomain,
   // any *.onrender.com preview, or localhost. This means NEW custom domains "just work" with
@@ -563,7 +571,7 @@ export function createHandler(worker: Worker, log: (m: string) => void = () => {
       let result: RouteResult;
       try {
         const body = await readJsonBody(req);
-        result = await route(worker, req.method ?? "GET", path, body, offers, grail, hyper, slabz, xlinks);
+        result = await route(worker, req.method ?? "GET", path, body, offers, grail, hyper, slabz, xlinks, giveaway);
       } catch (e) {
         log(`request error ${req.method} ${path}: ${String(e)}`);
         result = { status: e instanceof SyntaxError ? 400 : 500, body: { error: String(e) } };
@@ -610,6 +618,8 @@ export type ServeOpts = {
   slabz?: SlabzProvider;
   /** X-bot link store — serves /xbot/link (+ /xbot/unlink, /xbot/link/<addr>). */
   xlinks?: XLinkStore;
+  /** Holder-giveaway history — served at GET /giveaways. */
+  giveaway?: GiveawayProvider;
   tickMs?: number;
   fromBlock?: number;
   log?: (m: string) => void;
@@ -623,7 +633,7 @@ export async function startServer(opts: ServeOpts): Promise<{ server: Server; st
   // legitimately block for minutes (e.g. waiting on a bridge fill). If that ran before listen(),
   // the host never bound its port and Render's port scan killed the deploy (seen live 2026-07-11).
   // Handlers only read stores, so serving during resume is safe.
-  const server = createServer(createHandler(opts.worker, log, opts.offers, opts.grail, opts.hyper, opts.slabz, opts.xlinks));
+  const server = createServer(createHandler(opts.worker, log, opts.offers, opts.grail, opts.hyper, opts.slabz, opts.xlinks, opts.giveaway));
   await new Promise<void>((resolve) => server.listen(opts.port, resolve));
   log(`worker host listening on :${opts.port}`);
   await opts.worker.start(opts.fromBlock ?? 0);

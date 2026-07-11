@@ -171,7 +171,7 @@ async function fetchMentions(creds: XCreds, sinceId?: string): Promise<Mention[]
  *  from the OAuth1 signature base, so only the oauth params are signed.
  *  Uses the v2 media endpoint — the v1.1 upload.x.com endpoint is SUNSET on current API tiers
  *  and fails silently, which would strip the card image from every result tweet. */
-async function uploadMedia(creds: XCreds, imageUrl: string, log?: (m: string) => void): Promise<string | null> {
+export async function uploadMedia(creds: XCreds, imageUrl: string, log?: (m: string) => void): Promise<string | null> {
   try {
     const img = await fetch(imageUrl);
     if (!img.ok) return null;
@@ -193,10 +193,18 @@ async function uploadMedia(creds: XCreds, imageUrl: string, log?: (m: string) =>
   }
 }
 
+/** X wraps every URL to 23 chars (t.co). Send the FULL raw text when X will accept it; only
+ *  truncate when the X-computed length actually exceeds 280 — else a long explorer URL gets
+ *  chopped mid-string (a latent bug in the sell-receipt reply, fixed here for all posts). */
+export function fitTweetText(text: string): string {
+  const xLen = text.replace(/https?:\/\/\S+/g, "x".repeat(23)).length;
+  return xLen <= 280 ? text : text.slice(0, 277) + "…";
+}
+
 /** Post a reply; returns the new tweet's id (null on failure). Optional media_ids attach art. */
 async function postReply(creds: XCreds, text: string, inReplyTo: string, mediaIds?: string[]): Promise<string | null> {
   const url = `${X_API}/2/tweets`;
-  const payload: Record<string, unknown> = { text: text.slice(0, 280), reply: { in_reply_to_tweet_id: inReplyTo } };
+  const payload: Record<string, unknown> = { text: fitTweetText(text), reply: { in_reply_to_tweet_id: inReplyTo } };
   if (mediaIds && mediaIds.length) payload.media = { media_ids: mediaIds };
   const r = await fetch(url, {
     method: "POST",
@@ -204,6 +212,21 @@ async function postReply(creds: XCreds, text: string, inReplyTo: string, mediaId
     body: JSON.stringify(payload),
   });
   if (!r.ok) throw new Error(`X reply ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const j = (await r.json()) as { data?: { id?: string } };
+  return j.data?.id ?? null;
+}
+
+/** Post a STANDALONE tweet (no reply) with optional media — used by the holder giveaway engine. */
+export async function postTweet(creds: XCreds, text: string, mediaIds?: string[]): Promise<string | null> {
+  const url = `${X_API}/2/tweets`;
+  const payload: Record<string, unknown> = { text: fitTweetText(text) };
+  if (mediaIds && mediaIds.length) payload.media = { media_ids: mediaIds };
+  const r = await fetch(url, {
+    method: "POST",
+    headers: { authorization: oauth1Header("POST", url, creds), "content-type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!r.ok) throw new Error(`X tweet ${r.status}: ${(await r.text()).slice(0, 200)}`);
   const j = (await r.json()) as { data?: { id?: string } };
   return j.data?.id ?? null;
 }
@@ -377,7 +400,7 @@ const ERC20_READ_ABI = [
 const MIRROR_READ_ABI = ["function isApprovedForAll(address owner, address operator) view returns (bool)"];
 
 /** Pull year + grader out of a graded-slab card name (e.g. "2020 Pokemon Charizard PSA 10"). */
-function parseCardMeta(name: string): { year?: string; grade?: string } {
+export function parseCardMeta(name: string): { year?: string; grade?: string } {
   const year = /\b(19|20)\d{2}\b/.exec(name)?.[0];
   const grade = /\b(PSA|CGC|BGS|SGC)\s?(?:GEM\s?MT\s?)?(\d{1,2}(?:\.\d)?)\b/i.exec(name);
   return { year, grade: grade ? `${grade[1]!.toUpperCase()} ${grade[2]!}` : undefined };
@@ -406,7 +429,7 @@ const bridgeFeeBuffer = (ccBase: bigint): bigint => 250_000n + ccBase / 1000n;
 const genSagaId = (): Hex => ("0x" + randomBytes(32).toString("hex")) as Hex;
 
 /** Build the reveal-style composite image URL (Next /api/x/card-image renders it to PNG). */
-function cardImageUrl(
+export function cardImageUrl(
   siteUrl: string,
   card: { name?: string; rarity?: string; insuredUsd?: number; image?: string },
   meta: { year?: string; grade?: string },
