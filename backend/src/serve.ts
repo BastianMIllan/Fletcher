@@ -11,7 +11,7 @@
 //   SOLANA_RPC + SOLANA_TREASURY_SECRET (json byte array) -> enables the real CCTP bridge.
 
 import "dotenv/config"; // load wrapper/.env so all the deployed addresses + keys are present
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
 import { JsonRpcProvider, Wallet, parseUnits } from "ethers";
 import { Worker } from "./worker";
 import { startServer } from "./server";
@@ -134,12 +134,51 @@ async function main(): Promise<void> {
   };
 
   const worker = new Worker(cfg, { log });
-  // Alchemy's free tier caps eth_getLogs at a 10-block range, so DON'T replay Intake history
-  // from block 0 — start the deposit watcher from ~now and let it catch the rip's deposit live.
-  // (Set FROM_BLOCK to replay from a specific block if you ever need catch-up; a paid RPC lifts
-  // the limit.) We back off a few blocks for safety.
-  const head = process.env.FROM_BLOCK ? Number(process.env.FROM_BLOCK) : await provider.getBlockNumber();
-  const fromBlock = Math.max(0, head - 5);
+
+  // DEPOSIT CATCH-UP CURSOR — the fix for "money stuck during a deploy". We persist the last block
+  // we've processed to the durable disk and, on every boot, replay the whole gap since then (paged
+  // in <=10-block getLogs windows by the intake adapter). A deposit that lands while the worker is
+  // down — deploy, crash, RPC outage — is therefore always picked up on the next boot instead of
+  // being missed by a fixed "head-5" lookback. Re-seeing a processed deposit is a no-op.
+  const cursorPath = join(dataDir, "intake-cursor.json");
+  const readCursor = (): number | null => {
+    try {
+      if (existsSync(cursorPath)) {
+        const j = JSON.parse(readFileSync(cursorPath, "utf8")) as { block?: number };
+        if (typeof j.block === "number" && Number.isFinite(j.block) && j.block >= 0) return j.block;
+      }
+    } catch {
+      /* unreadable cursor -> treat as first boot */
+    }
+    return null;
+  };
+  const writeCursor = (block: number): void => {
+    try {
+      const tmp = `${cursorPath}.tmp`;
+      writeFileSync(tmp, JSON.stringify({ block, at: Date.now() }));
+      renameSync(tmp, cursorPath);
+    } catch (e) {
+      log(`intake cursor write failed (non-fatal): ${String(e).slice(0, 100)}`);
+    }
+  };
+
+  const chainHead = await provider.getBlockNumber();
+  const MAX_CATCHUP = Math.max(0, Number(process.env.INTAKE_MAX_CATCHUP || 20000)); // bound a very stale cursor's replay
+  const CURSOR_LAG = Math.max(0, Number(process.env.INTAKE_CURSOR_LAG || 20)); // keep the cursor this far behind head, so a re-scan overlap never skips a just-processed deposit
+  const savedCursor = readCursor();
+  let fromBlock: number;
+  if (process.env.FROM_BLOCK) {
+    fromBlock = Math.max(0, Number(process.env.FROM_BLOCK)); // explicit operator override (targeted recovery replay)
+    log(`intake catch-up: FROM_BLOCK override -> replaying ${fromBlock}..${chainHead}`);
+  } else if (savedCursor != null) {
+    const floor = Math.max(0, chainHead - MAX_CATCHUP);
+    fromBlock = Math.max(savedCursor + 1, floor);
+    if (savedCursor + 1 < floor) log(`intake catch-up: cursor ${savedCursor} is stale (> ${MAX_CATCHUP} blocks back) — bounding replay to ${fromBlock}`);
+    log(`intake catch-up: resuming from cursor ${savedCursor} -> replaying ${fromBlock}..${chainHead} (${chainHead - fromBlock} blocks)`);
+  } else {
+    fromBlock = Math.max(0, chainHead - 5); // first ever boot, no cursor yet — small lookback
+    log(`intake catch-up: no cursor yet — first-boot lookback ${fromBlock}..${chainHead}`);
+  }
   // Grail Break read model — pure on-chain reads, only when the game is deployed.
   const grail = process.env.GRAIL_GAME_ADDR
     ? grailReader(provider, env("GRAIL_GAME_ADDR"), process.env.SCALPERS_TOKEN)
@@ -270,6 +309,7 @@ async function main(): Promise<void> {
   // NOTE: the background TreasuryManager (rebalance + settlement cranks) slots in via
   // startServer({ manager }) once its sources are fully wired. The host runs RIP/SELL today.
   await startServer({ worker, port: Number(process.env.PORT || "8080"), fromBlock, grail, hyper, slabz, xlinks, giveaway, log });
+  writeCursor(chainHead); // boot catch-up is complete through chainHead — record it so a crash now doesn't re-replay from scratch
   log("SCALPERS worker host up");
 
   // MAINTENANCE TICK (boot + every 45s):
@@ -293,6 +333,13 @@ async function main(): Promise<void> {
       giveaway?.tick() ?? Promise.resolve(), // HOLDER GIVEAWAY: hourly pick + rip + tweet
     ]).then((rs) => {
       for (const r of rs) if (r.status === "rejected") log(`maintenance tick: ${String(r.reason).slice(0, 120)}`);
+      // Advance the deposit catch-up cursor to a few blocks behind the chain head. The live watcher
+      // has already processed everything up to ~head; keeping the cursor CURSOR_LAG blocks back means
+      // the next boot re-scans a small overlap (idempotent) and can never skip a just-seen deposit.
+      return provider
+        .getBlockNumber()
+        .then((h) => writeCursor(Math.max(0, h - CURSOR_LAG)))
+        .catch(() => {});
     });
   void tick();
   setInterval(tick, 45_000).unref();

@@ -37,6 +37,11 @@ export type IntakeLiveConfig = {
 
 export function liveIntake(cfg: IntakeLiveConfig) {
   const intake = new Contract(cfg.address, cfg.abi as never, cfg.signer) as unknown as IntakeContract;
+  const provider = cfg.signer.provider; // resolves the chain head so a large replay can be paged
+  // Blocks per getLogs window. Alchemy's free tier caps eth_getLogs at a ~10-block range, so a big
+  // boot catch-up (e.g. after a multi-minute deploy) MUST be paged or it throws. Override if on a
+  // paid RPC that lifts the cap (bigger windows = fewer calls).
+  const SPAN = Math.max(1, Number(process.env.INTAKE_LOGS_SPAN || 9));
 
   return {
     /** Subscribe to live deposits. Returns an unsubscribe fn. */
@@ -48,18 +53,33 @@ export function liveIntake(cfg: IntakeLiveConfig) {
       return () => void intake.off("Deposited", handler);
     },
 
-    /** Replay deposits from `fromBlock` to now — boot catch-up so nothing is missed.
-     * Upper bound is the "latest" block tag (resolved server-side) rather than a
-     * cached getBlockNumber(), so a deposit mined moments ago is never skipped. */
-    async pastDeposits(fromBlock: number): Promise<DepositSeen[]> {
-      const logs = await intake.queryFilter(intake.filters.Deposited(), fromBlock, "latest");
-      return logs.map((l) => ({
+    /** Replay deposits from `fromBlock` to the chain head — boot catch-up so a deposit that landed
+     * while the worker was down (deploy, crash, RPC outage) is never missed. Paged into <=SPAN-block
+     * windows so an arbitrarily large gap stays under the RPC's getLogs range cap. Re-seeing an
+     * already-processed deposit is safe — the worker's onDeposit treats it as a no-op. */
+    async pastDeposits(fromBlock: number, toBlock?: number): Promise<DepositSeen[]> {
+      const map = (l: QueriedLog): DepositSeen => ({
         sagaId: l.args[0] as Hex,
         from: l.args[1] as Hex,
         amount: l.args[2],
         txHash: l.transactionHash as Hex,
         block: l.blockNumber,
-      }));
+      });
+      const to = toBlock ?? (provider ? await provider.getBlockNumber() : undefined);
+      // No numeric head available (no provider) — fall back to a single "latest" query. Only safe
+      // for small ranges, which is the pre-cursor first-boot case.
+      if (to === undefined) {
+        const logs = await intake.queryFilter(intake.filters.Deposited(), fromBlock, "latest");
+        return logs.map(map);
+      }
+      const out: DepositSeen[] = [];
+      for (let start = Math.max(0, fromBlock); start <= to; start += SPAN + 1) {
+        const end = Math.min(start + SPAN, to);
+        // eslint-disable-next-line no-await-in-loop
+        const logs = await intake.queryFilter(intake.filters.Deposited(), start, end);
+        for (const l of logs) out.push(map(l));
+      }
+      return out;
     },
 
     /** Refund the original payer (compensation path, pre-purchase). Idempotent on-chain. */
