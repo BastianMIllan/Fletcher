@@ -154,10 +154,14 @@ export type DepositStatus = {
   depositId?: string;
 };
 
-/** Poll fill status for a deposit (by origin chain + depositId). The fill is what proves the
- *  money arrived on the destination — the Across equivalent of CCTP's "mint confirmed". */
-export async function depositStatus(input: { originChainId: number; depositId: string }): Promise<DepositStatus> {
-  return acrossGet<DepositStatus>("/deposit/status", { originChainId: input.originChainId, depositId: input.depositId });
+/** Poll fill status for a deposit — by depositTxHash (always available at send time) or depositId.
+ *  The fill is what proves the money arrived on the destination — Across's "mint confirmed". */
+export async function depositStatus(input: { originChainId: number; depositTxHash?: string; depositId?: string }): Promise<DepositStatus> {
+  return acrossGet<DepositStatus>("/deposit/status", {
+    originChainId: input.originChainId,
+    depositTxHash: input.depositTxHash,
+    depositId: input.depositId,
+  });
 }
 
 /**
@@ -169,7 +173,7 @@ export async function depositStatus(input: { originChainId: number; depositId: s
  * This is the key behavioral difference from CCTP (which always eventually mints).
  */
 export async function pollUntilFilled(
-  input: { originChainId: number; depositId: string },
+  input: { originChainId: number; depositTxHash?: string; depositId?: string },
   opts?: { intervalMs?: number; timeoutMs?: number; log?: (m: string) => void }
 ): Promise<{ filled: boolean; status: string; fillTx?: string }> {
   const interval = opts?.intervalMs ?? 2500;
