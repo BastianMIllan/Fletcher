@@ -50,11 +50,13 @@ npx hardhat verify --network robinhood <MIRROR_ADDR> "<OWNER>" "https://meta.fle
 ```
 
 ## 4. Validate the Across bridge with $1 (mainnet — the one thing only mainnet can prove)
+First fund the Robinhood treasury with ~$2 USDG (bridge it in via https://across.to), then:
 ```
-node scripts/across-d1-roundtrip.cjs        # (added alongside across.solana.ts)
+npm run build && node dist/probe/across-d1.js
 ```
-Sends ~$1 USDG Robinhood→Solana and back, confirming the hand-built Solana deposit
-instruction + fill polling actually work end-to-end. **Do this before any real rip.**
+Sends ~$1 USDG Robinhood→Solana and ~$0.9 back, using the REAL adapters — confirming the
+hand-built Solana deposit instruction + fill polling work end-to-end. **Do this before any
+real rip.** (The PDA derivations already match the on-chain program; this proves the live fill.)
 
 ## 5. Start the worker + point the frontend at it
 ```
