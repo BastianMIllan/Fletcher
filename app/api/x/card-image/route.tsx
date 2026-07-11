@@ -1,32 +1,35 @@
 import { ImageResponse } from "next/og";
 
 // Renders the gacha-reveal look as a static PNG for the X bot to attach to its result tweet:
-// the card on the left (tilted, glow + drop shadow over a crimson bokeh field) and the data
+// the card on the left (tilted, glow + drop shadow over a green ambient field) and the data
 // panel on the right (rarity, name, insured value, grade, ownership, mint) — mirroring
-// components/RevealOverlay.tsx. Satori (next/og) rasterizes server-side; no headless browser.
+// components/RevealOverlay.tsx and the site's black + #9aff00 theme (Archivo Black display).
+// Satori (next/og) rasterizes server-side; no headless browser.
 
 export const runtime = "nodejs";
 
 const SIZE = { width: 1200, height: 675 };
-const RED = "#9aff00";
-const GREEN = "#2fe2a0";
+const ACCENT = "#9aff00"; // the FLETCHER green — the ONLY accent (per the UI rules)
 const DIM = "#8b93a7";
+const HAIRLINE = "#1c2413"; // green-tinted divider, reads as the app's dark panel borders
 
 // Fetch a Google Font once per cold start (Satori needs explicit font data). Cached in-module.
 const fontCache = new Map<string, ArrayBuffer>();
-async function font(weight: number): Promise<ArrayBuffer> {
-  const key = `Inter:${weight}`;
+async function font(family: string, weight: number): Promise<ArrayBuffer> {
+  const key = `${family}:${weight}`;
   const hit = fontCache.get(key);
   if (hit) return hit;
-  const css = await (await fetch(`https://fonts.googleapis.com/css2?family=Inter:wght@${weight}`, { headers: { "User-Agent": "Mozilla/5.0" } })).text();
+  const css = await (
+    await fetch(`https://fonts.googleapis.com/css2?family=${family.replace(/ /g, "+")}:wght@${weight}`, {
+      headers: { "User-Agent": "Mozilla/5.0" },
+    })
+  ).text();
   const url = /src: url\((.+?)\) format/.exec(css)?.[1];
   if (!url) throw new Error("font css parse failed");
   const data = await (await fetch(url)).arrayBuffer();
   fontCache.set(key, data);
   return data;
 }
-
-const SITE = "fletcher.cards";
 
 export async function GET(req: Request): Promise<Response> {
   const origin = new URL(req.url).origin;
@@ -40,27 +43,27 @@ export async function GET(req: Request): Promise<Response> {
   const img = p.get("img") || "";
   const soldUsd = p.get("sold"); // set => turbo auto-sold; show the cash-out instead of ownership
 
-  const row = (label: string, value: string, mono = false) => (
-    <div key={label} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 0", borderBottom: "1px solid #1b2030" }}>
+  const row = (label: string, value: string, opts: { mono?: boolean; accent?: boolean } = {}) => (
+    <div key={label} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 0", borderBottom: `1px solid ${HAIRLINE}` }}>
       <span style={{ color: DIM, fontSize: 22 }}>{label}</span>
-      <span style={{ color: "#fff", fontSize: 23, fontWeight: 600, fontFamily: mono ? "monospace" : "Inter" }}>{value}</span>
+      <span style={{ color: opts.accent ? ACCENT : "#fff", fontSize: 23, fontWeight: 600, fontFamily: opts.mono ? "monospace" : "Inter" }}>{value}</span>
     </div>
   );
 
   // Flat list (NOT a React Fragment) — Satori only stacks direct flex children, so a fragment
   // of rows collapses onto one line. Build the rows as an array and render the array.
-  const fields: [string, string, boolean][] = [
-    ["Insured value", insured ? `$${Number(insured).toLocaleString()}` : "—", false],
-    ["Grade", grade, false],
+  const fields: [string, string, { mono?: boolean; accent?: boolean }][] = [
+    ["Insured value", insured ? `$${Number(insured).toLocaleString()}` : "—", { accent: true }],
+    ["Grade", grade, {}],
   ];
   if (soldUsd) {
-    fields.push(["Sold for", `$${Number(soldUsd).toLocaleString()} USDC`, false]);
+    fields.push(["Sold for", `$${Number(soldUsd).toLocaleString()} USDC`, { accent: true }]);
   } else {
-    fields.push(["You hold", "Robinhood · Mirror NFT", false], ["Backed by", "Collector Crypt Vault", false]);
-    if (token) fields.push(["Robinhood token", `#${token}`, true]);
+    fields.push(["You hold", "Robinhood · Mirror NFT", {}], ["Backed by", "Collector Crypt Vault", {}]);
+    if (token) fields.push(["Robinhood token", `#${token}`, { mono: true }]);
   }
 
-  const [reg, semi, bold] = await Promise.all([font(400), font(600), font(700)]);
+  const [reg, semi, bold, display] = await Promise.all([font("Inter", 400), font("Inter", 600), font("Inter", 700), font("Archivo Black", 400)]);
 
   return new ImageResponse(
     (
@@ -69,15 +72,19 @@ export async function GET(req: Request): Promise<Response> {
           width: "100%",
           height: "100%",
           display: "flex",
-          background: "#070810",
-          // crimson bokeh field, like the reveal backdrop
+          background: "#050505",
+          // the app's backdrop: faint green grid + ambient green glow pools on black
           backgroundImage:
-            "radial-gradient(380px 380px at 22% 42%, rgba(154, 255, 0,0.34), transparent 70%), radial-gradient(300px 300px at 70% 78%, rgba(154, 255, 0,0.18), transparent 70%), radial-gradient(220px 220px at 85% 22%, rgba(255,120,60,0.14), transparent 70%)",
+            "linear-gradient(rgba(154,255,0,0.045) 1px, transparent 1px), linear-gradient(90deg, rgba(154,255,0,0.045) 1px, transparent 1px), " +
+            "radial-gradient(420px 420px at 20% 40%, rgba(154,255,0,0.30), transparent 70%), " +
+            "radial-gradient(320px 320px at 72% 80%, rgba(154,255,0,0.16), transparent 70%), " +
+            "radial-gradient(240px 240px at 88% 18%, rgba(154,255,0,0.10), transparent 70%)",
+          backgroundSize: "44px 44px, 44px 44px, 100% 100%, 100% 100%, 100% 100%",
           padding: 56,
           fontFamily: "Inter",
         }}
       >
-        {/* LEFT — the card, tilted with a drop shadow + glow */}
+        {/* LEFT — the card, tilted with a drop shadow + green glow */}
         <div style={{ width: 470, display: "flex", alignItems: "center", justifyContent: "center" }}>
           {img ? (
             // eslint-disable-next-line @next/next/no-img-element
@@ -87,13 +94,13 @@ export async function GET(req: Request): Promise<Response> {
               height={540}
               style={{
                 transform: "rotate(-4deg)",
-                filter: "drop-shadow(0 26px 48px rgba(0,0,0,0.6)) drop-shadow(0 0 46px rgba(154, 255, 0,0.22))",
+                filter: "drop-shadow(0 26px 48px rgba(0,0,0,0.65)) drop-shadow(0 0 46px rgba(154,255,0,0.28))",
                 // contain (not cover) shows the WHOLE slab — label + card — never cropped
                 objectFit: "contain",
               }}
             />
           ) : (
-            <div style={{ width: 380, height: 540, borderRadius: 16, background: "#121522", display: "flex" }} />
+            <div style={{ width: 380, height: 540, borderRadius: 16, background: "#0d1206", display: "flex" }} />
           )}
         </div>
 
@@ -106,8 +113,9 @@ export async function GET(req: Request): Promise<Response> {
                 letterSpacing: 2,
                 fontSize: 16,
                 fontWeight: 700,
-                color: RED,
-                border: `1px solid ${RED}`,
+                color: ACCENT,
+                border: `1px solid ${ACCENT}`,
+                background: "rgba(154,255,0,0.10)",
                 borderRadius: 999,
                 padding: "6px 16px",
               }}
@@ -115,22 +123,24 @@ export async function GET(req: Request): Promise<Response> {
               {rarity}
             </span>
           </div>
-          <div style={{ display: "flex", fontSize: 46, fontWeight: 700, color: "#fff", marginTop: 18, lineHeight: 1.1 }}>{name}</div>
+          {/* Archivo Black — the site's display face (single-weight, reads as a 900) */}
+          <div style={{ display: "flex", fontSize: 42, fontFamily: "Archivo Black", color: "#fff", marginTop: 18, lineHeight: 1.12, textTransform: "uppercase" }}>{name}</div>
           <div style={{ display: "flex", color: DIM, fontSize: 24, marginTop: 8 }}>{sub}</div>
 
-          <div style={{ display: "flex", flexDirection: "column", marginTop: 26, borderTop: "1px solid #1b2030" }}>
-            {fields.map(([l, v, m]) => row(l, v, m))}
+          <div style={{ display: "flex", flexDirection: "column", marginTop: 26, borderTop: `1px solid ${HAIRLINE}` }}>
+            {fields.map(([l, v, o]) => row(l, v, o))}
           </div>
 
-          {soldUsd ? (
-            <div style={{ display: "flex", marginTop: 22, color: GREEN, fontSize: 20, fontWeight: 600 }}>Instantly sold — paid to your wallet</div>
-          ) : (
-            <div style={{ display: "flex", alignItems: "center", marginTop: 24 }}>
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={`${origin}/scalper-logo.png`} width={30} height={30} style={{ marginRight: 12 }} />
-              <span style={{ color: "#fff", fontSize: 23, fontWeight: 600 }}>{SITE}</span>
-            </div>
-          )}
+          {/* Footer: the FLETCHER wordmark (1257x209 source — keep the ~6:1 ratio) */}
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 26 }}>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={`${origin}/fletcher-wordmark.png`} width={217} height={36} />
+            {soldUsd ? (
+              <span style={{ color: ACCENT, fontSize: 20, fontWeight: 600 }}>Instantly sold — paid to your wallet</span>
+            ) : (
+              <span style={{ color: DIM, fontSize: 19 }}>fletcher.cards</span>
+            )}
+          </div>
         </div>
       </div>
     ),
@@ -140,6 +150,7 @@ export async function GET(req: Request): Promise<Response> {
         { name: "Inter", data: reg, weight: 400, style: "normal" },
         { name: "Inter", data: semi, weight: 600, style: "normal" },
         { name: "Inter", data: bold, weight: 700, style: "normal" },
+        { name: "Archivo Black", data: display, weight: 400, style: "normal" },
       ],
       headers: { "cache-control": "public, max-age=86400" }, // immutable per-pull; safe to cache
     }
