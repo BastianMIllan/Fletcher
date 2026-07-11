@@ -17,8 +17,8 @@ import { liveMirror } from "./adapters/mirror.live";
 import { liveWallet, filePayoutStore } from "./adapters/wallet.live";
 import { liveIntake, type LiveIntake } from "./adapters/intake.live";
 import { mockBridge, mockCc } from "./adapters/mocks";
-import { liveBridge, fileBridgeStore, type BridgeStore } from "./adapters/bridge.live";
-import { solanaCctp } from "./adapters/cctp.solana";
+import { acrossBridge, fileBridgeStore, type BridgeStore } from "./adapters/across.live";
+import { acrossSolana } from "./adapters/across.solana";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import type { Hex, MemberBuyContext, MemberBuyEvent, MemberBuyState, OfferContext, OfferEvent, OfferState, RipContext, RipEvent, RipState, SellContext, SellEvent, SellState } from "./orchestrator/types";
 import type { CcAdapter } from "./adapters/cc";
@@ -79,11 +79,11 @@ function buildBridge(cfg: LiveConfig) {
   if (!cfg.bridge) return mockBridge(); // EVM-isolated tests / no Solana side configured
   const connection = new Connection(cfg.bridge.solanaRpc, "confirmed");
   const treasury = Keypair.fromSecretKey(Uint8Array.from(cfg.bridge.solanaTreasurySecret));
-  return liveBridge({
-    evm: { signer: cfg.evm.signer },
-    evmRecipient: cfg.treasury,
-    solana: solanaCctp({ connection, treasury }),
-    // DURABLE by default: the burn→mint window must survive a worker crash (double-burn guard).
+  return acrossBridge({
+    evm: { signer: cfg.evm.signer }, // Robinhood treasury/operator signer
+    evmRecipient: cfg.treasury, // treasury Robinhood addr — recipient when bridging INTO Robinhood
+    solana: acrossSolana({ connection, treasury, log: cfg.bridge.log }),
+    // DURABLE by default: the deposit→fill window must survive a worker crash (double-deposit guard).
     store: cfg.bridge.store ?? fileBridgeStore(`${cfg.dataDir}/bridge.json`),
     log: cfg.bridge.log,
   });
