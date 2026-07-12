@@ -365,15 +365,34 @@ export function liveCc(cfg: CcLiveConfig): CcAdapter {
       // mirror-mint tail is unchanged. `fundingSource:"wallet"` = pay from the treasury's own
       // USDC (we bridged it in from the user's Base deposit) → a single buy tx.
       //
-      // DOUBLE-BUY SAFETY: a confirmed result replays for free. An in-flight-but-unconfirmed
-      // attempt routes to manual review rather than re-buying (a second buy = a second card we
-      // can't recover the funds for). Before flipping MARKET_LIVE on mainnet, harden this with an
-      // on-chain "does the treasury already own nftAddress?" check as the idempotency arbiter
-      // (same rigor as the gacha memo-recovery ladder).
+      // DOUBLE-BUY SAFETY: a confirmed result replays for free. For an in-flight-but-unconfirmed prior
+      // attempt we consult the AUTHORITATIVE arbiter before touching money again — does the treasury
+      // already custody this exact card (CC browse-by-owner, which reflects on-chain custody)? If yes,
+      // the prior buy landed: recover its result, never re-buy (a second buy = a second card whose
+      // funds we cannot recover). If the arbiter is unreachable we park for a human rather than risk a
+      // double-buy. A genuine first attempt (no in-flight marker) buys directly.
       const prior = pulls.get(idemKey);
       if (prior?.result) return prior.result;
       if (prior?.memo) {
-        throw new Error(`CC marketplace buy ${idemKey ?? "?"}: a prior attempt is in-flight but unconfirmed — purchase state ambiguous, resolve manually (do NOT re-buy)`);
+        let ownedAlready: boolean;
+        try {
+          ownedAlready = (await findCardId(marketBase, cfg.player.address, nftAddress)) !== undefined;
+        } catch (e) {
+          throw new Error(`CC marketplace buy ${idemKey ?? "?"}: prior attempt in-flight and the ownership arbiter failed (${String(e).slice(0, 80)}) — resolve manually (do NOT re-buy)`);
+        }
+        if (ownedAlready) {
+          const recovered: CardRef = {
+            mint: nftAddress,
+            name: card?.name || "Graded Card",
+            rarity: card?.rarity || "Marketplace",
+            insuredUsd: card?.insuredUsd ?? priceUsd,
+            image: card?.image,
+            back: card?.back,
+          };
+          pulls.merge(idemKey, { result: recovered });
+          return recovered; // prior buy already landed — recovered, no re-buy
+        }
+        // Treasury does NOT own it: the prior broadcast never landed — safe to (re)buy below.
       }
 
       const built = await postLoose<{ transactions?: string[]; fundingSource?: string }>(
