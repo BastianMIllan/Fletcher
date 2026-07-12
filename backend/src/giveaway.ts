@@ -156,7 +156,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
       // truncated holders of their chance (and the published snapshot would "verify" regardless). But
       // Blockscout hands out transient 503s, so retry a page a few times before aborting; the tick-level
       // rollback then retries the whole draw next cycle if the outage persists.
-      let r: Response | null = null;
+      let r: Awaited<ReturnType<typeof fetch>> | null = null;
       for (let attempt = 0; attempt < 4; attempt++) {
         // eslint-disable-next-line no-await-in-loop
         r = await fetch(url, { headers: { accept: "application/json" } }).catch(() => null);
