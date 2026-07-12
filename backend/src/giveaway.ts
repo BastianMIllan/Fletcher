@@ -23,7 +23,10 @@ const USDG_ABI = [
   "function allowance(address,address) view returns (uint256)",
   "function approve(address,uint256) returns (bool)",
 ];
-const INTAKE_DEPOSIT_ABI = ["function deposit(bytes32 sagaId, uint256 amount)"];
+const INTAKE_DEPOSIT_ABI = [
+  "function deposit(bytes32 sagaId, uint256 amount)",
+  "function payer(bytes32) view returns (address)", // non-zero => this saga's deposit already landed
+];
 
 /** Public fairness proof for one draw. The winner is fully determined by public inputs:
  *    winnerIndex = keccak256( blockHash | snapshotHash | round ) mod eligible
@@ -147,10 +150,21 @@ export function giveawayEngine(cfg: GiveawayConfig): {
     let prevBal: bigint | null = null;
     let descOrdered = true;
     let done = false;
+    let flagMissing = 0;
     for (let page = 0; page < 60 && !done; page++) {
-      // eslint-disable-next-line no-await-in-loop
-      const r = await fetch(url, { headers: { accept: "application/json" } }).catch(() => null);
-      if (!r || !r.ok) break;
+      // A failed page must ABORT the whole draw — drawing over a partial list silently strips the
+      // truncated holders of their chance (and the published snapshot would "verify" regardless). But
+      // Blockscout hands out transient 503s, so retry a page a few times before aborting; the tick-level
+      // rollback then retries the whole draw next cycle if the outage persists.
+      let r: Response | null = null;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        // eslint-disable-next-line no-await-in-loop
+        r = await fetch(url, { headers: { accept: "application/json" } }).catch(() => null);
+        if (r && r.ok) break;
+        // eslint-disable-next-line no-await-in-loop
+        if (attempt < 3) await sleep(1500);
+      }
+      if (!r || !r.ok) throw new Error(`holders API failed on page ${page + 1} (${r ? r.status : "network"}) after retries — no partial draws`);
       // eslint-disable-next-line no-await-in-loop
       const j = (await r.json()) as { items?: any[]; next_page_params?: Record<string, string | number> };
       for (const h of j.items ?? []) {
@@ -164,6 +178,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
         if (descOrdered && bal < minTokens) { done = true; break; } // everything after is smaller
         // fail-closed on the contract flag: only an EXPLICIT false counts as an EOA, so an API shape
         // change can never quietly let the LP pair / bonding curve into the draw
+        if (typeof h.address?.is_contract !== "boolean") flagMissing++;
         if (!a || h.address?.is_contract !== false) continue;
         if (cfg.exclude.has(a.toLowerCase())) continue;
         if (bal < minTokens) continue; // below the floor (only reachable in full-scan mode)
@@ -173,6 +188,9 @@ export function giveawayEngine(cfg: GiveawayConfig): {
       const qs = new URLSearchParams(Object.entries(j.next_page_params).map(([k, v]) => [k, String(v)]));
       url = `${cfg.holdersApi}?${qs.toString()}`;
     }
+    // observability for the fail-closed path: a flag-shape change would otherwise masquerade as
+    // "no eligible holders" and be misdiagnosed
+    if (flagMissing > 0) log(`giveaway: ${flagMissing} holder entries had no is_contract flag — skipped fail-closed (check the Blockscout API shape)`);
     return out;
   }
 
@@ -206,16 +224,13 @@ export function giveawayEngine(cfg: GiveawayConfig): {
       eligible: sorted.length,
       winnerIndex,
     };
-    // publish the snapshot so the draw is recomputable by anyone
-    try {
-      fs.mkdirSync(`${cfg.dataDir}/giveaway-snapshots`, { recursive: true });
-      fs.writeFileSync(
-        `${cfg.dataDir}/giveaway-snapshots/round-${round}.json`,
-        JSON.stringify({ floor: floorLabel, ...proof, holders: sorted.map((h) => ({ addr: h.addr.toLowerCase(), bal: h.bal.toString() })) }, null, 1),
-      );
-    } catch (e) {
-      log(`giveaway: snapshot write failed (draw still valid): ${String(e).slice(0, 120)}`);
-    }
+    // publish the snapshot so the draw is recomputable by anyone. If we can't publish it, we don't
+    // draw — a proof whose snapshot can never be fetched would read as fraud in the verifier.
+    fs.mkdirSync(`${cfg.dataDir}/giveaway-snapshots`, { recursive: true });
+    fs.writeFileSync(
+      `${cfg.dataDir}/giveaway-snapshots/round-${round}.json`,
+      JSON.stringify({ floor: floorLabel, ...proof, holders: sorted.map((h) => ({ addr: h.addr.toLowerCase(), bal: h.bal.toString() })) }, null, 1),
+    );
     return { winner: sorted[winnerIndex]!, proof };
   }
 
@@ -392,25 +407,31 @@ export function giveawayEngine(cfg: GiveawayConfig): {
         if (state.inFlight) {
           const f = state.inFlight;
           if (!f.funded && f.depositUsdc) {
-            log(`giveaway: resuming UNFUNDED ${f.sagaId.slice(0, 10)}… — re-running the deposit`);
             try {
-              const deposit = BigInt(f.depositUsdc);
-              const allowance = (await usdg.getFunction("allowance")(cfg.giveawaySigner.address, cfg.intakeAddress)) as bigint;
-              if (allowance < deposit) await (await usdg.getFunction("approve")(cfg.intakeAddress, (1n << 256n) - 1n)).wait();
-              await (await intake.getFunction("deposit")(f.sagaId, deposit)).wait();
-              state.inFlight = { ...f, funded: true };
-              persist();
-            } catch (e) {
-              const msg = String(e);
-              if (/revert|already|duplicate/i.test(msg)) {
-                // the original deposit actually landed (only the confirmation was lost) — proceed
-                log(`giveaway: deposit for ${f.sagaId.slice(0, 10)}… already on-chain — proceeding`);
+              // Deterministic funded check straight from the contract — Intake.payer(sagaId) is set
+              // exactly when a deposit lands, so there is no error-string guessing here.
+              const payer = (await intake.getFunction("payer")(f.sagaId)) as string;
+              if (payer && payer !== "0x0000000000000000000000000000000000000000") {
+                log(`giveaway: deposit for ${f.sagaId.slice(0, 10)}… already on-chain (payer ${short(payer)}) — proceeding`);
                 state.inFlight = { ...f, funded: true };
                 persist();
               } else {
-                log(`giveaway: re-fund failed, will retry next tick: ${msg.slice(0, 140)}`);
-                return; // keep inFlight; the next tick retries the deposit
+                const deposit = BigInt(f.depositUsdc);
+                const bal = (await usdg.getFunction("balanceOf")(cfg.giveawaySigner.address)) as bigint;
+                if (bal < deposit) {
+                  log(`giveaway: cannot re-fund ${f.sagaId.slice(0, 10)}… — wallet holds ${formatUnits(bal, 6)} USDG, needs ${formatUnits(deposit, 6)}. Fund it; the winner stays queued.`);
+                  return; // keep inFlight; retries once the wallet is topped up
+                }
+                log(`giveaway: resuming UNFUNDED ${f.sagaId.slice(0, 10)}… — re-running the deposit`);
+                const allowance = (await usdg.getFunction("allowance")(cfg.giveawaySigner.address, cfg.intakeAddress)) as bigint;
+                if (allowance < deposit) await (await usdg.getFunction("approve")(cfg.intakeAddress, (1n << 256n) - 1n)).wait();
+                await (await intake.getFunction("deposit")(f.sagaId, deposit)).wait();
+                state.inFlight = { ...f, funded: true };
+                persist();
               }
+            } catch (e) {
+              log(`giveaway: re-fund attempt failed, will retry next tick: ${String(e).slice(0, 140)}`);
+              return; // keep inFlight; the payer() check makes the retry idempotent
             }
           }
           log(`giveaway: resuming in-flight ${f.sagaId.slice(0, 10)}…`);
