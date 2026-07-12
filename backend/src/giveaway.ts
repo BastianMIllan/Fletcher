@@ -197,10 +197,11 @@ export function giveawayEngine(cfg: GiveawayConfig): {
       const who = rec.handle ? `@${rec.handle}` : short(rec.winner);
       const worth = rec.card?.insuredUsd ? ` (market ~$${Math.round(rec.card.insuredUsd).toLocaleString("en-US")})` : "";
       const tx = rec.txHash ? `\n\nOn-chain: ${cfg.explorerTxBase}${rec.txHash}` : "";
+      const everyH = Math.max(1, Math.round(cfg.intervalMs / 3_600_000)); // cadence from GIVEAWAY_INTERVAL_MS
       const text =
         `Flywheel giveaway — $FLETCHER holders.\n\n` +
         `${who} (${rec.tokens} $FLETCHER) just won a free rip: ${rec.card?.name ?? "a graded card"}${worth}.` +
-        `${tx}\n\nHold $FLETCHER, get picked. Next drop in 1h.`;
+        `${tx}\n\nHold $FLETCHER, get picked. Next drop in ${everyH}h.`;
       const imgUrl = cardImageUrl(cfg.siteUrl, rec.card ?? {}, parseCardMeta(rec.card?.name ?? ""), { mirrorTokenId: rec.mirrorTokenId });
       const mediaId = await uploadMedia(cfg.x, imgUrl, log);
       return await postTweet(cfg.x, text, mediaId ? [mediaId] : undefined);
