@@ -6,9 +6,21 @@
 
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { keccak256, toBytes } from "viem";
 
 const ACCENT = "#9aff00";
 const TX_BASE = "https://robinhoodchain.blockscout.com/tx/";
+const BLOCK_BASE = "https://robinhoodchain.blockscout.com/block/";
+
+/** Fairness proof shipped with every draw: winnerIndex = keccak256(blockHash|snapshotHash|round) mod eligible. */
+type Proof = {
+  round: number;
+  blockNumber: number;
+  blockHash: string;
+  snapshotHash: string;
+  eligible: number;
+  winnerIndex: number;
+};
 
 type Drop = {
   at: number;
@@ -19,9 +31,30 @@ type Drop = {
   mirrorTokenId?: string;
   txHash?: string;
   state: string;
+  proof?: Proof;
 };
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+const shortHash = (h: string) => `${h.slice(0, 10)}…${h.slice(-6)}`;
+
+/** Recompute the whole draw in the browser from the published snapshot — publicly auditable. */
+async function verifyProof(worker: string, drop: Drop): Promise<{ ok: boolean; detail: string; unavailable?: boolean }> {
+  const p = drop.proof!;
+  const r = await fetch(`${worker}/giveaways/snapshot/${p.round}`, { cache: "force-cache" });
+  if (!r.ok) return { ok: false, unavailable: true, detail: "snapshot unavailable right now — try again shortly" };
+  const snap = (await r.json()) as { holders?: { addr: string; bal: string }[] };
+  const holders = snap.holders ?? [];
+  if (holders.length !== p.eligible) return { ok: false, detail: `snapshot has ${holders.length} wallets, proof says ${p.eligible}` };
+  const canonical = holders.map((h) => `${h.addr.toLowerCase()}:${h.bal}`).join(";");
+  const snapshotHash = keccak256(toBytes(canonical));
+  if (snapshotHash.toLowerCase() !== p.snapshotHash.toLowerCase()) return { ok: false, detail: "snapshot hash mismatch" };
+  const digest = keccak256(toBytes(`${p.blockHash.toLowerCase()}|${snapshotHash}|${p.round}`));
+  const idx = Number(BigInt(digest) % BigInt(holders.length));
+  if (idx !== p.winnerIndex) return { ok: false, detail: `recomputed index ${idx} ≠ ${p.winnerIndex}` };
+  const at = holders[idx]?.addr?.toLowerCase();
+  if (at !== drop.winner.toLowerCase()) return { ok: false, detail: "winner is not at the drawn index" };
+  return { ok: true, detail: `index ${idx} of ${holders.length} — checks out` };
+}
 
 /* ---- seven-segment LED digit (pure inline SVG, no deps) ---- */
 const W = 8; // segment thickness
@@ -85,7 +118,18 @@ export default function FlywheelModal({ onClose }: { onClose: () => void }) {
   const [rem, setRem] = useState(0);
   const [nextDropAt, setNextDropAt] = useState<number | null>(null);
   const [intervalMs, setIntervalMs] = useState<number | null>(null);
+  const [openProof, setOpenProof] = useState<string | null>(null); // sagaId/at key of the expanded proof
+  const [verdicts, setVerdicts] = useState<Record<string, { ok: boolean; detail: string; unavailable?: boolean } | "checking">>({});
   useEffect(() => setHost(document.body), []);
+
+  const runVerify = (key: string, drop: Drop) => {
+    const worker = process.env.NEXT_PUBLIC_WORKER_URL;
+    if (!worker || !drop.proof) return;
+    setVerdicts((v) => ({ ...v, [key]: "checking" }));
+    verifyProof(worker, drop)
+      .then((res) => setVerdicts((v) => ({ ...v, [key]: res })))
+      .catch(() => setVerdicts((v) => ({ ...v, [key]: { ok: false, detail: "verification failed to run" } })));
+  };
 
   // Live countdown to the REAL next drop (the worker's nextDropAt = last run + interval). Falls back
   // to the next wall-clock hour only until the schedule loads / when the flywheel isn't armed. Because
@@ -255,41 +299,118 @@ export default function FlywheelModal({ onClose }: { onClose: () => void }) {
           {!err && rows?.length === 0 && (
             <div style={{ color: "var(--sc-text-dim, #8b93a7)", fontSize: 13 }}>No drops yet — the first one is coming. Hold $FLETCHER to be eligible.</div>
           )}
-          {rows?.map((g) => (
-            <div
-              key={g.txHash ?? g.at}
-              style={{
-                display: "flex",
-                gap: 14,
-                alignItems: "center",
-                background: "rgba(154,255,0,0.03)",
-                border: "1px solid var(--sc-border, #1b2030)",
-                borderRadius: 12,
-                padding: 12,
-              }}
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              {g.card?.image ? (
-                <img src={g.card.image} alt="" width={54} height={76} style={{ borderRadius: 6, objectFit: "contain", flexShrink: 0, background: "#0d1206" }} />
-              ) : (
-                <div style={{ width: 54, height: 76, borderRadius: 6, background: "#0d1206", flexShrink: 0 }} />
-              )}
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ color: "#fff", fontSize: 14, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{g.card?.name}</div>
-                <div style={{ color: "var(--sc-text-dim, #8b93a7)", fontSize: 12, marginTop: 3 }}>
-                  Won by {g.handle ? <span style={{ color: ACCENT }}>@{g.handle}</span> : short(g.winner)} · held <b style={{ color: "#cbd2e0" }}>{g.tokens}</b> $FLETCHER
+          {rows?.map((g) => {
+            const key = String(g.txHash ?? g.at);
+            const v = verdicts[key];
+            const opened = openProof === key;
+            return (
+              <div
+                key={key}
+                style={{
+                  background: "rgba(154,255,0,0.03)",
+                  border: "1px solid var(--sc-border, #1b2030)",
+                  borderRadius: 12,
+                  padding: 12,
+                }}
+              >
+                <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  {g.card?.image ? (
+                    <img src={g.card.image} alt="" width={54} height={76} style={{ borderRadius: 6, objectFit: "contain", flexShrink: 0, background: "#0d1206" }} />
+                  ) : (
+                    <div style={{ width: 54, height: 76, borderRadius: 6, background: "#0d1206", flexShrink: 0 }} />
+                  )}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ color: "#fff", fontSize: 14, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{g.card?.name}</div>
+                    <div style={{ color: "var(--sc-text-dim, #8b93a7)", fontSize: 12, marginTop: 3 }}>
+                      Won by {g.handle ? <span style={{ color: ACCENT }}>@{g.handle}</span> : short(g.winner)} · held <b style={{ color: "#cbd2e0" }}>{g.tokens}</b> $FLETCHER
+                    </div>
+                    <div style={{ display: "flex", gap: 12, marginTop: 4, fontSize: 12 }}>
+                      {g.card?.insuredUsd ? <span style={{ color: ACCENT, fontWeight: 600 }}>~${Math.round(g.card.insuredUsd).toLocaleString()}</span> : null}
+                      {g.txHash ? (
+                        <a href={`${TX_BASE}${g.txHash}`} target="_blank" rel="noopener noreferrer" style={{ color: "var(--sc-text-dim, #8b93a7)", textDecoration: "underline" }}>
+                          Robinhood tx ↗
+                        </a>
+                      ) : null}
+                      {g.proof ? (
+                        <button
+                          onClick={() => setOpenProof(opened ? null : key)}
+                          style={{ color: ACCENT, fontSize: 12, textDecoration: "underline", background: "none", border: "none", cursor: "pointer", padding: 0 }}
+                        >
+                          {opened ? "Hide proof" : "Proof"}
+                        </button>
+                      ) : null}
+                    </div>
+                  </div>
                 </div>
-                <div style={{ display: "flex", gap: 12, marginTop: 4, fontSize: 12 }}>
-                  {g.card?.insuredUsd ? <span style={{ color: ACCENT, fontWeight: 600 }}>~${Math.round(g.card.insuredUsd).toLocaleString()}</span> : null}
-                  {g.txHash ? (
-                    <a href={`${TX_BASE}${g.txHash}`} target="_blank" rel="noopener noreferrer" style={{ color: "var(--sc-text-dim, #8b93a7)", textDecoration: "underline" }}>
-                      Robinhood tx ↗
-                    </a>
-                  ) : null}
-                </div>
+
+                {opened && g.proof ? (
+                  <div
+                    style={{
+                      marginTop: 10,
+                      borderTop: "1px dashed rgba(154,255,0,0.18)",
+                      paddingTop: 10,
+                      fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace",
+                      fontSize: 11,
+                      lineHeight: 1.7,
+                      color: "var(--sc-text-dim, #8b93a7)",
+                      overflowWrap: "anywhere",
+                    }}
+                  >
+                    <div style={{ color: "rgba(154,255,0,0.8)", letterSpacing: 1.4, fontSize: 10, textTransform: "uppercase", marginBottom: 4 }}>
+                      Verifiable draw · round {g.proof.round}
+                    </div>
+                    <div>
+                      winner = snapshot[ keccak256(block | snapshot | round) mod {g.proof.eligible} ] = <span style={{ color: "#cbd2e0" }}>index {g.proof.winnerIndex}</span>
+                    </div>
+                    <div>
+                      block #{g.proof.blockNumber}{" "}
+                      <a href={`${BLOCK_BASE}${g.proof.blockNumber}`} target="_blank" rel="noopener noreferrer" style={{ color: "inherit", textDecoration: "underline" }}>
+                        {shortHash(g.proof.blockHash)} ↗
+                      </a>
+                    </div>
+                    <div>
+                      snapshot {shortHash(g.proof.snapshotHash)} ·{" "}
+                      <a
+                        href={`${process.env.NEXT_PUBLIC_WORKER_URL}/giveaways/snapshot/${g.proof.round}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ color: "inherit", textDecoration: "underline" }}
+                      >
+                        {g.proof.eligible} eligible wallets ↗
+                      </a>
+                    </div>
+                    <div style={{ marginTop: 6 }}>
+                      {v === "checking" ? (
+                        <span>Recomputing in your browser…</span>
+                      ) : v ? (
+                        <span style={{ color: v.ok ? ACCENT : v.unavailable ? "var(--sc-text-dim, #8b93a7)" : "#ff6b6b", fontWeight: 600 }}>
+                          {v.ok ? "✓ Verified" : v.unavailable ? "· Unverifiable" : "✗ Mismatch"} — {v.detail}
+                        </span>
+                      ) : (
+                        <button
+                          onClick={() => runVerify(key, g)}
+                          style={{
+                            color: "#0a0b09",
+                            background: ACCENT,
+                            border: "none",
+                            borderRadius: 7,
+                            padding: "5px 12px",
+                            fontSize: 11,
+                            fontWeight: 800,
+                            letterSpacing: 0.6,
+                            cursor: "pointer",
+                          }}
+                        >
+                          VERIFY IN BROWSER
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : null}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     </div>,
