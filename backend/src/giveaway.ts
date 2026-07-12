@@ -118,6 +118,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
   triggerNow: () => void;
   reschedule: () => void;
   snapshot: (round: number) => unknown | null;
+  preview: () => Promise<{ source: "blockscout" | "rpc"; floorLabel: string; floorTokens: string; count: number; sample: { addr: string; tokens: string }[] }>;
 } {
   const log = cfg.log;
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -146,7 +147,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
    *  eligible holder is seen no matter how many dust wallets exist (the old fixed page cap silently
    *  truncated the draw to the top ~1000 holders). If the ordering ever regresses, we detect it and
    *  fall back to a full scan of the (raised) page budget. */
-  async function eligibleHolders(minTokens: bigint): Promise<{ addr: Hex; bal: bigint }[]> {
+  async function holdersFromBlockscout(minTokens: bigint): Promise<{ addr: Hex; bal: bigint }[]> {
     const out: { addr: Hex; bal: bigint }[] = [];
     let url = cfg.holdersApi;
     let prevBal: bigint | null = null;
@@ -194,6 +195,121 @@ export function giveawayEngine(cfg: GiveawayConfig): {
     // "no eligible holders" and be misdiagnosed
     if (flagMissing > 0) log(`giveaway: ${flagMissing} holder entries had no is_contract flag — skipped fail-closed (check the Blockscout API shape)`);
     return out;
+  }
+
+  const TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"; // Transfer(address,address,uint256)
+
+  /** Fetch every Transfer log in [from,to], retrying transient errors and halving the range when the
+   *  RPC rejects it as too wide / too many results — so it adapts to whatever getLogs cap the endpoint
+   *  enforces. Throws only if a leaf range still fails after retries (caller aborts — no partial draws). */
+  async function fetchTransfers(from: number, to: number): Promise<{ topics: ReadonlyArray<string>; data: string }[]> {
+    const provider = cfg.giveawaySigner.provider!;
+    for (let attempt = 0; attempt < 4; attempt++) {
+      try {
+        // eslint-disable-next-line no-await-in-loop
+        return (await provider.getLogs({ address: cfg.fletcherToken, topics: [TRANSFER_TOPIC], fromBlock: from, toBlock: to })) as unknown as { topics: ReadonlyArray<string>; data: string }[];
+      } catch (e) {
+        const msg = String((e as { message?: string })?.message ?? e).toLowerCase();
+        const tooWide = /range|limit|too many|results|large|exceed|10000|response size|block range/.test(msg);
+        if (tooWide && to > from) {
+          const mid = Math.floor((from + to) / 2);
+          // eslint-disable-next-line no-await-in-loop
+          const a = await fetchTransfers(from, mid);
+          // eslint-disable-next-line no-await-in-loop
+          const b = await fetchTransfers(mid + 1, to);
+          return a.concat(b);
+        }
+        if (attempt >= 3) throw new Error(`getLogs failed for blocks ${from}-${to}: ${msg.slice(0, 80)}`);
+        // eslint-disable-next-line no-await-in-loop
+        await sleep(1500);
+      }
+    }
+    return [];
+  }
+
+  /** RPC FALLBACK holder snapshot (used when Blockscout is down): replay the token's whole Transfer
+   *  history over the worker's own RPC, reconstruct balances, then drop the zero address, the exclude
+   *  set, and every code-bearing address (a contract can never win). A window that can't be fetched
+   *  aborts the draw (no partial lists) — the tick-level rollback then retries next cycle. */
+  async function holdersFromRpc(minTokens: bigint): Promise<{ addr: Hex; bal: bigint }[]> {
+    const provider = cfg.giveawaySigner.provider!;
+    const head = await provider.getBlockNumber();
+    const WIN = Math.max(2000, Number(process.env.GIVEAWAY_RPC_LOG_WINDOW || 90000));
+    const bal = new Map<string, bigint>();
+    let seen = 0;
+    for (let from = 0; from <= head; from += WIN + 1) {
+      const to = Math.min(from + WIN, head);
+      // eslint-disable-next-line no-await-in-loop
+      const logs = await fetchTransfers(from, to);
+      for (const l of logs) {
+        seen++;
+        const f = ("0x" + l.topics[1]!.slice(26)).toLowerCase();
+        const t = ("0x" + l.topics[2]!.slice(26)).toLowerCase();
+        const v = BigInt(l.data);
+        bal.set(f, (bal.get(f) ?? 0n) - v);
+        bal.set(t, (bal.get(t) ?? 0n) + v);
+      }
+    }
+    const ZERO = "0x0000000000000000000000000000000000000000";
+    const candidates: { addr: string; bal: bigint }[] = [];
+    for (const [addr, b] of bal) {
+      if (b < minTokens) continue;
+      if (addr === ZERO || cfg.exclude.has(addr)) continue;
+      candidates.push({ addr, bal: b });
+    }
+    // A raw replay carries no is_contract flag, so check code on-chain — a contract (LP pair, bonding
+    // curve, router) must NEVER win. Batched in small chunks to stay under RPC concurrency limits.
+    const eoas: { addr: Hex; bal: bigint }[] = [];
+    for (let i = 0; i < candidates.length; i += 10) {
+      const chunk = candidates.slice(i, i + 10);
+      // eslint-disable-next-line no-await-in-loop
+      const codes = await Promise.all(chunk.map((c) => provider.getCode(c.addr).catch(() => "0x")));
+      chunk.forEach((c, j) => { if ((codes[j] ?? "0x") === "0x") eoas.push({ addr: c.addr as Hex, bal: c.bal }); });
+    }
+    log(`giveaway: RPC replay — ${seen} transfers, ${bal.size} addresses, ${candidates.length} over floor, ${eoas.length} eligible EOAs`);
+    return eoas;
+  }
+
+  /** Primary holder source is Blockscout (clean is_contract flags). If it's unreachable, fall back to
+   *  the RPC replay so an explorer outage can't stall a drop — same shape, same exclusions. */
+  async function eligibleHolders(minTokens: bigint): Promise<{ addr: Hex; bal: bigint }[]> {
+    try {
+      return await holdersFromBlockscout(minTokens);
+    } catch (e) {
+      log(`giveaway: Blockscout holders unavailable (${String((e as { message?: string })?.message ?? e).slice(0, 90)}) — falling back to RPC replay`);
+      return await holdersFromRpc(minTokens);
+    }
+  }
+
+  /** READ-ONLY diagnostic: which holder source is live and how many clear the floor right now — no
+   *  draw, no spend, no state change. Used to sanity-check the RPC fallback before firing a real drop. */
+  async function preview(): Promise<{ source: "blockscout" | "rpc"; floorLabel: string; floorTokens: string; count: number; sample: { addr: string; tokens: string }[] }> {
+    let minTokens: bigint;
+    let floorLabel: string;
+    if (cfg.minTokensOverride && cfg.minTokensOverride > 0n) {
+      minTokens = cfg.minTokensOverride;
+      floorLabel = `${fmtWhole(Number(formatUnits(minTokens, 18)))} $FLETCHER (pinned)`;
+    } else {
+      const px = await fletcherPriceUsd();
+      if (!px) throw new Error("$FLETCHER price unavailable");
+      const whole = cfg.minUsd / px;
+      minTokens = BigInt(Math.ceil(whole * 1e6)) * 10n ** 12n;
+      floorLabel = `$${cfg.minUsd} ≈ ${fmtWhole(whole)} $FLETCHER @ $${px.toPrecision(4)}`;
+    }
+    let source: "blockscout" | "rpc" = "blockscout";
+    let holders: { addr: Hex; bal: bigint }[];
+    try {
+      holders = await holdersFromBlockscout(minTokens);
+    } catch {
+      source = "rpc";
+      holders = await holdersFromRpc(minTokens);
+    }
+    const sample = holders
+      .slice()
+      .sort((a, b) => (b.bal > a.bal ? 1 : b.bal < a.bal ? -1 : 0))
+      .slice(0, 5)
+      .map((h) => ({ addr: h.addr, tokens: fmtWhole(Number(formatUnits(h.bal, 18))) }));
+    return { source, floorLabel, floorTokens: fmtWhole(Number(formatUnits(minTokens, 18))), count: holders.length, sample };
   }
 
   /** VERIFIABLE DRAW — the winner is a pure function of public inputs (see GiveawayProof). The
@@ -393,6 +509,9 @@ export function giveawayEngine(cfg: GiveawayConfig): {
       persist();
       log(`giveaway: rescheduled — next drop in ${Math.round(cfg.intervalMs / 60000)}min`);
     },
+
+    // Read-only holder-source diagnostic (no draw, no spend) — see preview() above.
+    preview,
 
     async tick(): Promise<void> {
       if (process.env.GIVEAWAY_ENABLED !== "1") return;

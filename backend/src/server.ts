@@ -49,6 +49,8 @@ export type GiveawayProvider = {
   reschedule?: () => void;
   /** published holder snapshot for one draw round — GET /giveaways/snapshot/<round> */
   snapshot?: (round: number) => unknown | null;
+  /** read-only holder-source diagnostic (no draw, no spend) — POST /admin/giveaway-preview */
+  preview?: () => Promise<{ source: string; floorLabel: string; floorTokens: string; count: number; sample: { addr: string; tokens: string }[] }>;
 };
 
 const startedAt = Date.now();
@@ -179,6 +181,20 @@ export async function route(
     giveaway.reschedule();
     const st = giveaway.status?.();
     return { status: 200, body: { rescheduled: true, nextDropAt: st?.nextDropAt ?? null } };
+  }
+  if (method === "POST" && path === "/admin/giveaway-preview") {
+    // OPERATOR: read-only holder-source diagnostic — which source is live (blockscout/rpc) and how
+    // many holders clear the floor right now. No draw, no spend, no state change. Token-gated.
+    const bP = (body ?? {}) as { token?: string };
+    const expectedP = process.env.ADMIN_TOKEN;
+    if (!expectedP || bP.token !== expectedP) return { status: 401, body: { error: "unauthorized" } };
+    if (!giveaway?.preview) return { status: 400, body: { error: "giveaway not armed" } };
+    try {
+      const p = await giveaway.preview();
+      return { status: 200, body: p as unknown as Record<string, unknown> };
+    } catch (e) {
+      return { status: 500, body: { error: String((e as { message?: string })?.message ?? e).slice(0, 200) } };
+    }
   }
   if (method === "GET" && path === "/leaderboard") {
     // SCALPERS POINTS leaderboard (public): gacha-rip points from the durable saga store +
