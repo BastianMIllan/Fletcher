@@ -46,6 +46,7 @@ export type GiveawayProvider = {
   list: () => unknown[];
   status?: () => { enabled: boolean; intervalMs: number; nextDropAt: number };
   triggerNow?: () => void;
+  reschedule?: () => void;
 };
 
 const startedAt = Date.now();
@@ -156,6 +157,17 @@ export async function route(
     if (!giveaway?.triggerNow) return { status: 400, body: { error: "giveaway not armed" } };
     giveaway.triggerNow();
     return { status: 200, body: { triggered: true, note: "next maintenance tick (<=45s) will drop" } };
+  }
+  if (method === "POST" && path === "/admin/giveaway-reschedule") {
+    // OPERATOR: reset the flywheel clock so the NEXT drop is a full interval from now (e.g. after
+    // changing GIVEAWAY_INTERVAL_MS). No drop, no pack spent — just re-bases the countdown. Token-gated.
+    const bR = (body ?? {}) as { token?: string };
+    const expectedR = process.env.ADMIN_TOKEN;
+    if (!expectedR || bR.token !== expectedR) return { status: 401, body: { error: "unauthorized" } };
+    if (!giveaway?.reschedule) return { status: 400, body: { error: "giveaway not armed" } };
+    giveaway.reschedule();
+    const st = giveaway.status?.();
+    return { status: 200, body: { rescheduled: true, nextDropAt: st?.nextDropAt ?? null } };
   }
   if (method === "GET" && path === "/leaderboard") {
     // SCALPERS POINTS leaderboard (public): gacha-rip points from the durable saga store +

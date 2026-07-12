@@ -84,6 +84,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
   list: () => GiveawayRecord[];
   status: () => GiveawayStatus;
   triggerNow: () => void;
+  reschedule: () => void;
 } {
   const log = cfg.log;
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -269,6 +270,14 @@ export function giveawayEngine(cfg: GiveawayConfig): {
       state.lastRunAt = 0;
       persist();
       log("giveaway: manual trigger armed — next maintenance tick will drop");
+    },
+
+    // Reset the clock: stamp lastRunAt = now so the NEXT drop is a full interval from now (e.g. after
+    // changing GIVEAWAY_INTERVAL_MS). No drop, no pack spent — just re-bases the countdown.
+    reschedule: (): void => {
+      state.lastRunAt = Date.now();
+      persist();
+      log(`giveaway: rescheduled — next drop in ${Math.round(cfg.intervalMs / 60000)}min`);
     },
 
     async tick(): Promise<void> {
