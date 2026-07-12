@@ -1,7 +1,7 @@
 "use client";
 
 // GRAIL BREAK — founder-funded burn arena. One vaulted prize per round; every hit burns a
-// round-fixed amount of $SCALPERS and rolls verifiable randomness. The showcase is a
+// round-fixed amount of $FLETCHER and rolls verifiable randomness. The showcase is a
 // three.js glass case (GrailShowcase3D) with the slab spinning inside — cracks grow with
 // damage, and the panes only blow out after the chain emits SlabBroken. With no live
 // round, the page renders a PREVIEW round so the showcase is visible end-to-end.
@@ -21,7 +21,7 @@ import {
   oddsLabel,
   shortAddr,
   GRAIL_GAME_ABI,
-  SCALPERS_TOKEN_ABI,
+  FLETCHER_TOKEN_ABI,
   type GrailSnapshot,
   type PrizeMeta,
 } from "@/lib/grail";
@@ -43,7 +43,7 @@ const DEMO = {
   set: "One Piece",
   cardNo: "118",
   cert: "132998418",
-  hitTokens: "1000000000000000000000", // 1,000 $SCALPERS (=$5 @ $0.005)
+  hitTokens: "1000000000000000000000", // 1,000 $FLETCHER (=$5 @ $0.005)
   ppm: 2000,
   maxHits: 1000,
   totalHits: 247,
@@ -106,11 +106,11 @@ export default function GrailPage() {
       setNotice(game.winner?.toLowerCase() === address?.toLowerCase() ? null : "The slab broke — someone else cracked it.");
     } else if (!game.pendingHit) {
       setPhase("idle");
-      setNotice("Glass held. $SCALPERS burned. +1 Crack Shard earned.");
+      setNotice("Glass held. $FLETCHER burned. +1 Crack Shard earned.");
     }
   }, [game, phase, address]);
 
-  // ---- prize art + my $SCALPERS balance ----
+  // ---- prize art + my $FLETCHER balance ----
   useEffect(() => {
     if (!workerUrl || !live || !game?.prizeTokenId) return;
     void fetchPrizeMeta(workerUrl, game.prizeTokenId).then(setMeta);
@@ -156,7 +156,7 @@ export default function GrailPage() {
     try {
       const b = (await publicClient.readContract({
         address: snap.tokenAddress,
-        abi: SCALPERS_TOKEN_ABI,
+        abi: FLETCHER_TOKEN_ABI,
         functionName: "balanceOf",
         args: [address],
       })) as bigint;
@@ -174,19 +174,19 @@ export default function GrailPage() {
     setNotice(null);
     const cost = BigInt(game.hitCostTokens);
     try {
-      // 1) one-time infinite approval of $SCALPERS -> GrailBreak (burnFrom is allowance-gated)
+      // 1) one-time infinite approval of $FLETCHER -> GrailBreak (burnFrom is allowance-gated)
       setPhase("approving");
       const readAllowance = async () =>
         (await publicClient.readContract({
           address: snap.tokenAddress!,
-          abi: SCALPERS_TOKEN_ABI,
+          abi: FLETCHER_TOKEN_ABI,
           functionName: "allowance",
           args: [address, snap.gameAddress],
         })) as bigint;
       if ((await readAllowance()) < cost) {
         const approveHash = await writeContractAsync({
           address: snap.tokenAddress,
-          abi: SCALPERS_TOKEN_ABI,
+          abi: FLETCHER_TOKEN_ABI,
           functionName: "approve",
           args: [snap.gameAddress, (1n << 256n) - 1n],
           chainId: ROBINHOOD_CHAIN_ID,
@@ -217,7 +217,7 @@ export default function GrailPage() {
       if (/user rejected|user denied|rejected the request/i.test(msg)) return;
       if (/hit pending/i.test(msg)) setError("Another hit is resolving — try again in a few seconds.");
       else if (/wallet hit limit/i.test(msg)) setError("This round has a per-wallet hit limit and you've reached it.");
-      else if (/insufficient|exceeds balance|burn amount/i.test(msg)) setError("Not enough $SCALPERS for a hit.");
+      else if (/insufficient|exceeds balance|burn amount/i.test(msg)) setError("Not enough $FLETCHER for a hit.");
       else setError(msg.slice(0, 200));
     }
   }, [snap, game, address, publicClient, writeContractAsync, refreshBalance]);
@@ -295,7 +295,7 @@ export default function GrailPage() {
     (balance === null || balance >= cost);
 
   const busyLabel =
-    phase === "approving" ? "APPROVING $SCALPERS…"
+    phase === "approving" ? "APPROVING $FLETCHER…"
     : phase === "hitting" ? "SWINGING…"
     : phase === "resolving" ? "GLASS CRACKING…"
     : phase === "claiming" ? "CLAIMING…"
@@ -378,13 +378,13 @@ export default function GrailPage() {
                   <span className={styles.hitIcon}>✦</span>
                   <span className={styles.hitText}>
                     <b>{busyLabel ?? (live && game!.pendingHit ? "GLASS CRACKING…" : "HIT THE GLASS")}</b>
-                    <i>Burns ~${HIT_USD} of $SCALPERS</i>
+                    <i>Burns ~${HIT_USD} of $FLETCHER</i>
                   </span>
                 </button>
                 {live && !address && <p className="sub" style={{ marginTop: 10 }}>Connect your wallet to swing.</p>}
                 {live && address && balance !== null && balance < cost && (
                   <p className="sub" style={{ marginTop: 10 }}>
-                    You need {formatTokens(show.hitTokens)} $SCALPERS per hit — you hold {formatTokens(balance.toString())}.
+                    You need {formatTokens(show.hitTokens)} $FLETCHER per hit — you hold {formatTokens(balance.toString())}.
                   </p>
                 )}
                 {live && game!.paused && <p className="sub" style={{ marginTop: 10 }}>Round paused — hits are temporarily disabled.</p>}
@@ -431,7 +431,7 @@ export default function GrailPage() {
 
           <div className={styles.card}>
             <div className={styles.damageHead}>
-              <span>$SCALPERS Burned</span>
+              <span>$FLETCHER Burned</span>
               <b>{formatTokens(show.burned)}</b>
             </div>
             <div className={styles.burnedUsd}>≈ ${burnedUsd.toLocaleString()} USD — destroyed forever 🔥</div>
@@ -481,17 +481,17 @@ export default function GrailPage() {
 
             <ol className={styles.infoSteps}>
               <li>A real vaulted card is locked in the prize vault <b>before</b> the round opens.</li>
-              <li>Every hit burns ~${HIT_USD} of $SCALPERS — 100% destroyed, no house cut.</li>
+              <li>Every hit burns ~${HIT_USD} of $FLETCHER — 100% destroyed, no house cut.</li>
               <li>Each hit rolls verifiable on-chain randomness against the round&apos;s odds. Crack the glass and the card is yours.</li>
               <li>If nobody cracks it by the hard cap, the same randomness picks one previous hit as the winner — every hit stays a live ticket.</li>
               <li>The winner claims the mirror card: hold it, sell it, or redeem the real slab.</li>
             </ol>
 
             <div className={styles.stats}>
-              <div className={styles.stat}><b>{formatTokens(show.hitTokens)} $SCALPERS</b><span>Burn per hit</span></div>
+              <div className={styles.stat}><b>{formatTokens(show.hitTokens)} $FLETCHER</b><span>Burn per hit</span></div>
               <div className={styles.stat}><b>{oddsLabel(show.ppm)}</b><span>Natural crack chance</span></div>
               <div className={styles.stat}><b>{show.maxHits.toLocaleString()} hits</b><span>Hard cap</span></div>
-              <div className={styles.stat}><b>{formatTokens(show.burned)}</b><span>$SCALPERS burned</span></div>
+              <div className={styles.stat}><b>{formatTokens(show.burned)}</b><span>$FLETCHER burned</span></div>
             </div>
 
             {live && game!.maxHitsPerWallet > 0 && (
@@ -517,7 +517,7 @@ export default function GrailPage() {
             <p className={styles.legal}>
               Odds, hit costs, entries, and randomness are enforced and verifiable on-chain (GrailBreak on Robinhood Chain);
               the prize is escrowed in the PrizeVault contract before a round opens and cannot be withdrawn by
-              anyone after the first hit. Burned $SCALPERS is destroyed, not collected. 18+ only. Void where
+              anyone after the first hit. Burned $FLETCHER is destroyed, not collected. 18+ only. Void where
               prohibited; a free-entry route is available where required. Play responsibly.
             </p>
           </div>

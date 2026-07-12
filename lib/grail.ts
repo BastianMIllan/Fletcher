@@ -1,5 +1,5 @@
 // Grail Break frontend glue: the worker's /grail snapshot + the two on-chain calls the
-// user makes from their own wallet (approve $SCALPERS, hit the glass / claim the prize).
+// user makes from their own wallet (approve $FLETCHER, hit the glass / claim the prize).
 // The game state itself lives on Robinhood Chain (GrailBreak.sol); the worker just serves a cached
 // read model — see wrapper/src/grail.ts.
 
@@ -31,7 +31,7 @@ export const GRAIL_GAME_ABI = [
   { type: "function", name: "claimPrize", stateMutability: "nonpayable", inputs: [{ name: "gameId", type: "uint256" }], outputs: [] },
 ] as const;
 
-export const SCALPERS_TOKEN_ABI = [
+export const FLETCHER_TOKEN_ABI = [
   { type: "function", name: "approve", stateMutability: "nonpayable", inputs: [{ name: "spender", type: "address" }, { name: "amount", type: "uint256" }], outputs: [{ type: "bool" }] },
   { type: "function", name: "allowance", stateMutability: "view", inputs: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }], outputs: [{ type: "uint256" }] },
   { type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ name: "account", type: "address" }], outputs: [{ type: "uint256" }] },
