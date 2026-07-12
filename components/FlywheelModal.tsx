@@ -84,6 +84,7 @@ export default function FlywheelModal({ onClose }: { onClose: () => void }) {
   const [err, setErr] = useState<string | null>(null);
   const [rem, setRem] = useState(0);
   const [nextDropAt, setNextDropAt] = useState<number | null>(null);
+  const [intervalMs, setIntervalMs] = useState<number | null>(null);
   useEffect(() => setHost(document.body), []);
 
   // Live countdown to the REAL next drop (the worker's nextDropAt = last run + interval). Falls back
@@ -106,10 +107,11 @@ export default function FlywheelModal({ onClose }: { onClose: () => void }) {
     const load = () =>
       fetch(`${worker}/giveaways`, { cache: "no-store" })
         .then((r) => r.json())
-        .then((j: { giveaways?: Drop[]; nextDropAt?: number | null }) => {
+        .then((j: { giveaways?: Drop[]; nextDropAt?: number | null; intervalMs?: number | null }) => {
           if (!alive) return;
           setRows((j.giveaways ?? []).filter((g) => g.card?.name)); // completed drops only
           setNextDropAt(typeof j.nextDropAt === "number" ? j.nextDropAt : null);
+          setIntervalMs(typeof j.intervalMs === "number" ? j.intervalMs : null);
         })
         .catch(() => alive && setErr("Couldn't load the flywheel feed."));
     void load();
@@ -124,6 +126,9 @@ export default function FlywheelModal({ onClose }: { onClose: () => void }) {
   const mm = String(Math.floor(rem / 60000)).padStart(2, "0");
   const ss = String(Math.floor((rem % 60000) / 1000)).padStart(2, "0");
   const digits = `${mm}${ss}`;
+  // Cadence copy derived from the worker's interval, so it always matches GIVEAWAY_INTERVAL_MS.
+  const cadenceHrs = Math.max(1, Math.round((intervalMs ?? 7_200_000) / 3_600_000));
+  const cadence = cadenceHrs === 1 ? "every hour" : `every ${cadenceHrs} hours`;
 
   return createPortal(
     <div
@@ -230,7 +235,7 @@ export default function FlywheelModal({ onClose }: { onClose: () => void }) {
               <span>Sec</span>
             </div>
             <div style={{ marginTop: 12, fontSize: 12, color: "var(--sc-text-dim, #8b93a7)" }}>
-              One $FLETCHER holder, picked every hour.
+              One $FLETCHER holder, picked {cadence}.
             </div>
           </div>
         </div>
