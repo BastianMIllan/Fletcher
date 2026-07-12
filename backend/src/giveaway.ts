@@ -11,8 +11,7 @@
 // pack. Contracts (LP / bonding curve), the treasury, the giveaway wallet itself and dust wallets
 // (< GIVEAWAY_MIN_TOKENS) are never eligible.
 
-import { Contract, Wallet, formatUnits } from "ethers";
-import { randomInt } from "node:crypto";
+import { Contract, Wallet, formatUnits, keccak256, toUtf8Bytes } from "ethers";
 import type { Worker } from "./worker";
 import type { XCreds, XLinkStore } from "./xbot";
 import { postTweet, uploadMedia, cardImageUrl, parseCardMeta } from "./xbot";
@@ -26,6 +25,20 @@ const USDG_ABI = [
 ];
 const INTAKE_DEPOSIT_ABI = ["function deposit(bytes32 sagaId, uint256 amount)"];
 
+/** Public fairness proof for one draw. The winner is fully determined by public inputs:
+ *    winnerIndex = keccak256( blockHash | snapshotHash | round ) mod eligible
+ *  where snapshotHash = keccak256 of the canonical eligible-holder list (sorted by address,
+ *  "addr:balanceWei" joined with ";"), published at GET /giveaways/snapshot/<round>. Anyone can
+ *  recompute the whole draw from the snapshot + a public Robinhood block hash we cannot control. */
+export type GiveawayProof = {
+  round: number;
+  blockNumber: number;
+  blockHash: string;
+  snapshotHash: string;
+  eligible: number;
+  winnerIndex: number;
+};
+
 export type GiveawayRecord = {
   at: number;
   sagaId: string;
@@ -37,13 +50,27 @@ export type GiveawayRecord = {
   txHash?: string; // Robinhood mint tx (mirror.txHash)
   tweetId?: string;
   state: string; // final saga state (completed / refunded / manual_review)
+  proof?: GiveawayProof; // verifiable-draw proof (records before the upgrade have none)
 };
 
 type GiveawayState = {
   lastRunAt: number;
   records: GiveawayRecord[];
   runTimes: number[]; // epoch ms of started giveaways (rolling 24h cap)
-  inFlight?: { sagaId: string; winner: Hex; tokens: string; handle?: string; at: number };
+  round?: number; // monotonically increasing draw counter (proof input)
+  inFlight?: {
+    sagaId: string;
+    winner: Hex;
+    tokens: string;
+    handle?: string;
+    at: number;
+    /** exact USDG (6-dec) this saga was armed with — re-used verbatim if the deposit must be retried */
+    depositUsdc?: string;
+    /** true once intake.deposit() has confirmed — a crash before this means the winner would be
+     *  stranded, so resume re-runs the deposit (the sagaId guard on Intake makes that idempotent) */
+    funded?: boolean;
+    proof?: GiveawayProof;
+  };
 };
 
 export type GiveawayConfig = {
@@ -85,6 +112,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
   status: () => GiveawayStatus;
   triggerNow: () => void;
   reschedule: () => void;
+  snapshot: (round: number) => unknown | null;
 } {
   const log = cfg.log;
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -108,11 +136,18 @@ export function giveawayEngine(cfg: GiveawayConfig): {
   const usdg = new Contract(cfg.usdcAddress, USDG_ABI, cfg.giveawaySigner);
   const intake = new Contract(cfg.intakeAddress, INTAKE_DEPOSIT_ABI, cfg.giveawaySigner);
 
-  /** Snapshot eligible holders: real EOAs holding >= minTokens, excluding contracts/treasury/self. */
+  /** Snapshot eligible holders: real EOAs holding >= minTokens, excluding contracts/treasury/self.
+   *  Blockscout serves holders balance-DESC, so the scan stops at the first sub-floor balance — every
+   *  eligible holder is seen no matter how many dust wallets exist (the old fixed page cap silently
+   *  truncated the draw to the top ~1000 holders). If the ordering ever regresses, we detect it and
+   *  fall back to a full scan of the (raised) page budget. */
   async function eligibleHolders(minTokens: bigint): Promise<{ addr: Hex; bal: bigint }[]> {
     const out: { addr: Hex; bal: bigint }[] = [];
     let url = cfg.holdersApi;
-    for (let page = 0; page < 20; page++) {
+    let prevBal: bigint | null = null;
+    let descOrdered = true;
+    let done = false;
+    for (let page = 0; page < 60 && !done; page++) {
       // eslint-disable-next-line no-await-in-loop
       const r = await fetch(url, { headers: { accept: "application/json" } }).catch(() => null);
       if (!r || !r.ok) break;
@@ -120,17 +155,68 @@ export function giveawayEngine(cfg: GiveawayConfig): {
       const j = (await r.json()) as { items?: any[]; next_page_params?: Record<string, string | number> };
       for (const h of j.items ?? []) {
         const a = (h.address?.hash ?? h.address) as string;
-        if (!a || h.address?.is_contract) continue; // skip LP / bonding curve / any contract
-        if (cfg.exclude.has(a.toLowerCase())) continue;
         const bal = BigInt(h.value ?? "0");
-        if (bal < minTokens) continue; // below the eligibility floor
+        if (prevBal !== null && bal > prevBal && descOrdered) {
+          descOrdered = false; // ordering regressed — no early break, scan the full budget
+          log("giveaway: holders API no longer balance-DESC — falling back to full scan");
+        }
+        prevBal = bal;
+        if (descOrdered && bal < minTokens) { done = true; break; } // everything after is smaller
+        // fail-closed on the contract flag: only an EXPLICIT false counts as an EOA, so an API shape
+        // change can never quietly let the LP pair / bonding curve into the draw
+        if (!a || h.address?.is_contract !== false) continue;
+        if (cfg.exclude.has(a.toLowerCase())) continue;
+        if (bal < minTokens) continue; // below the floor (only reachable in full-scan mode)
         out.push({ addr: a as Hex, bal });
       }
-      if (!j.next_page_params) break;
+      if (done || !j.next_page_params) break;
       const qs = new URLSearchParams(Object.entries(j.next_page_params).map(([k, v]) => [k, String(v)]));
       url = `${cfg.holdersApi}?${qs.toString()}`;
     }
     return out;
+  }
+
+  /** VERIFIABLE DRAW — the winner is a pure function of public inputs (see GiveawayProof). The
+   *  snapshot list is persisted and served so anyone can recompute the draw end to end. */
+  async function verifiableDraw(
+    holders: { addr: Hex; bal: bigint }[],
+    round: number,
+    floorLabel: string,
+  ): Promise<{ winner: { addr: Hex; bal: bigint }; proof: GiveawayProof }> {
+    // canonical order: by address, so the snapshot hash is reproducible from the published list
+    const sorted = holders.slice().sort((x, y) => (x.addr.toLowerCase() < y.addr.toLowerCase() ? -1 : 1));
+    const canonical = sorted.map((h) => `${h.addr.toLowerCase()}:${h.bal.toString()}`).join(";");
+    const snapshotHash = keccak256(toUtf8Bytes(canonical));
+    // public entropy: a finalized Robinhood block hash (we cannot influence or predict it); if the
+    // node doesn't support the "finalized" tag, use latest-10 for reorg safety
+    const provider = cfg.giveawaySigner.provider!;
+    let blk = await provider.getBlock("finalized").catch(() => null);
+    if (!blk?.hash) {
+      const latest = await provider.getBlock("latest");
+      blk = await provider.getBlock(Math.max(1, (latest?.number ?? 11) - 10));
+    }
+    if (!blk?.hash) throw new Error("no block hash available for the draw");
+    const digest = keccak256(toUtf8Bytes(`${blk.hash.toLowerCase()}|${snapshotHash}|${round}`));
+    const winnerIndex = Number(BigInt(digest) % BigInt(sorted.length));
+    const proof: GiveawayProof = {
+      round,
+      blockNumber: blk.number,
+      blockHash: blk.hash.toLowerCase(),
+      snapshotHash,
+      eligible: sorted.length,
+      winnerIndex,
+    };
+    // publish the snapshot so the draw is recomputable by anyone
+    try {
+      fs.mkdirSync(`${cfg.dataDir}/giveaway-snapshots`, { recursive: true });
+      fs.writeFileSync(
+        `${cfg.dataDir}/giveaway-snapshots/round-${round}.json`,
+        JSON.stringify({ floor: floorLabel, ...proof, holders: sorted.map((h) => ({ addr: h.addr.toLowerCase(), bal: h.bal.toString() })) }, null, 1),
+      );
+    } catch (e) {
+      log(`giveaway: snapshot write failed (draw still valid): ${String(e).slice(0, 120)}`);
+    }
+    return { winner: sorted[winnerIndex]!, proof };
   }
 
   /** Live $FLETCHER price in USD from DexScreener — the most-liquid pair where $FLETCHER is the base
@@ -213,7 +299,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
   }
 
   /** Poll a giveaway saga to a terminal state, then record + tweet. */
-  async function settle(sagaId: string, winner: Hex, tokens: string, handle: string | undefined): Promise<void> {
+  async function settle(sagaId: string, winner: Hex, tokens: string, handle: string | undefined, proof?: GiveawayProof): Promise<void> {
     const deadline = Date.now() + 8 * 60_000;
     for (;;) {
       const s = await cfg.worker.ripStatus(sagaId);
@@ -231,6 +317,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
           card,
           mirrorTokenId: mirror?.tokenId,
           txHash: mirror?.txHash,
+          proof,
         };
         // Only announce a genuine win (card delivered + minted). A refund/timeout is logged, not tweeted.
         const won = s.found && s.status === "done" && !!card && !!mirror;
@@ -253,6 +340,16 @@ export function giveawayEngine(cfg: GiveawayConfig): {
   let busy = false;
   return {
     list: () => state.records.slice().reverse(),
+
+    // The published holder snapshot for one round — everything needed to recompute the draw.
+    snapshot: (round: number): unknown | null => {
+      if (!Number.isInteger(round) || round < 1) return null;
+      try {
+        return JSON.parse(fs.readFileSync(`${cfg.dataDir}/giveaway-snapshots/round-${round}.json`, "utf8"));
+      } catch {
+        return null;
+      }
+    },
 
     // The real drop schedule for the frontend countdown. nextDropAt = last run + interval; before the
     // first run it's "now" (the next tick fires it). Persists across deploys (lastRunAt is on disk),
@@ -284,13 +381,40 @@ export function giveawayEngine(cfg: GiveawayConfig): {
       if (process.env.GIVEAWAY_ENABLED !== "1") return;
       if (busy) return;
       busy = true;
+      const beforeLastRunAt = state.lastRunAt;
+      const beforeRound = state.round ?? 0;
+      let committed = false; // true once the drop is armed in-flight; guards the interval rollback below
       try {
-        // Resume a giveaway that was mid-flight across a restart (never re-deposit — the sagaId
-        // guards the Intake deposit; just poll it home).
+        // Resume a giveaway that was mid-flight across a restart. If the crash happened BEFORE the
+        // Intake deposit confirmed, the winner's saga was never funded — re-run the deposit with the
+        // exact recorded amount (the sagaId guard on Intake makes a double-deposit impossible), then
+        // poll it home like normal.
         if (state.inFlight) {
           const f = state.inFlight;
+          if (!f.funded && f.depositUsdc) {
+            log(`giveaway: resuming UNFUNDED ${f.sagaId.slice(0, 10)}… — re-running the deposit`);
+            try {
+              const deposit = BigInt(f.depositUsdc);
+              const allowance = (await usdg.getFunction("allowance")(cfg.giveawaySigner.address, cfg.intakeAddress)) as bigint;
+              if (allowance < deposit) await (await usdg.getFunction("approve")(cfg.intakeAddress, (1n << 256n) - 1n)).wait();
+              await (await intake.getFunction("deposit")(f.sagaId, deposit)).wait();
+              state.inFlight = { ...f, funded: true };
+              persist();
+            } catch (e) {
+              const msg = String(e);
+              if (/revert|already|duplicate/i.test(msg)) {
+                // the original deposit actually landed (only the confirmation was lost) — proceed
+                log(`giveaway: deposit for ${f.sagaId.slice(0, 10)}… already on-chain — proceeding`);
+                state.inFlight = { ...f, funded: true };
+                persist();
+              } else {
+                log(`giveaway: re-fund failed, will retry next tick: ${msg.slice(0, 140)}`);
+                return; // keep inFlight; the next tick retries the deposit
+              }
+            }
+          }
           log(`giveaway: resuming in-flight ${f.sagaId.slice(0, 10)}…`);
-          await settle(f.sagaId, f.winner, f.tokens, f.handle);
+          await settle(f.sagaId, f.winner, f.tokens, f.handle, f.proof);
         }
         if (Date.now() - state.lastRunAt < cfg.intervalMs) return; // not due yet
 
@@ -341,11 +465,16 @@ export function giveawayEngine(cfg: GiveawayConfig): {
           log(`giveaway: no eligible holders this hour (floor ${floorLabel}) — skipping`);
           return;
         }
-        const win = holders[randomInt(holders.length)]!;
+        // VERIFIABLE DRAW: winner = keccak256(blockHash | snapshotHash | round) mod N over the
+        // published snapshot — provable by anyone, choosable by no one.
+        const round = (state.round ?? 0) + 1;
+        state.round = round;
+        persist();
+        const { winner: win, proof } = await verifiableDraw(holders, round, floorLabel);
         const link = cfg.links.byWallet(win.addr);
         const handle = link && !link.hidden ? link.handle : undefined;
         const tokens = fmtWhole(Number(formatUnits(win.bal, 18)));
-        log(`giveaway: picked ${handle ? "@" + handle : short(win.addr)} from ${holders.length} holders over ${floorLabel} (winner holds ${tokens} $FLETCHER)`);
+        log(`giveaway: round ${round} picked ${handle ? "@" + handle : short(win.addr)} from ${holders.length} holders over ${floorLabel} (index ${proof.winnerIndex}, block ${proof.blockNumber})`);
 
         // Arm the saga to mint to the WINNER; refunds route to the giveaway wallet.
         const sagaId = genSagaId();
@@ -359,20 +488,33 @@ export function giveawayEngine(cfg: GiveawayConfig): {
           via: "giveaway",
           giftPayer: cfg.giveawaySigner.address as Hex,
         });
-        // Record in-flight BEFORE any money moves (crash-safe resume).
-        state.inFlight = { sagaId, winner: win.addr, tokens, handle, at: Date.now() };
+        // Record in-flight BEFORE any money moves (crash-safe resume) — funded=false + the exact
+        // deposit amount, so a crash between here and the deposit confirmation re-funds on resume.
+        state.inFlight = { sagaId, winner: win.addr, tokens, handle, at: Date.now(), depositUsdc: deposit.toString(), funded: false, proof };
         state.runTimes = [...(state.runTimes ?? []), Date.now()];
+        committed = true; // the drop is armed + recorded in-flight — resume handles it from here, don't roll back
         persist();
 
         // Fund it from the giveaway wallet (approve once, then deposit the exact amount).
         const allowance = (await usdg.getFunction("allowance")(cfg.giveawaySigner.address, cfg.intakeAddress)) as bigint;
         if (allowance < deposit) await (await usdg.getFunction("approve")(cfg.intakeAddress, (1n << 256n) - 1n)).wait();
         await (await intake.getFunction("deposit")(sagaId, deposit)).wait();
+        state.inFlight = { ...state.inFlight, funded: true };
+        persist();
         log(`giveaway: funded saga ${sagaId.slice(0, 10)}… (${formatUnits(deposit, 6)} USDG) — waiting on the rip`);
 
-        await settle(sagaId, win.addr, tokens, handle);
+        await settle(sagaId, win.addr, tokens, handle, proof);
       } catch (e) {
-        log(`giveaway: tick error (will retry next interval): ${String(e).slice(0, 180)}`);
+        log(`giveaway: tick error: ${String(e).slice(0, 180)}`);
+        if (!committed) {
+          // Pre-commit failure (the draw or arming, before any money moved). Do NOT burn the whole
+          // interval: roll the clock and round back so the next 45s tick retries, instead of resetting
+          // the countdown to a full cycle with no drop.
+          state.lastRunAt = beforeLastRunAt;
+          state.round = beforeRound;
+          persist();
+          log("giveaway: rolled back — retrying next tick (no interval consumed)");
+        }
       } finally {
         busy = false;
       }
