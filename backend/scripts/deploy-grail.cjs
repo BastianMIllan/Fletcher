@@ -1,10 +1,14 @@
-// SCALPERS Grail Break deploy + wiring (additive — does NOT touch the core stack).
+// FLETCHER Grail Break deploy + wiring (additive — does NOT touch the core stack).
 //
-//   Local dry run:   npx hardhat run scripts/deploy-grail.cjs
-//   Base mainnet:    MIRROR_ADDR=0x... [SCALPERS_TOKEN=0x...] \
-//                    VRF_COORDINATOR=0xd5D517aBE5cF79B7e95eC98dB0f0277788aFF634 \
-//                    VRF_KEY_HASH=0x... VRF_SUB_ID=... \
-//                    npx hardhat run scripts/deploy-grail.cjs --network base
+//   Local dry run:      npx hardhat run scripts/deploy-grail.cjs
+//   Robinhood mainnet:  MIRROR_ADDR=0x95f0... FLETCHER_TOKEN=0x5f18b02b8320ef1c5b7d7a5a8bad482a767f4716 \
+//                       GRAIL_KEEPER=1 GRAIL_KEEPER_ADDR=<worker address> \
+//                       npx hardhat run scripts/deploy-grail.cjs --network robinhood
+//
+//   ($FLETCHER is a verified AgentTokenV4 with a real burnFrom, so the burn game works as-is.
+//    Robinhood Chain has no Chainlink VRF, so GRAIL_KEEPER=1 uses commit-reveal keeper randomness;
+//    the grail keeper worker arms the commitment on first boot. Swap to a real VRF later via
+//    game.setProvider once one is available on the chain.)
 //
 // Pieces (in deploy order):
 //   SCALPERSToken — deployed fresh iff SCALPERS_TOKEN is not given (fixed supply to
@@ -50,8 +54,9 @@ async function main() {
     log("MirrorCard (given)", mirrorAddr);
   }
 
-  // $SCALPERS: an existing token (must support burnFrom) or a fresh fixed-supply one.
-  let tokenAddr = process.env.SCALPERS_TOKEN;
+  // The burn token: an existing token that supports burnFrom (FLETCHER on Robinhood Chain — verified
+  // AgentTokenV4 with real burn/burnFrom) or a fresh fixed-supply one for local runs.
+  let tokenAddr = process.env.FLETCHER_TOKEN || process.env.SCALPERS_TOKEN;
   if (!tokenAddr) {
     const supply = ethers.parseEther(process.env.SCALPERS_SUPPLY || "1000000000"); // 1B default
     const distributor = process.env.TOKEN_DISTRIBUTOR || treasury;
@@ -76,9 +81,25 @@ async function main() {
   const gameAddr = await game.getAddress();
   log("GrailBreak", gameAddr);
 
-  // Randomness: real Chainlink VRF v2.5 when configured, mock otherwise (local only).
+  // Randomness backend, in priority order:
+  //   GRAIL_KEEPER=1  -> KeeperRandomnessProvider (commit-reveal + future block hash). Use on chains
+  //                      without Chainlink VRF, e.g. Robinhood Chain. The grail keeper worker arms the
+  //                      commitment on first boot, so we deploy with an empty (zero) commitment.
+  //   VRF_* set       -> ChainlinkVrfProvider (production VRF where available).
+  //   else            -> MockRandomnessProvider (local dry runs only).
+  const isLocal = network.name === "hardhat" || network.name === "localhost";
   let providerAddr;
-  if (process.env.VRF_COORDINATOR && process.env.VRF_KEY_HASH && process.env.VRF_SUB_ID) {
+  if (process.env.GRAIL_KEEPER === "1") {
+    const keeperAddr = process.env.GRAIL_KEEPER_ADDR || treasury; // the worker that delivers reveals
+    const Keeper = await ethers.getContractFactory("KeeperRandomnessProvider");
+    const kp = await Keeper.deploy(owner, keeperAddr, ethers.ZeroHash, ov());
+    await kp.waitForDeployment();
+    providerAddr = await kp.getAddress();
+    await (await kp.setConsumer(gameAddr, ov())).wait();
+    log("KeeperRandomnessProvider", providerAddr);
+    log("  keeper (fulfills)", keeperAddr);
+    console.log("  NOTE: the grail keeper worker arms the commitment on first boot (setCommitment).");
+  } else if (process.env.VRF_COORDINATOR && process.env.VRF_KEY_HASH && process.env.VRF_SUB_ID) {
     const Vrf = await ethers.getContractFactory("ChainlinkVrfProvider");
     const vrf = await Vrf.deploy(owner, process.env.VRF_COORDINATOR, process.env.VRF_KEY_HASH, BigInt(process.env.VRF_SUB_ID), ov());
     await vrf.waitForDeployment();
@@ -87,7 +108,7 @@ async function main() {
     log("ChainlinkVrfProvider", providerAddr);
     console.log("  NOTE: add this provider as a consumer on the VRF subscription (vrf.chain.link).");
   } else {
-    if (network.name === "base") throw new Error("refusing to deploy MockRandomnessProvider to Base mainnet — set VRF_* env");
+    if (!isLocal) throw new Error(`refusing to deploy MockRandomnessProvider to ${network.name} — set GRAIL_KEEPER=1 (or VRF_* env)`);
     const Mock = await ethers.getContractFactory("MockRandomnessProvider");
     const mock = await Mock.deploy(ov());
     await mock.waitForDeployment();
@@ -113,9 +134,11 @@ async function main() {
   console.log("\nEnv for the worker + frontend:");
   console.log(`  GRAIL_GAME_ADDR=${gameAddr}`);
   console.log(`  GRAIL_VAULT_ADDR=${vaultAddr}`);
-  console.log(`  SCALPERS_TOKEN=${tokenAddr}`);
+  console.log(`  GRAIL_PROVIDER_ADDR=${providerAddr}`);
+  console.log(`  FLETCHER_TOKEN=${tokenAddr}`);
+  if (process.env.GRAIL_KEEPER === "1") console.log("  GRAIL_KEEPER_ENABLED=1   (arms + runs the keeper worker)");
   console.log(`  NEXT_PUBLIC_GRAIL_ADDRESS=${gameAddr}`);
-  console.log(`  NEXT_PUBLIC_SCALPERS_TOKEN=${tokenAddr}`);
+  console.log(`  NEXT_PUBLIC_FLETCHER_TOKEN=${tokenAddr}`);
 }
 
 main().catch((e) => {

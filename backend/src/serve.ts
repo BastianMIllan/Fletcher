@@ -18,6 +18,7 @@ import { startServer } from "./server";
 import { giveawayEngine } from "./giveaway";
 import type { XCreds } from "./xbot";
 import { grailReader } from "./grail";
+import { grailKeeper } from "./grail-keeper";
 import { hyperReader, hyperFulfiller } from "./hyperpack";
 import { slabzReader, slabzKeeper } from "./slabz";
 import { xLinkStore, xBot } from "./xbot";
@@ -181,9 +182,24 @@ async function main(): Promise<void> {
   }
   // Grail Break read model — pure on-chain reads, only when the game is deployed.
   const grail = process.env.GRAIL_GAME_ADDR
-    ? grailReader(provider, env("GRAIL_GAME_ADDR"), process.env.SCALPERS_TOKEN)
+    ? grailReader(provider, env("GRAIL_GAME_ADDR"), process.env.FLETCHER_TOKEN || process.env.SCALPERS_TOKEN)
     : undefined;
   if (grail) log(`Grail Break reader: ${process.env.GRAIL_GAME_ADDR}`);
+
+  // Grail keeper — delivers commit-reveal randomness for KeeperRandomnessProvider (Robinhood Chain has
+  // no Chainlink VRF). Off unless GRAIL_KEEPER_ENABLED=1 + GRAIL_PROVIDER_ADDR set. Arms the on-chain
+  // commitment on first boot, then fulfills each hit's randomness request from its hash chain.
+  const grailKeep =
+    process.env.GRAIL_KEEPER_ENABLED === "1" && process.env.GRAIL_PROVIDER_ADDR
+      ? grailKeeper({
+          providerAddress: env("GRAIL_PROVIDER_ADDR"),
+          signer,
+          dataDir,
+          chainLen: Number(process.env.GRAIL_CHAIN_LEN || 5000),
+          log,
+        })
+      : undefined;
+  if (grailKeep) log(`Grail keeper: live (provider ${process.env.GRAIL_PROVIDER_ADDR})`);
 
   // HYPER PACK — reader (GET /hyperpack) + the win fulfiller (maintenance tick), only when
   // the game is deployed. The fulfiller turns on-chain wins into real pack rips: it needs the
@@ -331,6 +347,7 @@ async function main(): Promise<void> {
       slabzKeep?.tick() ?? Promise.resolve(), // SLABZ: retry stuck randomness requests
       bot?.tick() ?? Promise.resolve(), // X BOT: poll mentions + settle tweet-rips
       giveaway?.tick() ?? Promise.resolve(), // HOLDER GIVEAWAY: hourly pick + rip + tweet
+      grailKeep?.tick() ?? Promise.resolve(), // GRAIL KEEPER: deliver commit-reveal randomness for hits
     ]).then((rs) => {
       for (const r of rs) if (r.status === "rejected") log(`maintenance tick: ${String(r.reason).slice(0, 120)}`);
       // Advance the deposit catch-up cursor to a few blocks behind the chain head. The live watcher
