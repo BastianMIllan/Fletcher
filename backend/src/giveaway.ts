@@ -411,6 +411,41 @@ export function giveawayEngine(cfg: GiveawayConfig): {
     return n > 0 ? n : 25; // pokemon_25 -> 25
   }
 
+  // Base58 (Solana alphabet) — for one-off throwaway probe addresses (a reservation that is never signed).
+  const B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+  function throwawaySolAddr(): string {
+    const b = new Uint8Array(32);
+    globalThis.crypto.getRandomValues(b);
+    let n = 0n;
+    for (const byte of b) n = (n << 8n) + BigInt(byte);
+    let s = "";
+    while (n > 0n) { s = B58_ALPHABET[Number(n % 58n)] + s; n /= 58n; }
+    for (const byte of b) { if (byte === 0) s = "1" + s; else break; }
+    return s || "1";
+  }
+
+  /** Probe CC (throwaway address, never signed) to see if the machine will fill in the given turbo
+   *  mode — mirrors the frontend /api/available gate. Pokemon/onepiece machines 500 "Machine is empty"
+   *  to a turbo-OFF buy when they're low on Commons; turbo-ON always fills by auto-selling a Common for
+   *  cash. Returns true if the mode is fillable. Fails OPEN on a network hiccup (let the real buy +
+   *  auto-refund be the backstop) but fails CLOSED on an explicit empty/low/off refusal. */
+  async function machineFillable(turbo: boolean): Promise<boolean> {
+    try {
+      const r = await fetch(`${cfg.ccGachaUrl}/api/generatePack`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ playerAddress: throwawaySolAddr(), packType: cfg.machineSlug, turbo, slug: "cc", token: "USDC" }),
+      });
+      if (r.ok) return true;
+      const body = (await r.json().catch(() => ({}))) as { details?: string; error?: string };
+      const msg = `${body.details ?? ""} ${body.error ?? ""}`.toLowerCase();
+      if (/too many pending/.test(msg)) return true; // probe-account saturation, NOT a stock signal
+      return false; // empty / low / off / any explicit refusal in this mode
+    } catch {
+      return true; // network blip probing CC — don't block; the real buy + auto-refund is the backstop
+    }
+  }
+
   /** Post the giveaway tweet with the card composite. Never throws (a tweet must never strand funds). */
   async function tweetGiveaway(rec: GiveawayRecord): Promise<string | null> {
     try {
@@ -579,6 +614,28 @@ export function giveawayEngine(cfg: GiveawayConfig): {
           return;
         }
 
+        // TURBO DECISION — pokemon/onepiece machines 500 "Machine is empty" to a non-turbo buy when
+        // they run low on Commons (a known CC quirk), which was refunding every drop for hours. Probe
+        // CC first: use a plain (non-turbo) rip when the machine is stocked so the winner gets a real
+        // card of ANY rarity; escalate to turbo (a Common auto-sells for cash) only when non-turbo would
+        // fail, so a low machine still LANDS as card-or-cash instead of a dead refund. If even turbo
+        // can't fill, the machine is genuinely down — roll the interval back and retry next tick rather
+        // than burning 2h on a guaranteed refund. GIVEAWAY_FORCE_TURBO=1 pins turbo on.
+        let useTurbo = process.env.GIVEAWAY_FORCE_TURBO === "1";
+        if (!useTurbo) {
+          if (await machineFillable(false)) {
+            useTurbo = false;
+          } else if (await machineFillable(true)) {
+            useTurbo = true;
+            log(`giveaway: ${cfg.machineSlug} low on non-turbo stock — using turbo so the drop lands (a Common pays out as cash)`);
+          } else {
+            state.lastRunAt = prevLastRunAt;
+            persist();
+            log(`giveaway: ${cfg.machineSlug} down at CC in both modes — skipping without consuming the interval (will retry next tick)`);
+            return;
+          }
+        }
+
         // Eligibility floor: a live USD value (default $50) unless an absolute token count is pinned.
         // Price only decides WHO qualifies; the spend is one pack capped by the wallet, so a price
         // swing can never change how much money leaves.
@@ -629,6 +686,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
           vaultRecipient: cfg.vaultRecipient,
           via: "giveaway",
           giftPayer: cfg.giveawaySigner.address as Hex,
+          turbo: useTurbo,
         });
         // Record in-flight BEFORE any money moves (crash-safe resume) — funded=false + the exact
         // deposit amount, so a crash between here and the deposit confirmation re-funds on resume.
