@@ -32,7 +32,9 @@ const INTAKE_DEPOSIT_ABI = [
  *    winnerIndex = keccak256( blockHash | snapshotHash | round ) mod eligible
  *  where snapshotHash = keccak256 of the canonical eligible-holder list (sorted by address,
  *  "addr:balanceWei" joined with ";"), published at GET /giveaways/snapshot/<round>. Anyone can
- *  recompute the whole draw from the snapshot + a public Robinhood block hash we cannot control. */
+ *  recompute the whole draw from the snapshot + a public Robinhood block hash. Every draw is
+ *  AUDITABLE (a pure function of published, numbered inputs — a discarded round leaves a visible
+ *  gap); full grind-proofness would need commit-to-future-block or VRF, a deliberate later step. */
 export type GiveawayProof = {
   round: number;
   blockNumber: number;
@@ -205,7 +207,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
     const sorted = holders.slice().sort((x, y) => (x.addr.toLowerCase() < y.addr.toLowerCase() ? -1 : 1));
     const canonical = sorted.map((h) => `${h.addr.toLowerCase()}:${h.bal.toString()}`).join(";");
     const snapshotHash = keccak256(toUtf8Bytes(canonical));
-    // public entropy: a finalized Robinhood block hash (we cannot influence or predict it); if the
+    // public entropy: a finalized Robinhood block hash (independently checkable on the explorer); if the
     // node doesn't support the "finalized" tag, use latest-10 for reorg safety
     const provider = cfg.giveawaySigner.provider!;
     let blk = await provider.getBlock("finalized").catch(() => null);
@@ -487,7 +489,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
           return;
         }
         // VERIFIABLE DRAW: winner = keccak256(blockHash | snapshotHash | round) mod N over the
-        // published snapshot — provable by anyone, choosable by no one.
+        // published snapshot — publicly auditable end to end.
         const round = (state.round ?? 0) + 1;
         state.round = round;
         persist();

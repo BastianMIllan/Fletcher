@@ -314,7 +314,14 @@ async function main(): Promise<void> {
       links: xlinks,
       siteUrl: process.env.SITE_URL || "https://fletcher.cards",
       dataDir,
-      exclude: new Set([(process.env.TREASURY || signer.address).toLowerCase(), giveawaySigner.address.toLowerCase(), "0x0000000000000000000000000000000000000000"]),
+      exclude: new Set([
+        (process.env.TREASURY || signer.address).toLowerCase(),
+        giveawaySigner.address.toLowerCase(),
+        "0x0000000000000000000000000000000000000000",
+        // the FLETCHER LP pair — belt-and-braces on top of the is_contract check, so the pool's
+        // giant balance can never enter the draw even if the holders API changes shape
+        (process.env.GIVEAWAY_DEX_PAIR || "0x3859304dB902E3cc529e4418FE200A22B8De027B").toLowerCase(),
+      ]),
       log,
     });
     const floorDesc = process.env.GIVEAWAY_MIN_TOKENS ? `${process.env.GIVEAWAY_MIN_TOKENS} $FLETCHER (pinned)` : `$${Number(process.env.GIVEAWAY_MIN_USD || 50)} of $FLETCHER (live-priced)`;

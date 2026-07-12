@@ -47,6 +47,8 @@ export type GiveawayProvider = {
   status?: () => { enabled: boolean; intervalMs: number; nextDropAt: number };
   triggerNow?: () => void;
   reschedule?: () => void;
+  /** published holder snapshot for one draw round — GET /giveaways/snapshot/<round> */
+  snapshot?: (round: number) => unknown | null;
 };
 
 const startedAt = Date.now();
@@ -146,6 +148,15 @@ export async function route(
       body: { giveaways: giveaway?.list() ?? [], nextDropAt: st?.nextDropAt ?? null, intervalMs: st?.intervalMs ?? 3_600_000, enabled: st?.enabled ?? false },
       headers: { "cache-control": "no-store" },
     };
+  }
+  if (method === "GET" && path.startsWith("/giveaways/snapshot/")) {
+    // The published holder snapshot for one flywheel round — everything needed to independently
+    // recompute the draw: winnerIndex = keccak256(blockHash | snapshotHash | round) mod holders.
+    const round = Number(path.slice("/giveaways/snapshot/".length));
+    const snap = giveaway?.snapshot?.(round) ?? null;
+    // 404s must NOT cache (the 200 is immutable) — a round can 404 briefly, then exist forever
+    if (!snap) return { status: 404, body: { error: "no snapshot for that round" }, headers: { "cache-control": "no-store" } };
+    return { status: 200, body: snap as Record<string, unknown>, headers: { "cache-control": "public, max-age=31536000, immutable" } };
   }
   if (method === "POST" && path === "/admin/giveaway-now") {
     // OPERATOR: fire the next flywheel drop immediately (skips the hourly wait). Token-gated; every
