@@ -123,9 +123,10 @@ export default function FlywheelModal({ onClose }: { onClose: () => void }) {
   }, []);
 
   if (!host) return null;
-  const mm = String(Math.floor(rem / 60000)).padStart(2, "0");
-  const ss = String(Math.floor((rem % 60000) / 1000)).padStart(2, "0");
-  const digits = `${mm}${ss}`;
+  const totalSec = Math.max(0, Math.floor(rem / 1000));
+  const hh = String(Math.floor(totalSec / 3600)).padStart(2, "0");
+  const mm = String(Math.floor((totalSec % 3600) / 60)).padStart(2, "0");
+  const ss = String(totalSec % 60).padStart(2, "0");
   // Cadence copy derived from the worker's interval, so it always matches GIVEAWAY_INTERVAL_MS.
   const cadenceHrs = Math.max(1, Math.round((intervalMs ?? 7_200_000) / 3_600_000));
   const cadence = cadenceHrs === 1 ? "every hour" : `every ${cadenceHrs} hours`;
@@ -224,13 +225,17 @@ export default function FlywheelModal({ onClose }: { onClose: () => void }) {
               <span style={{ fontSize: 10, fontWeight: 800, letterSpacing: 3, textTransform: "uppercase", color: "rgba(154,255,0,0.85)" }}>Next Drop</span>
             </div>
             <div style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 2 }}>
-              <SevenSeg ch={digits[0]} />
-              <SevenSeg ch={digits[1]} />
+              <SevenSeg ch={hh[0]} />
+              <SevenSeg ch={hh[1]} />
               <Colon />
-              <SevenSeg ch={digits[2]} />
-              <SevenSeg ch={digits[3]} />
+              <SevenSeg ch={mm[0]} />
+              <SevenSeg ch={mm[1]} />
+              <Colon />
+              <SevenSeg ch={ss[0]} />
+              <SevenSeg ch={ss[1]} />
             </div>
-            <div style={{ display: "flex", justifyContent: "center", gap: 44, marginTop: 6, fontSize: 9, letterSpacing: 2, color: "rgba(154,255,0,0.45)", textTransform: "uppercase" }}>
+            <div style={{ display: "flex", justifyContent: "center", gap: 52, marginTop: 6, fontSize: 9, letterSpacing: 2, color: "rgba(154,255,0,0.45)", textTransform: "uppercase" }}>
+              <span>Hr</span>
               <span>Min</span>
               <span>Sec</span>
             </div>
