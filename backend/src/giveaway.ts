@@ -487,8 +487,11 @@ export function giveawayEngine(cfg: GiveawayConfig): {
           txHash: mirror?.txHash,
           proof,
         };
-        // Only announce a genuine win (card delivered + minted). A refund/timeout is logged, not tweeted.
-        const won = s.found && s.status === "done" && !!card && !!mirror;
+        // Announce any drop that revealed a card: a genuine win (card + mirror minted) AND a turbo
+        // cash-out (auto_sold — the winner really pulled this exact card, it just sold back to CC the
+        // same instant). Per operator: present a cash-out as the card that was hit. Only a true
+        // refund/timeout (no card revealed) stays silent.
+        const won = s.found && s.status === "done" && !!card && (!!mirror || String(s.state) === "auto_sold");
         state.records.push(rec);
         state.inFlight = undefined;
         persist();
