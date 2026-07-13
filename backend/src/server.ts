@@ -53,6 +53,14 @@ export type GiveawayProvider = {
   preview?: () => Promise<{ source: string; floorLabel: string; floorTokens: string; count: number; sample: { addr: string; tokens: string }[] }>;
 };
 
+/** ACP (Virtuals Agent Commerce Protocol) rip fulfillment. The seller service (a separate ESM process
+ *  running acp-node-v2) calls these to turn a funded ACP job into a real pack rip. Token-gated by
+ *  ACP_FULFILL_TOKEN — served at POST /acp/fulfill (arm+fund) and POST /acp/status (poll to terminal). */
+export type AcpProvider = {
+  startFulfill: (input: { jobId: string; recipient: `0x${string}`; machineSlug: string; turbo?: boolean }) => Promise<{ sagaId: string; started: boolean; error?: string }>;
+  statusFulfill: (jobId: string) => Promise<{ ok: boolean; terminal: boolean; state: string; sagaId: string; card?: unknown; mirror?: unknown; autoSoldUsd?: number; error?: string }>;
+};
+
 const startedAt = Date.now();
 
 /** Pure router — testable without binding a port. */
@@ -66,7 +74,8 @@ export async function route(
   hyper?: HyperProvider,
   slabz?: SlabzProvider,
   xlinks?: XLinkStore,
-  giveaway?: GiveawayProvider
+  giveaway?: GiveawayProvider,
+  acp?: AcpProvider
 ): Promise<RouteResult> {
   // Indexers/wallets often probe with HEAD before GET (notably for /meta tokenURIs); a 404 on
   // HEAD makes them mark the URI dead. Node strips the body for HEAD responses automatically.
@@ -192,6 +201,37 @@ export async function route(
     try {
       const p = await giveaway.preview();
       return { status: 200, body: p as unknown as Record<string, unknown> };
+    } catch (e) {
+      return { status: 500, body: { error: String((e as { message?: string })?.message ?? e).slice(0, 200) } };
+    }
+  }
+  if (method === "POST" && path === "/acp/fulfill") {
+    // ACP seller service -> arm + fund a rip for a FUNDED ACP job. Token-gated (ACP_FULFILL_TOKEN).
+    // Idempotent (sagaId is derived from jobId); returns fast, then poll /acp/status.
+    const b = (body ?? {}) as { token?: string; jobId?: string; recipient?: string; machineSlug?: string; turbo?: boolean };
+    const expected = process.env.ACP_FULFILL_TOKEN;
+    if (!expected || b.token !== expected) return { status: 401, body: { error: "unauthorized" } };
+    if (!acp) return { status: 400, body: { error: "acp not configured" } };
+    if (!b.jobId || !/^0x[0-9a-fA-F]{40}$/.test(String(b.recipient)) || !b.machineSlug) {
+      return { status: 400, body: { error: "need jobId, recipient (0x address), machineSlug" } };
+    }
+    try {
+      const r = await acp.startFulfill({ jobId: b.jobId, recipient: b.recipient as `0x${string}`, machineSlug: b.machineSlug, turbo: b.turbo });
+      return { status: r.started ? 200 : 400, body: r as unknown as Record<string, unknown> };
+    } catch (e) {
+      return { status: 500, body: { error: String((e as { message?: string })?.message ?? e).slice(0, 200) } };
+    }
+  }
+  if (method === "POST" && path === "/acp/status") {
+    // ACP seller service -> poll a rip to terminal, then submit (ok) or reject the ACP job. Token-gated.
+    const b = (body ?? {}) as { token?: string; jobId?: string };
+    const expected = process.env.ACP_FULFILL_TOKEN;
+    if (!expected || b.token !== expected) return { status: 401, body: { error: "unauthorized" } };
+    if (!acp) return { status: 400, body: { error: "acp not configured" } };
+    if (!b.jobId) return { status: 400, body: { error: "need jobId" } };
+    try {
+      const r = await acp.statusFulfill(b.jobId);
+      return { status: 200, body: r as unknown as Record<string, unknown> };
     } catch (e) {
       return { status: 500, body: { error: String((e as { message?: string })?.message ?? e).slice(0, 200) } };
     }
@@ -598,7 +638,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   return JSON.parse(raw);
 }
 
-export function createHandler(worker: Worker, log: (m: string) => void = () => {}, offers?: OffersProvider, grail?: GrailProvider, hyper?: HyperProvider, slabz?: SlabzProvider, xlinks?: XLinkStore, giveaway?: GiveawayProvider) {
+export function createHandler(worker: Worker, log: (m: string) => void = () => {}, offers?: OffersProvider, grail?: GrailProvider, hyper?: HyperProvider, slabz?: SlabzProvider, xlinks?: XLinkStore, giveaway?: GiveawayProvider, acp?: AcpProvider) {
   // CORS: a request Origin is allowed if it's in the explicit CORS_ORIGIN list ("*" or a
   // comma-separated list) OR it matches a built-in pattern — any FLETCHER domain/subdomain,
   // any *.onrender.com preview, or localhost. This means NEW custom domains "just work" with
@@ -630,7 +670,7 @@ export function createHandler(worker: Worker, log: (m: string) => void = () => {
       let result: RouteResult;
       try {
         const body = await readJsonBody(req);
-        result = await route(worker, req.method ?? "GET", path, body, offers, grail, hyper, slabz, xlinks, giveaway);
+        result = await route(worker, req.method ?? "GET", path, body, offers, grail, hyper, slabz, xlinks, giveaway, acp);
       } catch (e) {
         log(`request error ${req.method} ${path}: ${String(e)}`);
         result = { status: e instanceof SyntaxError ? 400 : 500, body: { error: String(e) } };
@@ -679,6 +719,8 @@ export type ServeOpts = {
   xlinks?: XLinkStore;
   /** Holder-giveaway history — served at GET /giveaways. */
   giveaway?: GiveawayProvider;
+  /** ACP (Virtuals) rip fulfillment — POST /acp/fulfill + /acp/status (token-gated). */
+  acp?: AcpProvider;
   tickMs?: number;
   fromBlock?: number;
   log?: (m: string) => void;
@@ -692,7 +734,7 @@ export async function startServer(opts: ServeOpts): Promise<{ server: Server; st
   // legitimately block for minutes (e.g. waiting on a bridge fill). If that ran before listen(),
   // the host never bound its port and Render's port scan killed the deploy (seen live 2026-07-11).
   // Handlers only read stores, so serving during resume is safe.
-  const server = createServer(createHandler(opts.worker, log, opts.offers, opts.grail, opts.hyper, opts.slabz, opts.xlinks, opts.giveaway));
+  const server = createServer(createHandler(opts.worker, log, opts.offers, opts.grail, opts.hyper, opts.slabz, opts.xlinks, opts.giveaway, opts.acp));
   await new Promise<void>((resolve) => server.listen(opts.port, resolve));
   log(`worker host listening on :${opts.port}`);
   await opts.worker.start(opts.fromBlock ?? 0);

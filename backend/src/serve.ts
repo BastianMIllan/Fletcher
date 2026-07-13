@@ -16,6 +16,7 @@ import { JsonRpcProvider, Wallet, parseUnits } from "ethers";
 import { Worker } from "./worker";
 import { startServer } from "./server";
 import { giveawayEngine } from "./giveaway";
+import { acpRip } from "./acp-rip";
 import type { XCreds } from "./xbot";
 import { grailReader } from "./grail";
 import { grailKeeper } from "./grail-keeper";
@@ -344,9 +345,29 @@ async function main(): Promise<void> {
     return e;
   })();
 
+  // ACP (Virtuals Agent Commerce Protocol) rip fulfillment. The separate ESM seller service calls
+  // POST /acp/fulfill on a funded job; this fronts the pack cost from a budget-isolated provider
+  // wallet (its USDG balance is the spend cap) and rips to the buyer. Gated by ACP_ENABLED=1 +
+  // ACP_PROVIDER_KEY; reimbursed when the ACP escrow releases.
+  const acp = (() => {
+    if (process.env.ACP_ENABLED !== "1" || !process.env.ACP_PROVIDER_KEY) return undefined;
+    const providerSigner = new Wallet(env("ACP_PROVIDER_KEY"), provider);
+    const e = acpRip({
+      worker,
+      providerSigner,
+      intakeAddress: env("INTAKE_ADDR"),
+      usdcAddress: env("USDC"),
+      vaultRecipient: env("VAULT_ADDRESS"),
+      ccGachaUrl: process.env.CC_GACHA || "https://gacha.collectorcrypt.com",
+      log,
+    });
+    log(`ACP: rip fulfillment armed (provider wallet ${providerSigner.address})`);
+    return e;
+  })();
+
   // NOTE: the background TreasuryManager (rebalance + settlement cranks) slots in via
   // startServer({ manager }) once its sources are fully wired. The host runs RIP/SELL today.
-  await startServer({ worker, port: Number(process.env.PORT || "8080"), fromBlock, grail, hyper, slabz, xlinks, giveaway, log });
+  await startServer({ worker, port: Number(process.env.PORT || "8080"), fromBlock, grail, hyper, slabz, xlinks, giveaway, acp, log });
   writeCursor(chainHead); // boot catch-up is complete through chainHead — record it so a crash now doesn't re-replay from scratch
   log("SCALPERS worker host up");
 
