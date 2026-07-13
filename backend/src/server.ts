@@ -475,6 +475,22 @@ export async function route(
       return { status: 503, body: { error: "metadata temporarily unavailable" }, headers: { "retry-after": "120", "cache-control": "no-store" } };
     }
   }
+  if (method === "GET" && path.startsWith("/card/")) {
+    // Full CC card metadata by Solana mint — the real back + attributes (grade/set/year). The Card
+    // Details modal hydrates thin feeds (giveaway wins, recent pulls) from this. Public + cacheable
+    // (immutable post-mint).
+    const mint = decodeURIComponent(path.slice("/card/".length));
+    if (!/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(mint)) return { status: 400, body: { error: "invalid mint" } };
+    try {
+      const card = await worker.cardByMint(mint);
+      return card
+        ? { status: 200, body: card, headers: { "cache-control": "public, max-age=86400", "access-control-allow-origin": "*" } }
+        : { status: 404, body: { error: "unknown mint" }, headers: { "cache-control": "no-store" } };
+    } catch {
+      // RPC unset/blip — 503 so the client retries or falls back to name-parse rather than caching empty.
+      return { status: 503, body: { error: "card metadata temporarily unavailable" }, headers: { "retry-after": "120", "cache-control": "no-store" } };
+    }
+  }
   if (method === "GET" && path.startsWith("/rips/")) {
     // A user's terminal rips + sells — the durable inventory + activity source.
     const user = decodeURIComponent(path.slice("/rips/".length));

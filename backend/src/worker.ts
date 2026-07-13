@@ -247,6 +247,7 @@ export class Worker {
   /** Memoized on-chain card lookups for openings whose stored record is incomplete (legacy
    *  turbo rows saved placeholder names and no art before parseWon landed). */
   private readonly openingMetaCache = new Map<string, { name?: string; image?: string; back?: string; rarity?: string }>();
+  private readonly cardByMintCache = new Map<string, { name?: string; image?: string; back?: string; valueUsd: number; grade?: string; year?: string; attrs: Record<string, string> }>();
 
   /** Saga ids the auto-heal sweep has already acted on this process — one attempt per saga per
    *  worker lifetime, so a genuinely-stuck saga (alerted) doesn't re-fire every 45s tick. A
@@ -1368,6 +1369,36 @@ export class Worker {
     } catch {
       return { name: onChainName };
     }
+  }
+
+  /** Full CC card metadata by Solana mint — the REAL back (files[1]) + the full attribute set
+   *  (grade, set, year, …). The thin feeds (giveaway wins, recent pulls) only carry name/image/value,
+   *  so the Card Details modal hydrates from this by mint. Metadata is immutable post-mint -> memoized;
+   *  a miss (RPC unset/blip -> no attributes) is NOT cached so it retries. Returns null on a miss. */
+  async cardByMint(mint: string): Promise<{ name?: string; image?: string; back?: string; valueUsd: number; grade?: string; year?: string; attrs: Record<string, string> } | null> {
+    const cached = this.cardByMintCache.get(mint);
+    if (cached) return cached;
+    const meta = await this.solanaNftMeta(mint);
+    const attributes = Array.isArray(meta.attributes) ? meta.attributes : [];
+    if (attributes.length === 0) return null; // unresolved (no RPC / bad uri) — don't cache, let it retry
+    const attrs: Record<string, string> = {};
+    for (const a of attributes as { trait_type?: unknown; value?: unknown }[]) {
+      if (a && a.trait_type != null) attrs[String(a.trait_type)] = String(a.value);
+    }
+    const company = attrs["Grading Company"];
+    const gradeNum = attrs["GradeNum"];
+    const grade = (company && gradeNum ? `${company} ${gradeNum}` : attrs["The Grade"]) || undefined;
+    const out = {
+      name: meta.name,
+      image: meta.image,
+      back: meta.back,
+      valueUsd: meta.insuredUsd ?? (Number(attrs["Insured Value"]) || 0),
+      grade,
+      year: attrs["Year"] || undefined,
+      attrs,
+    };
+    this.cardByMintCache.set(mint, out);
+    return out;
   }
 
   /**
