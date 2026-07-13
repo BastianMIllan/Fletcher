@@ -1,0 +1,121 @@
+// LIVE OPENINGS -> TELEGRAM. Posts every completed pull (giveaways AND regular paid rips) to a
+// Telegram channel with the SAME card composite image the X bot uses + the opening data. Gated by
+// TELEGRAM_BOT_TOKEN + TELEGRAM_CHANNEL_ID; watches worker.recentOpenings() on the maintenance tick.
+//
+// Each opening posts exactly once (a persisted set of posted mints, crash-safe). On first enable it
+// PRIMES silently — marks the existing backlog as posted without dumping it into the channel — so only
+// new pulls from that point on get posted. No emojis (brand rule).
+
+import type { Worker } from "./worker";
+import { cardImageUrl, parseCardMeta } from "./xbot";
+
+export type TelegramConfig = {
+  worker: Worker;
+  botToken: string;
+  chatId: string; // @channelusername or a -100… numeric id
+  siteUrl: string; // renders the composite image (…/api/x/card-image)
+  dataDir: string;
+  minValueUsd?: number; // optional floor to keep the channel high-signal (0 = post everything; giveaways always post)
+  log: (m: string) => void;
+};
+
+const short = (a: string): string => (a && a.startsWith("0x") && a.length > 10 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a || "someone");
+const esc = (s: string): string => s.replace(/[<&>]/g, (c) => (c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&amp;"));
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+type State = { posted: string[]; primed: boolean };
+
+export function telegramFeed(cfg: TelegramConfig): { tick: () => Promise<void> } {
+  const log = cfg.log;
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const fs = require("node:fs") as typeof import("node:fs");
+  const statePath = `${cfg.dataDir}/telegram-posted.json`;
+  const posted = new Set<string>();
+  let primed = false;
+  try {
+    if (fs.existsSync(statePath)) {
+      const s = JSON.parse(fs.readFileSync(statePath, "utf8")) as State;
+      for (const m of s.posted ?? []) posted.add(m);
+      primed = !!s.primed;
+    }
+  } catch {
+    /* start fresh */
+  }
+  const persist = () => {
+    try {
+      const arr = [...posted].slice(-8000); // cap the set so the file can't grow forever
+      const tmp = `${statePath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ posted: arr, primed } satisfies State));
+      fs.renameSync(tmp, statePath);
+    } catch {
+      /* best-effort */
+    }
+  };
+
+  async function sendPhoto(photoUrl: string, caption: string): Promise<boolean> {
+    try {
+      const r = await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendPhoto`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ chat_id: cfg.chatId, photo: photoUrl, caption, parse_mode: "HTML" }),
+      });
+      if (r.ok) return true;
+      log(`telegram: sendPhoto ${r.status}: ${(await r.text().catch(() => "")).slice(0, 160)}`);
+      return false;
+    } catch (e) {
+      log(`telegram: sendPhoto error: ${String(e).slice(0, 140)}`);
+      return false;
+    }
+  }
+
+  let busy = false;
+  return {
+    async tick(): Promise<void> {
+      if (busy) return;
+      busy = true;
+      try {
+        const openings = await cfg.worker.recentOpenings(200);
+
+        // First enable ever: mark the existing backlog as posted WITHOUT posting it, so turning the
+        // feed on doesn't flood the channel. Persisted, so this happens once — not on every restart.
+        if (!primed) {
+          for (const o of openings) if (o.mint) posted.add(o.mint);
+          primed = true;
+          persist();
+          log(`telegram: primed — ${posted.size} existing openings marked; posting new pulls only`);
+          return;
+        }
+
+        // Newest first from recentOpenings; reverse so the channel reads oldest -> newest.
+        const fresh = openings.filter((o) => o.mint && !posted.has(o.mint)).reverse();
+        for (const o of fresh) {
+          const isGiveaway = o.via === "giveaway";
+          if (!isGiveaway && (cfg.minValueUsd ?? 0) > 0 && (o.valueUsd || 0) < (cfg.minValueUsd as number)) {
+            posted.add(o.mint); // below the floor — mark seen so we don't re-check it forever
+            continue;
+          }
+          const meta = parseCardMeta(o.name || "");
+          const img = cardImageUrl(cfg.siteUrl, { name: o.name, rarity: o.rarity, insuredUsd: o.valueUsd, image: o.image }, meta);
+          const source = isGiveaway ? "Giveaway" : o.packUsd ? `$${Math.round(o.packUsd)} pack` : "Pull";
+          const caption = [
+            `<b>${esc(o.name || "Graded card")}</b>`,
+            [meta.grade, o.valueUsd ? `$${Math.round(o.valueUsd)}` : null].filter(Boolean).join(" · "),
+            `${source}${o.turbo ? " · turbo" : ""} · ${short(o.who)}`,
+          ]
+            .filter(Boolean)
+            .join("\n");
+          const ok = await sendPhoto(img, caption);
+          if (ok) {
+            posted.add(o.mint);
+            persist();
+          }
+          await sleep(1200); // stay under Telegram's channel rate limit (~20/min)
+        }
+      } catch (e) {
+        log(`telegram: tick error (retry next interval): ${String(e).slice(0, 180)}`);
+      } finally {
+        busy = false;
+      }
+    },
+  };
+}

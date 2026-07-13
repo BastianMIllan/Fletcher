@@ -17,6 +17,7 @@ import { Worker } from "./worker";
 import { startServer } from "./server";
 import { giveawayEngine } from "./giveaway";
 import { acpRip } from "./acp-rip";
+import { telegramFeed } from "./telegram";
 import type { XCreds } from "./xbot";
 import { grailReader } from "./grail";
 import { grailKeeper } from "./grail-keeper";
@@ -365,6 +366,23 @@ async function main(): Promise<void> {
     return e;
   })();
 
+  // LIVE OPENINGS -> TELEGRAM: post every completed pull (giveaways + paid rips) to a channel with the
+  // same card composite the X bot uses + the data. Gated by TELEGRAM_BOT_TOKEN + TELEGRAM_CHANNEL_ID.
+  const telegram = (() => {
+    if (!process.env.TELEGRAM_BOT_TOKEN || !process.env.TELEGRAM_CHANNEL_ID) return undefined;
+    const e = telegramFeed({
+      worker,
+      botToken: env("TELEGRAM_BOT_TOKEN"),
+      chatId: env("TELEGRAM_CHANNEL_ID"),
+      siteUrl: process.env.SITE_URL || "https://fletcher.cards",
+      dataDir,
+      minValueUsd: Number(process.env.TELEGRAM_MIN_USD || 0),
+      log,
+    });
+    log(`TELEGRAM: openings feed armed (channel ${process.env.TELEGRAM_CHANNEL_ID})`);
+    return e;
+  })();
+
   // NOTE: the background TreasuryManager (rebalance + settlement cranks) slots in via
   // startServer({ manager }) once its sources are fully wired. The host runs RIP/SELL today.
   await startServer({ worker, port: Number(process.env.PORT || "8080"), fromBlock, grail, hyper, slabz, xlinks, giveaway, acp, log });
@@ -392,6 +410,7 @@ async function main(): Promise<void> {
       bot?.tick() ?? Promise.resolve(), // X BOT: poll mentions + settle tweet-rips
       giveaway?.tick() ?? Promise.resolve(), // HOLDER GIVEAWAY: hourly pick + rip + tweet
       grailKeep?.tick() ?? Promise.resolve(), // GRAIL KEEPER: deliver commit-reveal randomness for hits
+      telegram?.tick() ?? Promise.resolve(), // TELEGRAM: post new openings (giveaways + paid rips)
     ]).then((rs) => {
       for (const r of rs) if (r.status === "rejected") log(`maintenance tick: ${String(r.reason).slice(0, 120)}`);
       // Advance the deposit catch-up cursor to a few blocks behind the chain head. The live watcher
