@@ -92,8 +92,10 @@ export default function Card3D({ front, back }: { front: string; back?: string }
         bMesh.position.z = -depth / 2 - 0.002;
         group.add(bMesh);
       };
-      if (back) loader.load(PROXY(back), (bt) => !disposed && addBack(bt));
-      else addBack(frontTex);
+      // Real back image when CC provides one (files[1]); otherwise a branded FLETCHER card-back —
+      // NEVER the front texture again (that made the card look identical on both sides).
+      if (back) loader.load(PROXY(back), (bt) => !disposed && addBack(bt), undefined, () => !disposed && loader.load("/card-back.svg", (bt) => !disposed && addBack(bt)));
+      else loader.load("/card-back.svg", (bt) => !disposed && addBack(bt), undefined, () => !disposed && addBack(frontTex));
 
       camera.position.z = H * 2.4;
     });

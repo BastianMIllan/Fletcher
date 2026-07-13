@@ -55,7 +55,19 @@ function Section({ title, rows, open = false }: { title: string; rows: Row[]; op
   );
 }
 
-export default function CardModal({ card, onClose }: { card: PoolCard; onClose: () => void }) {
+export default function CardModal({
+  card,
+  onClose,
+  mirror,
+  holder,
+}: {
+  card: PoolCard;
+  onClose: () => void;
+  /** Robinhood-Chain mirror this card is held as (owned cards only) — drives the on-chain section. */
+  mirror?: { tokenId: string; txHash: string };
+  /** wallet currently holding the mirror (owned cards). */
+  holder?: string;
+}) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
@@ -88,11 +100,25 @@ export default function CardModal({ card, onClose }: { card: PoolCard; onClose: 
 
   const details: Row[] = (
     [
+      ["Set", a["Set"]],
+      ["Card Number", a["Card Number"] ?? a["Number"]],
+      ["Year", a["Year"]],
+      ["Language", a["Language"]],
       ["Type", a["Type"]],
       ["Category", a["Category"]],
-      ["Year", a["Year"]],
-      ["Token ID", card.tokenId ? shortId(card.tokenId, 5) : undefined],
-      ["Blockchain", "Solana"],
+      ["Serial #", a["Serial"]],
+    ] as [string, string | undefined][]
+  ).filter((r): r is Row => Boolean(r[1]));
+
+  // On-chain provenance — Robinhood Chain (where the holder actually owns it), NOT the underlying
+  // vault chain. Populated for owned cards that carry the mirror; empty (section hidden) otherwise.
+  const robinhoodTx = mirror?.txHash ? `https://robinhoodchain.blockscout.com/tx/${mirror.txHash}` : undefined;
+  const onchain: Row[] = (
+    [
+      ["Network", mirror ? "Robinhood Chain" : undefined],
+      ["Mirror token", mirror?.tokenId ? `#${mirror.tokenId}` : undefined],
+      ["Mint tx", mirror?.txHash ? shortId(mirror.txHash, 6) : undefined],
+      ["Holder", holder ? shortId(holder, 4) : undefined],
     ] as [string, string | undefined][]
   ).filter((r): r is Row => Boolean(r[1]));
 
@@ -126,23 +152,19 @@ export default function CardModal({ card, onClose }: { card: PoolCard; onClose: 
                   <UsdcLogo size={20} />
                   {money(card.valueUsd)}
                 </div>
-                {card.tokenId && <div className="cm-token">Token: {shortId(card.tokenId, 5)}</div>}
+                {mirror?.tokenId && <div className="cm-token">Robinhood mirror #{mirror.tokenId}</div>}
               </div>
-              {card.tokenId && (
-                <a
-                  className="cm-view"
-                  href={`https://solscan.io/token/${card.tokenId}`}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                >
-                  View on-chain ↗
+              {robinhoodTx && (
+                <a className="cm-view" href={robinhoodTx} target="_blank" rel="noopener noreferrer">
+                  View on Robinhood ↗
                 </a>
               )}
             </div>
 
             <Section title="Grading" rows={grading} open />
+            <Section title="Card" rows={details} />
             <Section title="Vault" rows={vault} />
-            <Section title="Details" rows={details} />
+            {onchain.length > 0 && <Section title="On-chain · Robinhood" rows={onchain} />}
 
             {card.description && <p className="cm-desc">{card.description}</p>}
           </div>
