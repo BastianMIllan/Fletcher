@@ -255,9 +255,9 @@ export class Worker {
   private readonly healAttempted = new Set<string>();
 
   async recentOpenings(limit = 500): Promise<
-    Array<{ mint: string; name: string; image?: string; back?: string; rarity?: string; valueUsd: number; who: string; at?: number; packUsd?: number; turbo?: boolean; via?: string }>
+    Array<{ mint: string; name: string; image?: string; back?: string; rarity?: string; valueUsd: number; who: string; at?: number; packUsd?: number; turbo?: boolean; via?: string; mirrorTx?: string }>
   > {
-    type OpeningRow = { mint: string; name: string; image?: string; back?: string; rarity?: string; valueUsd: number; who: string; at?: number; packUsd?: number; turbo?: boolean; via?: string };
+    type OpeningRow = { mint: string; name: string; image?: string; back?: string; rarity?: string; valueUsd: number; who: string; at?: number; packUsd?: number; turbo?: boolean; via?: string; mirrorTx?: string };
     const all = this.engines.ripStore.list?.() ?? [];
     const rows = all
       .filter((i) => (i.state === "completed" || i.state === "auto_sold") && i.ctx.card)
@@ -278,6 +278,9 @@ export class Worker {
           packUsd: i.ctx.machineSlug && paid > 0 ? paid : undefined,
           turbo: i.state === "auto_sold" || undefined,
           via: i.ctx.via, // "x" => opened via the X bot (the feed shows a badge)
+          // The Robinhood-chain mirror-mint tx — the on-chain receipt. Absent for auto_sold pulls
+          // (Commons that cashed out instantly never minted a mirror), so the caption drops the link.
+          mirrorTx: i.ctx.mirror?.txHash,
         };
       })
       // Drop rows without a real Solana mint (32-44 base58 chars) — leftover mock/harness

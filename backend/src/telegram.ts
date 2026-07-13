@@ -23,7 +23,25 @@ const short = (a: string): string => (a && a.startsWith("0x") && a.length > 10 ?
 const esc = (s: string): string => s.replace(/[<&>]/g, (c) => (c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&amp;"));
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-type State = { posted: string[]; primed: boolean; backfilledAt?: number };
+const ROBINHOOD_TX = "https://robinhoodchain.blockscout.com/tx/";
+
+// Reads like the giveaway tweet — a sentence, not a stat block. Giveaways get the flywheel framing +
+// CTA; paid rips state the buyer + pack + card. Both link the Robinhood mirror-mint tx when there is
+// one (auto_sold Commons have no mirror, so the on-chain line is simply dropped). No emojis (brand rule).
+type OpeningRow = { name?: string; valueUsd?: number; who?: string; packUsd?: number; via?: string; mirrorTx?: string };
+function buildCaption(o: OpeningRow): string {
+  const name = esc(o.name || "a graded card");
+  const value = o.valueUsd ? ` (market ~$${Math.round(o.valueUsd)})` : "";
+  const who = short(o.who || "");
+  const onchain = o.mirrorTx ? `\n\nOn-chain: <a href="${ROBINHOOD_TX}${o.mirrorTx}">${ROBINHOOD_TX}${o.mirrorTx}</a>` : "";
+  if (o.via === "giveaway") {
+    return `<b>Flywheel giveaway — $FLETCHER holders.</b>\n\n${who} just won a free rip: <b>${name}</b>${value}.${onchain}\n\nHold $FLETCHER, get picked. Next drop in 2h.`;
+  }
+  const pack = o.packUsd ? `a $${Math.round(o.packUsd)} pack` : "a pack";
+  return `${who} just ripped ${pack}: <b>${name}</b>${value}.${onchain}`;
+}
+
+type State = { posted: string[]; primed: boolean; backfilledAt?: number; backfillTag?: string };
 
 export function telegramFeed(cfg: TelegramConfig): { tick: () => Promise<void> } {
   const log = cfg.log;
@@ -33,12 +51,14 @@ export function telegramFeed(cfg: TelegramConfig): { tick: () => Promise<void> }
   const posted = new Set<string>();
   let primed = false;
   let backfilledAt: number | undefined;
+  let backfillTag: string | undefined;
   try {
     if (fs.existsSync(statePath)) {
       const s = JSON.parse(fs.readFileSync(statePath, "utf8")) as State;
       for (const m of s.posted ?? []) posted.add(m);
       primed = !!s.primed;
       backfilledAt = s.backfilledAt;
+      backfillTag = s.backfillTag;
     }
   } catch {
     /* start fresh */
@@ -47,22 +67,26 @@ export function telegramFeed(cfg: TelegramConfig): { tick: () => Promise<void> }
     try {
       const arr = [...posted].slice(-8000); // cap the set so the file can't grow forever
       const tmp = `${statePath}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ posted: arr, primed, backfilledAt } satisfies State));
+      fs.writeFileSync(tmp, JSON.stringify({ posted: arr, primed, backfilledAt, backfillTag } satisfies State));
       fs.renameSync(tmp, statePath);
     } catch {
       /* best-effort */
     }
   };
 
-  // ONE-TIME BACKFILL: set TELEGRAM_BACKFILL=1 to seed the channel with the FULL opening history.
-  // Clears the posted set so the tick re-posts everything (oldest first, rate-limited), then stamps
-  // backfilledAt so it never re-runs even if the flag stays set. Remove the flag afterwards.
-  if (process.env.TELEGRAM_BACKFILL === "1" && !backfilledAt) {
+  // BACKFILL: set TELEGRAM_BACKFILL to any non-empty value to seed the channel with the FULL opening
+  // history. Clears the posted set so the tick re-posts everything (oldest first, rate-limited). The
+  // flag is keyed by VALUE — a run stamps it as the tag, so it fires ONCE per distinct value. To
+  // re-run after clearing the channel (e.g. to re-post with a new caption format), just bump the value
+  // (1 -> 2 -> 3). Leaving the same value set does nothing on restart.
+  const backfillFlag = process.env.TELEGRAM_BACKFILL;
+  if (backfillFlag && backfillFlag !== backfillTag) {
     posted.clear();
     primed = true; // skip the silent prime — the tick will post the (now unposted) backlog
     backfilledAt = Date.now();
+    backfillTag = backfillFlag;
     persist();
-    log("telegram: backfill armed — seeding the channel with the full opening history");
+    log(`telegram: backfill armed (tag=${backfillFlag}) — seeding the channel with the full opening history`);
   }
 
   async function sendPhoto(photoUrl: string, caption: string): Promise<boolean> {
@@ -120,14 +144,7 @@ export function telegramFeed(cfg: TelegramConfig): { tick: () => Promise<void> }
           n++;
           const meta = parseCardMeta(o.name || "");
           const img = cardImageUrl(cfg.siteUrl, { name: o.name, rarity: o.rarity, insuredUsd: o.valueUsd, image: o.image }, meta);
-          const source = isGiveaway ? "Giveaway" : o.packUsd ? `$${Math.round(o.packUsd)} pack` : "Pull";
-          const caption = [
-            `<b>${esc(o.name || "Graded card")}</b>`,
-            [meta.grade, o.valueUsd ? `$${Math.round(o.valueUsd)}` : null].filter(Boolean).join(" · "),
-            `${source}${o.turbo ? " · turbo" : ""} · ${short(o.who)}`,
-          ]
-            .filter(Boolean)
-            .join("\n");
+          const caption = buildCaption(o);
           const ok = await sendPhoto(img, caption);
           if (ok) {
             posted.add(o.mint);
