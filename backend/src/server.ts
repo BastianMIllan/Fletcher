@@ -16,6 +16,7 @@ import type { OfferInput } from "./orchestrator/offer";
 import type { MemberBuyInput } from "./orchestrator/member-buy";
 import type { SellInput } from "./orchestrator/sell";
 import { xLinkMessage, xUnlinkMessage, xTagVisibilityMessage, type XLinkStore } from "./xbot";
+import { maintenanceUntil, setMaintenance } from "./maintenance";
 
 export type RouteResult = { status: number; body: unknown; headers?: Record<string, string> };
 /** Read-only snapshot provider for the Offers inbox (the bid-watcher's `current()`). */
@@ -81,7 +82,16 @@ export async function route(
   // HEAD makes them mark the URI dead. Node strips the body for HEAD responses automatically.
   if (method === "HEAD") method = "GET";
   if (method === "GET" && path === "/health") {
-    return { status: 200, body: { ok: true, uptimeMs: Date.now() - startedAt } };
+    return { status: 200, body: { ok: true, uptimeMs: Date.now() - startedAt, maintenanceUntil: maintenanceUntil() } };
+  }
+  if (method === "POST" && path === "/admin/maintenance") {
+    // Deliberately open/close the "Updating FLETCHER" banner window (default 2 min; minutes<=0 clears).
+    // Token-gated. Persisted, so it survives the worker's own deploy restart. Hit this right before a push.
+    const b = (body ?? {}) as { token?: string; minutes?: number };
+    const expected = process.env.ADMIN_TOKEN;
+    if (!expected || b.token !== expected) return { status: 401, body: { error: "unauthorized" } };
+    const until = setMaintenance(typeof b.minutes === "number" ? b.minutes : 2);
+    return { status: 200, body: { maintenanceUntil: until } };
   }
   if (method === "GET" && path === "/config") {
     // Public deploy config the frontend needs: the escrow/approval target (treasury) and the
