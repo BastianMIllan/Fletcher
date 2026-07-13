@@ -119,7 +119,15 @@ async function main() {
   for (const t of TIERS) {
     await (await game.setTier(t.id, t.entry, t.pack, t.ppm, t.perDay, ov())).wait();
   }
-  console.log("  wired: provider + operator/fulfiller(treasury) + 5 launch tiers");
+  // Launch gate: only the tiers in HYPER_OPEN_TIERS accept entries; the rest are DEFINED but paused,
+  // so nobody can enter them directly (draining a thin pool) — open them later with
+  // setTierPaused(id, false), no redeploy. Default: only tier 1. Keep in sync with the frontend's
+  // NEXT_PUBLIC_HYPER_LIVE_TIERS.
+  const openTiers = new Set((process.env.HYPER_OPEN_TIERS || "1").split(",").map((s) => Number(s.trim())).filter(Boolean));
+  for (const t of TIERS) {
+    if (!openTiers.has(t.id)) await (await game.setTierPaused(t.id, true, ov())).wait();
+  }
+  console.log(`  wired: provider + operator/fulfiller(treasury) + 5 tiers (open: ${[...openTiers].join(", ")}, rest paused)`);
 
   console.log("\nDeployed + wired. Addresses:");
   const out = { network: network.name, usdc: usdcAddr, game: gameAddr, randomness: providerAddr };

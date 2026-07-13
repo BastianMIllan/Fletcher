@@ -326,3 +326,35 @@ describe("HyperPack — wins: collect XOR cash-out", function () {
     await d.game.connect(d.alice).cashOutWin(1);
   });
 });
+
+describe("HyperPack — sweepFree (owner escape hatch to close / move capital)", function () {
+  it("owner sweeps the entire free balance, but never the locked (owed) funds", async () => {
+    const d = await seeded(1000);
+    const { game, usdc, owner, alice } = d;
+    await game.connect(alice).enter(1); // +5 entry, locks the 25 pack -> free 980, locked 25
+    expect(await game.lockedUsdc()).to.equal(U(25));
+    const free = await game.freeBalance();
+    expect(free).to.equal(U(980));
+    const before = await usdc.balanceOf(owner.address);
+    await game.connect(owner).sweepFree(owner.address);
+    expect(await usdc.balanceOf(owner.address)).to.equal(before + free);
+    expect(await balanceOfGame(d)).to.equal(U(25)); // exactly the pending prize remains — player not rugged
+    expect(await game.freeBalance()).to.equal(0n);
+  });
+
+  it("ignores the reserve floor (unlike skim) — takes ALL free funds in one call", async () => {
+    const d = await seeded(1000);
+    await d.game.connect(d.owner).setReserveFloor(U(500));
+    await expect(d.game.connect(d.owner).skim(d.owner.address, U(600))).to.be.revertedWith("below floor");
+    await d.game.connect(d.owner).sweepFree(d.owner.address); // floor does not apply
+    expect(await d.game.freeBalance()).to.equal(0n);
+  });
+
+  it("only owner can sweep; reverts on the zero address and an empty pool", async () => {
+    const d = await seeded(1000);
+    await expect(d.game.connect(d.alice).sweepFree(d.alice.address)).to.be.reverted;
+    await expect(d.game.connect(d.owner).sweepFree(ethers.ZeroAddress)).to.be.revertedWith("to=0");
+    await d.game.connect(d.owner).sweepFree(d.owner.address);
+    await expect(d.game.connect(d.owner).sweepFree(d.owner.address)).to.be.revertedWith("nothing free");
+  });
+});

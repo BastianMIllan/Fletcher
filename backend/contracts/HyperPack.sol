@@ -115,6 +115,7 @@ contract HyperPack is Ownable, IRandomnessConsumer {
     event TierPaused(uint8 indexed tierId, bool paused);
     event Seeded(address indexed from, uint256 amount);
     event Skimmed(address indexed to, uint256 amount);
+    event Swept(address indexed to, uint256 amount);
     event EntryPlaced(
         uint256 indexed entryId,
         uint8 indexed tierId,
@@ -241,6 +242,20 @@ contract HyperPack is Ownable, IRandomnessConsumer {
         require(freeBalance() >= amount + reserveFloorUsdc, "below floor");
         usdc.safeTransfer(to, amount);
         emit Skimmed(to, amount);
+    }
+
+    /// @notice Owner escape hatch: withdraw the ENTIRE free (unlocked) balance in one call — for
+    /// closing the game or moving the capital into another game. Ignores the reserve floor (that only
+    /// smooths solvency during live play), but can NEVER touch `lockedUsdc` — funds already owed to a
+    /// pending roll or an unclaimed win stay in the contract, so this cannot rug a player mid-game. To
+    /// recover 100%: pause every tier, let pending entries resolve and wins settle (lockedUsdc -> 0),
+    /// then sweep.
+    function sweepFree(address to) external onlyOwner returns (uint256 amount) {
+        require(to != address(0), "to=0");
+        amount = freeBalance();
+        require(amount > 0, "nothing free");
+        usdc.safeTransfer(to, amount);
+        emit Swept(to, amount);
     }
 
     // ============================ entries ============================
