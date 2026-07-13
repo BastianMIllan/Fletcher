@@ -13,7 +13,7 @@ export interface Card {
   set: string;
   year: string;
   num?: string;
-  gradeCompany: GradeCompany;
+  gradeCompany?: GradeCompany; // undefined when the grade can't be determined — never fabricated
   gradeNum: number;
   grade: string;
   valueUsd: number;

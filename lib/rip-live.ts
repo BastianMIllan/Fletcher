@@ -413,6 +413,22 @@ export async function fetchRecentOpenings(workerUrl: string): Promise<RecentOpen
   }
 }
 
+/** Full CC card metadata by Solana mint — the real back + attributes (grade/set/year). The Card
+ *  Details modal hydrates thin feeds (giveaway wins, recent pulls) from this. Best-effort: {} on any
+ *  failure (the modal then falls back to name-parse). */
+export async function fetchCardByMint(
+  workerUrl: string,
+  mint: string
+): Promise<{ name?: string; image?: string; back?: string; valueUsd?: number; grade?: string; year?: string; attrs?: Record<string, string> }> {
+  try {
+    const r = await fetch(`${workerUrl}/card/${mint}`, { next: { revalidate: 3600 } });
+    if (!r.ok) return {};
+    return (await r.json()) as { name?: string; image?: string; back?: string; valueUsd?: number; grade?: string; year?: string; attrs?: Record<string, string> };
+  } catch {
+    return {};
+  }
+}
+
 /** USDC (6 decimals) base units from a dollar amount. */
 export function toUsdcBase(dollars: number): bigint {
   return BigInt(Math.round(dollars * 1_000_000));

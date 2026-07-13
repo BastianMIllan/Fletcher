@@ -4,7 +4,26 @@ import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import type { PoolCard } from "@/lib/pool";
 import { parseGradedName } from "@/lib/cards";
+import { fetchCardByMint } from "@/lib/rip-live";
 import UsdcLogo from "./UsdcLogo";
+
+// Thin feeds (giveaway wins, recent pulls) hand the modal a card with no attrs — so it self-hydrates
+// the REAL back + grade + attributes from the worker by Solana mint. Cached per mint for the session;
+// catalog cards already carry attrs and never fetch. Merge only FILLS gaps (never clobbers).
+const HYDRATE_CACHE = new Map<string, Partial<PoolCard>>();
+const SOL_MINT = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+const WORKER_URL = process.env.NEXT_PUBLIC_WORKER_URL ?? "";
+function mergeCard(prev: PoolCard, h: Partial<PoolCard>): PoolCard {
+  return {
+    ...prev,
+    attrs: prev.attrs && Object.keys(prev.attrs).length ? prev.attrs : h.attrs,
+    back: prev.back || h.back,
+    image: prev.image || h.image || "",
+    grade: prev.grade || h.grade,
+    year: prev.year || h.year,
+    valueUsd: prev.valueUsd || h.valueUsd || 0,
+  };
+}
 
 const Card3D = dynamic(() => import("./Card3D"), {
   ssr: false,
@@ -69,6 +88,8 @@ export default function CardModal({
   /** wallet currently holding the mirror (owned cards). */
   holder?: string;
 }) {
+  const [c, setC] = useState<PoolCard>(card);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
     document.addEventListener("keydown", onKey);
@@ -79,15 +100,38 @@ export default function CardModal({
     };
   }, [onClose]);
 
-  const a = card.attrs ?? {};
-  // CC names lead with year + number and embed the grade, so parse them as the fallback when the
-  // card carries no structured attrs (e.g. a live pull) — the shared, authoritative parser.
-  const g = parseGradedName(card.name);
+  // Self-hydrate a thin card (no attrs) from the real CC metadata by mint — the actual back + grade +
+  // set/year/vault. Catalog cards already have attrs, so they skip the fetch entirely.
+  useEffect(() => {
+    setC(card);
+    const hasAttrs = !!card.attrs && Object.keys(card.attrs).length > 0;
+    const mint = card.tokenId;
+    if (hasAttrs || !mint || !SOL_MINT.test(mint) || !WORKER_URL) return;
+    const cached = HYDRATE_CACHE.get(mint);
+    if (cached) {
+      setC((prev) => mergeCard(prev, cached));
+      return;
+    }
+    let alive = true;
+    void fetchCardByMint(WORKER_URL, mint).then((h) => {
+      if (!alive || !h || Object.keys(h).length === 0) return;
+      HYDRATE_CACHE.set(mint, h);
+      setC((prev) => mergeCard(prev, h));
+    });
+    return () => {
+      alive = false;
+    };
+  }, [card]);
+
+  const a = c.attrs ?? {};
+  // Fallback when the card still carries no structured attrs: parse year/number/grade from the CC
+  // name (the shared, authoritative parser) — but it NEVER guesses a grading company.
+  const g = parseGradedName(c.name);
 
   const grading: Row[] = (
     [
       ["Grading Company", a["Grading Company"] ?? g.gradeCompany],
-      ["Grade", (a["The Grade"] ?? g.grade) || undefined],
+      ["Grade", (a["The Grade"] ?? c.grade ?? g.grade) || undefined],
       ["Grading ID", a["Grading ID"]],
       ["Authenticated", a["Authenticated"] === "true" ? "Yes" : a["Authenticated"]],
     ] as [string, string | undefined][]
@@ -137,7 +181,7 @@ export default function CardModal({
 
         <div className="cm-body">
           <div className="cm-stage">
-            <Card3D front={card.image} back={card.back} />
+            <Card3D front={c.image} back={c.back} />
             <span className="hud-frame" />
             <span className="cm-hint">drag to rotate</span>
           </div>
@@ -146,14 +190,14 @@ export default function CardModal({
             <div className="cm-auth">
               <span className="cm-check">✓</span> Guaranteed Authenticity
             </div>
-            <h3 className="cm-name">{card.name}</h3>
+            <h3 className="cm-name">{c.name}</h3>
 
             <div className="cm-value">
               <div>
                 <div className="cm-value-lbl">Insured Value</div>
                 <div className="cm-value-num">
                   <UsdcLogo size={20} />
-                  {money(card.valueUsd)}
+                  {money(c.valueUsd)}
                 </div>
                 {mirror?.tokenId && <div className="cm-token">Robinhood mirror #{mirror.tokenId}</div>}
               </div>
@@ -169,7 +213,7 @@ export default function CardModal({
             <Section title="Vault" rows={vault} />
             {onchain.length > 0 && <Section title="On-chain · Robinhood" rows={onchain} />}
 
-            {card.description && <p className="cm-desc">{card.description}</p>}
+            {c.description && <p className="cm-desc">{c.description}</p>}
           </div>
         </div>
       </div>

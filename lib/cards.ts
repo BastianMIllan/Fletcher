@@ -6,7 +6,7 @@ import type { Card, Rarity } from "./types";
  *  Anything unparseable comes back empty so the UI shows "—" — NEVER a guessed value, and
  *  NEVER a random mock card's grade (which showed a PSA 10 as "PSA 8"). */
 export function parseGradedName(name: string): {
-  gradeCompany: Card["gradeCompany"];
+  gradeCompany: Card["gradeCompany"] | undefined;
   gradeNum: number;
   grade: string;
   year: string;
@@ -15,7 +15,8 @@ export function parseGradedName(name: string): {
   const safe = typeof name === "string" ? name : "";
   // grade: PSA/CGC/BGS + 1–10 (allow .5 half-grades, e.g. "BGS 9.5")
   const gm = /\b(PSA|CGC|BGS)\s*(10|[1-9](?:\.5)?)\b/i.exec(safe);
-  const company = gm ? (gm[1].toUpperCase() as Card["gradeCompany"]) : "PSA";
+  // No company when the name has no grade token — NEVER guess (a CGC card was showing as "PSA").
+  const company = gm ? (gm[1].toUpperCase() as Card["gradeCompany"]) : undefined;
   const year = (/\b(?:19|20)\d{2}\b/.exec(safe) ?? [])[0] ?? "";
   const num = (/#\s*([0-9A-Za-z]+)/.exec(safe) ?? [])[1];
   return {
