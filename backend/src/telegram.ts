@@ -23,7 +23,7 @@ const short = (a: string): string => (a && a.startsWith("0x") && a.length > 10 ?
 const esc = (s: string): string => s.replace(/[<&>]/g, (c) => (c === "<" ? "&lt;" : c === ">" ? "&gt;" : "&amp;"));
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-type State = { posted: string[]; primed: boolean };
+type State = { posted: string[]; primed: boolean; backfilledAt?: number };
 
 export function telegramFeed(cfg: TelegramConfig): { tick: () => Promise<void> } {
   const log = cfg.log;
@@ -32,11 +32,13 @@ export function telegramFeed(cfg: TelegramConfig): { tick: () => Promise<void> }
   const statePath = `${cfg.dataDir}/telegram-posted.json`;
   const posted = new Set<string>();
   let primed = false;
+  let backfilledAt: number | undefined;
   try {
     if (fs.existsSync(statePath)) {
       const s = JSON.parse(fs.readFileSync(statePath, "utf8")) as State;
       for (const m of s.posted ?? []) posted.add(m);
       primed = !!s.primed;
+      backfilledAt = s.backfilledAt;
     }
   } catch {
     /* start fresh */
@@ -45,27 +47,46 @@ export function telegramFeed(cfg: TelegramConfig): { tick: () => Promise<void> }
     try {
       const arr = [...posted].slice(-8000); // cap the set so the file can't grow forever
       const tmp = `${statePath}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ posted: arr, primed } satisfies State));
+      fs.writeFileSync(tmp, JSON.stringify({ posted: arr, primed, backfilledAt } satisfies State));
       fs.renameSync(tmp, statePath);
     } catch {
       /* best-effort */
     }
   };
 
+  // ONE-TIME BACKFILL: set TELEGRAM_BACKFILL=1 to seed the channel with the FULL opening history.
+  // Clears the posted set so the tick re-posts everything (oldest first, rate-limited), then stamps
+  // backfilledAt so it never re-runs even if the flag stays set. Remove the flag afterwards.
+  if (process.env.TELEGRAM_BACKFILL === "1" && !backfilledAt) {
+    posted.clear();
+    primed = true; // skip the silent prime — the tick will post the (now unposted) backlog
+    backfilledAt = Date.now();
+    persist();
+    log("telegram: backfill armed — seeding the channel with the full opening history");
+  }
+
   async function sendPhoto(photoUrl: string, caption: string): Promise<boolean> {
-    try {
-      const r = await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendPhoto`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ chat_id: cfg.chatId, photo: photoUrl, caption, parse_mode: "HTML" }),
-      });
-      if (r.ok) return true;
-      log(`telegram: sendPhoto ${r.status}: ${(await r.text().catch(() => "")).slice(0, 160)}`);
-      return false;
-    } catch (e) {
-      log(`telegram: sendPhoto error: ${String(e).slice(0, 140)}`);
-      return false;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const r = await fetch(`https://api.telegram.org/bot${cfg.botToken}/sendPhoto`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ chat_id: cfg.chatId, photo: photoUrl, caption, parse_mode: "HTML" }),
+        });
+        if (r.ok) return true;
+        const body = (await r.json().catch(() => ({}))) as { parameters?: { retry_after?: number }; description?: string };
+        if (r.status === 429 && body.parameters?.retry_after) {
+          await sleep((body.parameters.retry_after + 1) * 1000); // Telegram rate limit — wait it out and retry
+          continue;
+        }
+        log(`telegram: sendPhoto ${r.status}: ${String(body.description ?? "").slice(0, 160)}`);
+        return false;
+      } catch (e) {
+        log(`telegram: sendPhoto error: ${String(e).slice(0, 140)}`);
+        return false;
+      }
     }
+    return false;
   }
 
   let busy = false;
@@ -88,12 +109,15 @@ export function telegramFeed(cfg: TelegramConfig): { tick: () => Promise<void> }
 
         // Newest first from recentOpenings; reverse so the channel reads oldest -> newest.
         const fresh = openings.filter((o) => o.mint && !posted.has(o.mint)).reverse();
+        let n = 0;
         for (const o of fresh) {
           const isGiveaway = o.via === "giveaway";
           if (!isGiveaway && (cfg.minValueUsd ?? 0) > 0 && (o.valueUsd || 0) < (cfg.minValueUsd as number)) {
             posted.add(o.mint); // below the floor — mark seen so we don't re-check it forever
             continue;
           }
+          if (n >= 25) break; // batch large backfills across ticks; new pulls are few so normal ops never hit this
+          n++;
           const meta = parseCardMeta(o.name || "");
           const img = cardImageUrl(cfg.siteUrl, { name: o.name, rarity: o.rarity, insuredUsd: o.valueUsd, image: o.image }, meta);
           const source = isGiveaway ? "Giveaway" : o.packUsd ? `$${Math.round(o.packUsd)} pack` : "Pull";
@@ -109,7 +133,7 @@ export function telegramFeed(cfg: TelegramConfig): { tick: () => Promise<void> }
             posted.add(o.mint);
             persist();
           }
-          await sleep(1200); // stay under Telegram's channel rate limit (~20/min)
+          await sleep(2500); // stay under Telegram's per-channel rate limit (~20/min)
         }
       } catch (e) {
         log(`telegram: tick error (retry next interval): ${String(e).slice(0, 180)}`);
