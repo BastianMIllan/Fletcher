@@ -1,10 +1,17 @@
 // SCALPERS HYPER PACK deploy + wiring (additive — does NOT touch the core stack).
 //
-//   Local dry run:   npx hardhat run scripts/deploy-hyperpack.cjs
-//   Base mainnet:    USDC=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 \
-//                    VRF_COORDINATOR=0xd5D517aBE5cF79B7e95eC98dB0f0277788aFF634 \
-//                    VRF_KEY_HASH=0x... VRF_SUB_ID=... \
-//                    npx hardhat run scripts/deploy-hyperpack.cjs --network base
+//   Local dry run:      npx hardhat run scripts/deploy-hyperpack.cjs
+//   Robinhood mainnet:  USDC=0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168 \
+//                       HYPER_KEEPER=1 HYPER_KEEPER_ADDR=<worker address> \
+//                       npx hardhat run scripts/deploy-hyperpack.cjs --network robinhood
+//   Base mainnet (VRF): USDC=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913 \
+//                       VRF_COORDINATOR=0xd5D517aBE5cF79B7e95eC98dB0f0277788aFF634 \
+//                       VRF_KEY_HASH=0x... VRF_SUB_ID=... \
+//                       npx hardhat run scripts/deploy-hyperpack.cjs --network base
+//
+//   (Robinhood Chain has no Chainlink VRF, so HYPER_KEEPER=1 uses the KeeperRandomnessProvider's
+//    block-hash publicResolve path — grind-proof for Hyper's concurrent entries. USDC = the USDG
+//    stablecoin on Robinhood Chain. Swap to a real VRF later via hyper.setProvider once one lands.)
 //
 // Pieces (in deploy order):
 //   HyperPack   — the game (USDC prize pool, lock-before-roll solvency).
@@ -66,9 +73,29 @@ async function main() {
   const gameAddr = await game.getAddress();
   log("HyperPack", gameAddr);
 
-  // Randomness: real Chainlink VRF v2.5 when configured, mock otherwise (local only).
+  // Randomness backend, in priority order:
+  //   HYPER_KEEPER=1  -> KeeperRandomnessProvider on the block-hash publicResolve path. Use on chains
+  //                      without Chainlink VRF (e.g. Robinhood Chain). Hyper's many concurrent entries
+  //                      make an ordered commit-reveal keeper grindable, so the hyper keeper resolves
+  //                      each roll from the FUTURE BLOCK HASH alone (no operator reveal) — grind-proof.
+  //   VRF_* set       -> ChainlinkVrfProvider (production VRF where available).
+  //   else            -> MockRandomnessProvider (local dry runs only).
+  const isLocal = network.name === "hardhat" || network.name === "localhost";
   let providerAddr;
-  if (process.env.VRF_COORDINATOR && process.env.VRF_KEY_HASH && process.env.VRF_SUB_ID) {
+  if (process.env.HYPER_KEEPER === "1") {
+    const keeperAddr = process.env.HYPER_KEEPER_ADDR || treasury; // the worker that triggers publicResolve
+    const prb = Number(process.env.HYPER_PUBLIC_RESOLVE_BLOCKS || 4); // blocks to wait before resolving
+    const Keeper = await ethers.getContractFactory("KeeperRandomnessProvider");
+    const kp = await Keeper.deploy(owner, keeperAddr, ethers.ZeroHash, ov());
+    await kp.waitForDeployment();
+    providerAddr = await kp.getAddress();
+    await (await kp.setConsumer(gameAddr, ov())).wait();
+    await (await kp.setPublicResolveBlocks(prb, ov())).wait();
+    log("KeeperRandomnessProvider", providerAddr);
+    log("  keeper (resolves)", keeperAddr);
+    log("  publicResolveBlocks", prb);
+    console.log("  NOTE: Hyper resolves via the block-hash publicResolve path — grind-proof for concurrent entries.");
+  } else if (process.env.VRF_COORDINATOR && process.env.VRF_KEY_HASH && process.env.VRF_SUB_ID) {
     const Vrf = await ethers.getContractFactory("ChainlinkVrfProvider");
     const vrf = await Vrf.deploy(owner, process.env.VRF_COORDINATOR, process.env.VRF_KEY_HASH, BigInt(process.env.VRF_SUB_ID), ov());
     await vrf.waitForDeployment();
@@ -77,7 +104,7 @@ async function main() {
     log("ChainlinkVrfProvider", providerAddr);
     console.log("  NOTE: add this provider as a consumer on the VRF subscription (vrf.chain.link).");
   } else {
-    if (network.name === "base") throw new Error("refusing to deploy MockRandomnessProvider to Base mainnet — set VRF_* env");
+    if (!isLocal) throw new Error(`refusing to deploy MockRandomnessProvider to ${network.name} — set HYPER_KEEPER=1 (or VRF_* env)`);
     const Mock = await ethers.getContractFactory("MockRandomnessProvider");
     const mock = await Mock.deploy(ov());
     await mock.waitForDeployment();
@@ -99,6 +126,8 @@ async function main() {
   console.log(JSON.stringify(out, null, 2));
   console.log("\nEnv for the worker + frontend:");
   console.log(`  HYPERPACK_ADDR=${gameAddr}`);
+  console.log(`  HYPER_PROVIDER_ADDR=${providerAddr}`);
+  if (process.env.HYPER_KEEPER === "1") console.log("  HYPER_KEEPER_ENABLED=1   (runs the block-hash resolver worker)");
   console.log(`  NEXT_PUBLIC_HYPERPACK_ADDRESS=${gameAddr}`);
   console.log("\nRemember: seed the pool before opening tiers — entries revert 'pool refilling' until it can pay.");
 }

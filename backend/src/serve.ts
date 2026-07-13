@@ -19,6 +19,7 @@ import { giveawayEngine } from "./giveaway";
 import type { XCreds } from "./xbot";
 import { grailReader } from "./grail";
 import { grailKeeper } from "./grail-keeper";
+import { hyperKeeper } from "./hyper-keeper";
 import { hyperReader, hyperFulfiller } from "./hyperpack";
 import { slabzReader, slabzKeeper } from "./slabz";
 import { xLinkStore, xBot } from "./xbot";
@@ -220,6 +221,20 @@ async function main(): Promise<void> {
       : undefined;
   if (hyper) log(`HYPER PACK reader: ${process.env.HYPERPACK_ADDR}${hyperFul ? " (+fulfiller)" : " (read-only — set VAULT_ADDRESS to fulfill wins)"}`);
 
+  // Hyper keeper — resolves each entry's randomness on the KeeperRandomnessProvider (Robinhood Chain
+  // has no Chainlink VRF). Uses the block-hash `publicResolve` path (grind-proof for Hyper's
+  // concurrent entries — see hyper-keeper.ts). Off unless HYPER_KEEPER_ENABLED=1 + HYPER_PROVIDER_ADDR.
+  const hyperKeep =
+    process.env.HYPER_KEEPER_ENABLED === "1" && process.env.HYPER_PROVIDER_ADDR
+      ? hyperKeeper({
+          providerAddress: env("HYPER_PROVIDER_ADDR"),
+          signer,
+          dataDir,
+          log,
+        })
+      : undefined;
+  if (hyperKeep) log(`Hyper keeper: live (provider ${process.env.HYPER_PROVIDER_ADDR})`);
+
   // SLABZ SCRATCH — reader (GET /slabz) + a randomness keeper (maintenance tick), only when
   // the game is deployed. No fulfiller: the prize card is already vaulted on Base and the
   // winner claims it directly — the keeper just retries stuck randomness requests.
@@ -351,6 +366,7 @@ async function main(): Promise<void> {
       worker.checkOffers(),
       worker.syncMemberBuys(),
       hyperFul?.tick() ?? Promise.resolve(), // HYPER PACK wins -> real pack rips
+      hyperKeep?.tick() ?? Promise.resolve(), // HYPER KEEPER: resolve entry randomness (block-hash)
       slabzKeep?.tick() ?? Promise.resolve(), // SLABZ: retry stuck randomness requests
       bot?.tick() ?? Promise.resolve(), // X BOT: poll mentions + settle tweet-rips
       giveaway?.tick() ?? Promise.resolve(), // HOLDER GIVEAWAY: hourly pick + rip + tweet
