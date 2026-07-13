@@ -5,6 +5,7 @@
 // games are not launched yet, so the panels are non-navigating teasers with a Coming-soon pill.
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import "./games.css";
 
 const GrailShowcase3D = dynamic(() => import("@/components/GrailShowcase3D"), { ssr: false });
@@ -36,8 +37,8 @@ export default function GamesPage() {
         <span className="gh-play gh-play-soon">Coming soon</span>
       </div>
 
-      {/* ─────────── HYPER PACK ─────────── */}
-      <div className="gh-panel gh-right gh-soon">
+      {/* ─────────── HYPER PACK (live) ─────────── */}
+      <Link href="/hyper" className="gh-panel gh-right" aria-label="Play Hyper Pack">
         <div className="gh-bg">
           <HyperCarousel3D packs={TEASER_PACKS} centered />
         </div>
@@ -46,8 +47,8 @@ export default function GamesPage() {
           <div className="gh-title">Hyper Pack</div>
           <div className="gh-tag">Pay a fraction. Win the whole pack.</div>
         </div>
-        <span className="gh-play gh-play-soon">Coming soon</span>
-      </div>
+        <span className="gh-play">Play now</span>
+      </Link>
     </div>
   );
 }
