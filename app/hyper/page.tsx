@@ -57,7 +57,7 @@ const PREVIEW_TIERS: HyperTier[] = [
 // so we open tiers one at a time as the pool grows. Comma-separated ids via env; default: tier 1 only.
 // Keep this in sync with the on-chain paused state (deploy: HYPER_OPEN_TIERS).
 const LAUNCHED_TIERS = new Set(
-  (process.env.NEXT_PUBLIC_HYPER_LIVE_TIERS || "1")
+  (process.env.NEXT_PUBLIC_HYPER_LIVE_TIERS || "1,2")
     .split(",")
     .map((s) => Number(s.trim()))
     .filter((n) => Number.isFinite(n) && n > 0),
