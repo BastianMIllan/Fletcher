@@ -347,12 +347,15 @@ async function main(): Promise<void> {
   })();
 
   // ACP (Virtuals Agent Commerce Protocol) rip fulfillment. The separate ESM seller service calls
-  // POST /acp/fulfill on a funded job; this fronts the pack cost from a budget-isolated provider
-  // wallet (its USDG balance is the spend cap) and rips to the buyer. Gated by ACP_ENABLED=1 +
-  // ACP_PROVIDER_KEY; reimbursed when the ACP escrow releases.
+  // POST /acp/fulfill on a funded job; this fronts the pack cost and rips to the buyer, then gets
+  // reimbursed when the ACP escrow releases (escrow-then-deliver, so the float is unavoidable).
+  // The float wallet DEFAULTS to the treasury (ROBINHOOD_PRIVATE_KEY) — which already fronts every
+  // giveaway and paid rip — so no extra wallet or capital is needed. Set ACP_PROVIDER_KEY only if you
+  // want a separate, budget-isolated wallet whose balance is a hard spend cap. Gated by ACP_ENABLED=1.
   const acp = (() => {
-    if (process.env.ACP_ENABLED !== "1" || !process.env.ACP_PROVIDER_KEY) return undefined;
-    const providerSigner = new Wallet(env("ACP_PROVIDER_KEY"), provider);
+    if (process.env.ACP_ENABLED !== "1") return undefined;
+    const dedicated = !!process.env.ACP_PROVIDER_KEY;
+    const providerSigner = new Wallet(process.env.ACP_PROVIDER_KEY || env("ROBINHOOD_PRIVATE_KEY"), provider);
     const e = acpRip({
       worker,
       providerSigner,
@@ -362,7 +365,7 @@ async function main(): Promise<void> {
       ccGachaUrl: process.env.CC_GACHA || "https://gacha.collectorcrypt.com",
       log,
     });
-    log(`ACP: rip fulfillment armed (provider wallet ${providerSigner.address})`);
+    log(`ACP: rip fulfillment armed (provider wallet ${providerSigner.address}${dedicated ? "" : " — treasury float"})`);
     return e;
   })();
 
