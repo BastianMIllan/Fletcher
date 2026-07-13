@@ -2,7 +2,7 @@
 
 // HYPER PACK — pay a small entry for a posted-odds chance at a full pack. Five tiers map
 // 1:1 to the real CC machines ($25/$50/$100/$250/$1000). Every ticket's odds are frozen
-// on-chain at purchase and rolled with Chainlink VRF AFTER payment; a win locks the pack's
+// on-chain at purchase and rolled from a FUTURE BLOCK HASH after payment; a win locks the pack's
 // full cost in the contract before the roll even happens (lock-before-roll solvency), and
 // the worker delivers it as a REAL pack rip to the winner's wallet.
 //
@@ -41,7 +41,7 @@ const PackSpin3D = dynamic(() => import("@/components/PackSpin3D"), { ssr: false
 type Phase = "idle" | "approving" | "entering" | "rolling";
 type Result = { entry: HyperEntry; tier: HyperTier } | null;
 
-const ROLL_TIMEOUT_MS = 120_000; // VRF normally lands in seconds; stop spinning after 2 min
+const ROLL_TIMEOUT_MS = 120_000; // the roll normally lands in seconds; stop spinning after 2 min
 
 // Launch tiers — the PREVIEW model until the contract is live (then the chain's numbers
 // replace these). MUST match scripts/deploy-hyperpack.cjs.
@@ -52,6 +52,16 @@ const PREVIEW_TIERS: HyperTier[] = [
   { id: 4, entryCostUsdc: "100000000", packCostUsdc: "250000000", winChancePpm: 280_000, maxEntriesPerWalletDay: 0, paused: false, open: false, closedReason: "preview", machineSlug: "pokemon_250" },
   { id: 5, entryCostUsdc: "300000000", packCostUsdc: "1000000000", winChancePpm: 210_000, maxEntriesPerWalletDay: 0, paused: false, open: false, closedReason: "preview", machineSlug: "pokemon_1000" },
 ];
+
+// Which tiers are actually launched — every other tier renders "Coming soon" (visible but unplayable),
+// so we open tiers one at a time as the pool grows. Comma-separated ids via env; default: tier 1 only.
+// Keep this in sync with the on-chain paused state (deploy: HYPER_OPEN_TIERS).
+const LAUNCHED_TIERS = new Set(
+  (process.env.NEXT_PUBLIC_HYPER_LIVE_TIERS || "1")
+    .split(",")
+    .map((s) => Number(s.trim()))
+    .filter((n) => Number.isFinite(n) && n > 0),
+);
 
 export default function HyperPackPage() {
   const { address } = useAccount();
@@ -182,7 +192,7 @@ export default function HyperPackPage() {
         const placed = parseEventLogs({ abi: HYPERPACK_ABI, logs: receipt.logs, eventName: "EntryPlaced" })[0];
         const entryId = placed ? Number(placed.args.entryId) : null;
 
-        // 3) VRF is in flight — poll OUR entry until the chain says win/lose
+        // 3) the roll is in flight — poll OUR entry until the chain says win/lose
         setPhase("rolling");
         if (entryId !== null) {
           const start = Date.now();
@@ -287,13 +297,14 @@ export default function HyperPackPage() {
             {tiers.map((t) => {
               const m = getMachine(t.machineSlug);
               const busy = activeTier === t.id && phase !== "idle";
+              const comingSoon = !LAUNCHED_TIERS.has(t.id);
               const label =
                 activeTier === t.id && phase === "approving" ? "APPROVING…"
                 : activeTier === t.id && phase === "entering" ? "ENTERING…"
                 : activeTier === t.id && phase === "rolling" ? "ROLLING…"
                 : usdcWhole(t.entryCostUsdc);
               return (
-                <div key={t.id} className={styles.tierRow}>
+                <div key={t.id} className={styles.tierRow} style={comingSoon ? { opacity: 0.5 } : undefined}>
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img className={styles.tierThumb} src={packArt(t.machineSlug).front} alt={m?.name ?? t.machineSlug} />
                   <span className={styles.tierInfo}>
@@ -302,10 +313,10 @@ export default function HyperPackPage() {
                   </span>
                   <button
                     className={styles.tierBtn}
-                    disabled={phase !== "idle"}
-                    onClick={() => setConfirmTier(t)}
+                    disabled={comingSoon || phase !== "idle"}
+                    onClick={() => { if (!comingSoon) setConfirmTier(t); }}
                   >
-                    {busy ? label : machineUp[t.machineSlug] === false ? "UNAVAILABLE" : usdcWhole(t.entryCostUsdc)}
+                    {comingSoon ? "Coming soon" : busy ? label : machineUp[t.machineSlug] === false ? "UNAVAILABLE" : usdcWhole(t.entryCostUsdc)}
                   </button>
                 </div>
               );
@@ -330,8 +341,8 @@ export default function HyperPackPage() {
                   <b className={styles.resultHead}>No hit.</b>
                   <p>
                     Rolled <span className="mono">{result.entry.roll.toLocaleString()}</span> — needed under{" "}
-                    <span className="mono">{result.entry.winChancePpm.toLocaleString()}</span> of 1,000,000. Chainlink
-                    VRF, verifiable on-chain.
+                    <span className="mono">{result.entry.winChancePpm.toLocaleString()}</span> of 1,000,000. Rolled
+                    from the block hash after your entry — verifiable on-chain.
                   </p>
                 </>
               )}
@@ -382,7 +393,7 @@ export default function HyperPackPage() {
                   <div className={styles.confirmSpecRow}><span>Win chance</span><b>{winPct(t.winChancePpm)} ({oddsIn(t.winChancePpm)})</b></div>
                   <div className={styles.confirmSpecRow}><span>Prize</span><b>{usdcWhole(t.packCostUsdc)} pack rip</b></div>
                   <div className={styles.confirmSpecRow}><span>You receive</span><b>Real graded card · Robinhood mirror</b></div>
-                  <div className={styles.confirmSpecRow}><span>Randomness</span><b>Chainlink VRF, after payment</b></div>
+                  <div className={styles.confirmSpecRow}><span>Randomness</span><b>On-chain block hash, after payment</b></div>
                 </div>
                 <p className={styles.confirmCopy}>
                   Hit and the pack rips automatically to your wallet, with the normal 72h instant-sell window.
@@ -417,7 +428,7 @@ export default function HyperPackPage() {
             <ol className={styles.infoSteps}>
               <li>Pick a tier and pay the entry in USDG. The odds you see are frozen onto your ticket on-chain.</li>
               <li>Before your roll even starts, the contract locks the pack&apos;s <b>full cost</b> from the prize pool. If the pool can&apos;t cover a prize, entries are refused — never the other way around.</li>
-              <li>Chainlink VRF rolls your number AFTER payment. Under the threshold = you win the pack. Nobody — us included — can see or steer a roll.</li>
+              <li>Your number is rolled AFTER payment from the hash of the next block, which is unknown at entry. Under the threshold = you win the pack. Nobody, us included, can see or steer a roll.</li>
               <li>A win rips the real CC machine automatically with you as the recipient: full pack-opening, real graded card, normal 72h instant-sell window.</li>
               <li>If a machine runs low on inventory at CC, its tier shows UNAVAILABLE and takes no entries — exactly like the gacha — until it restocks. A win caught by a restock simply waits for it; if the machine stays down, the win pays out in USDG instead.</li>
               <li>If we ever fail to deliver within 24h, the contract lets you withdraw the locked pack cost in USDG yourself. A won prize cannot be stranded.</li>
@@ -455,7 +466,7 @@ export default function HyperPackPage() {
 
             <p className={styles.legal}>
               Odds, entries, prize locks, and randomness are enforced and verifiable on-chain (HyperPack on Robinhood Chain,
-              Chainlink VRF v2.5). Losing tickets receive nothing. Pack contents follow the machine&apos;s posted CC
+              block-hash randomness). Losing tickets receive nothing. Pack contents follow the machine&apos;s posted CC
               odds. 18+ only. Void where prohibited; a free-entry route is available where required. Play responsibly.
             </p>
           </div>
