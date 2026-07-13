@@ -288,7 +288,10 @@ export class Worker {
     // chain (Metaplex metadata via the mint), memoized so each mint is fetched at most once.
     for (const o of rows) {
       const placeholderName = !o.name || /instantly sold|^Common card$|^Graded Card$/i.test(o.name);
-      if (o.image && !placeholderName) continue;
+      // Heal when art OR the card BACK is missing: the CC gacha reveal often carries only the front
+      // (files[0]); the on-chain lookup below has both (files[1] = back), so pulls get a real reverse
+      // instead of the branded placeholder. Cards already complete (name+front+back) skip the fetch.
+      if (o.image && o.back && !placeholderName) continue;
       let m = this.openingMetaCache.get(o.mint);
       if (!m) {
         try {
