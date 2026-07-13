@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import dynamic from "next/dynamic";
 import type { PoolCard } from "@/lib/pool";
+import { parseGradedName } from "@/lib/cards";
 import UsdcLogo from "./UsdcLogo";
 
 const Card3D = dynamic(() => import("./Card3D"), {
@@ -79,13 +80,15 @@ export default function CardModal({
   }, [onClose]);
 
   const a = card.attrs ?? {};
+  // CC names lead with year + number and embed the grade, so parse them as the fallback when the
+  // card carries no structured attrs (e.g. a live pull) — the shared, authoritative parser.
+  const g = parseGradedName(card.name);
 
   const grading: Row[] = (
     [
-      ["Grading Company", a["Grading Company"]],
+      ["Grading Company", a["Grading Company"] ?? g.gradeCompany],
+      ["Grade", (a["The Grade"] ?? g.grade) || undefined],
       ["Grading ID", a["Grading ID"]],
-      ["Grade", a["The Grade"]],
-      ["Generic Grade", a["GradeNum"]],
       ["Authenticated", a["Authenticated"] === "true" ? "Yes" : a["Authenticated"]],
     ] as [string, string | undefined][]
   ).filter((r): r is Row => Boolean(r[1]));
@@ -101,8 +104,8 @@ export default function CardModal({
   const details: Row[] = (
     [
       ["Set", a["Set"]],
-      ["Card Number", a["Card Number"] ?? a["Number"]],
-      ["Year", a["Year"]],
+      ["Card Number", a["Card Number"] ?? a["Number"] ?? (g.num ? `#${g.num}` : undefined)],
+      ["Year", a["Year"] ?? (g.year || undefined)],
       ["Language", a["Language"]],
       ["Type", a["Type"]],
       ["Category", a["Category"]],
