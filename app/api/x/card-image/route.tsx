@@ -22,13 +22,33 @@ async function font(family: string, weight: number): Promise<ArrayBuffer> {
   const css = await (
     await fetch(`https://fonts.googleapis.com/css2?family=${family.replace(/ /g, "+")}:wght@${weight}`, {
       headers: { "User-Agent": "Mozilla/5.0" },
+      signal: AbortSignal.timeout(6000),
     })
   ).text();
   const url = /src: url\((.+?)\) format/.exec(css)?.[1];
   if (!url) throw new Error("font css parse failed");
-  const data = await (await fetch(url)).arrayBuffer();
+  const data = await (await fetch(url, { signal: AbortSignal.timeout(6000) })).arrayBuffer();
   fontCache.set(key, data);
   return data;
+}
+
+// Pre-fetch the card image OURSELVES (bounded timeout) and inline it as a data URL, so Satori never
+// does an uncontrolled fetch that can 500 the ENTIRE composite when a CC/Solana image URL is slow or
+// down. On any failure we return "" and the render falls back to the placeholder slab — the tweet
+// still gets a valid branded composite instead of degrading to a text-only post (the bug this fixes).
+async function inlineImage(url: string): Promise<string> {
+  if (!url) return "";
+  try {
+    const r = await fetch(url, { signal: AbortSignal.timeout(5000), headers: { "User-Agent": "Mozilla/5.0" } });
+    if (!r.ok) return "";
+    const ct = r.headers.get("content-type") || "image/png";
+    if (!ct.startsWith("image/")) return "";
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (buf.length > 4_500_000 || buf.length === 0) return ""; // keep the composite light / skip empties
+    return `data:${ct};base64,${buf.toString("base64")}`;
+  } catch {
+    return ""; // timeout / network / abort — fall back to the placeholder, never 500 the composite
+  }
 }
 
 export async function GET(req: Request): Promise<Response> {
@@ -63,7 +83,13 @@ export async function GET(req: Request): Promise<Response> {
     if (token) fields.push(["Robinhood token", `#${token}`, { mono: true }]);
   }
 
-  const [reg, semi, bold, display] = await Promise.all([font("Inter", 400), font("Inter", 600), font("Inter", 700), font("Archivo Black", 400)]);
+  const [reg, semi, bold, display, imgData] = await Promise.all([
+    font("Inter", 400),
+    font("Inter", 600),
+    font("Inter", 700),
+    font("Archivo Black", 400),
+    inlineImage(img),
+  ]);
 
   return new ImageResponse(
     (
@@ -86,10 +112,10 @@ export async function GET(req: Request): Promise<Response> {
       >
         {/* LEFT — the card, tilted with a drop shadow + green glow */}
         <div style={{ width: 470, display: "flex", alignItems: "center", justifyContent: "center" }}>
-          {img ? (
+          {imgData ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img
-              src={img}
+              src={imgData}
               width={380}
               height={540}
               style={{
