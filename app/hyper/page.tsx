@@ -10,7 +10,7 @@
 // HyperCarousel3D) with the tier panel floating over it on the right. Before the contract
 // is deployed the page renders the launch tiers as a clearly-marked PREVIEW.
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import dynamic from "next/dynamic";
 import { useAccount, usePublicClient, useWriteContract } from "wagmi";
 import { ROBINHOOD_CHAIN_ID } from "@/lib/chain";
@@ -205,6 +205,22 @@ export default function HyperPackPage() {
     [snap, address, publicClient, writeContractAsync, refreshMine]
   );
 
+  // ---- roll ceremony: ramp the pack-spin speed toward a target (via a ref — no per-frame re-render).
+  // Idle spins soft (1); the wind-up nudges it; the roll blurs it fast; a win keeps it spinning; a
+  // loss settles it back down.
+  const spinRef = useRef(1);
+  useEffect(() => {
+    const resWon = result?.entry.status === "won" || result?.entry.status === "collected" || result?.entry.status === "cashed_out";
+    const target = result ? (resWon ? 9 : 1.2) : phase === "rolling" ? 16 : phase === "entering" || phase === "approving" ? 3 : 1;
+    let raf = 0;
+    const step = () => {
+      spinRef.current += (target - spinRef.current) * 0.05;
+      raf = requestAnimationFrame(step);
+    };
+    raf = requestAnimationFrame(step);
+    return () => cancelAnimationFrame(raf);
+  }, [phase, result]);
+
   if (!workerUrl) {
     return (
       <div className="sc-container">
@@ -287,30 +303,6 @@ export default function HyperPackPage() {
             {!live && <p className={styles.hint}>PREVIEW — the contract isn&apos;t live yet. These are the launch tiers and odds.</p>}
           </div>
 
-          {result && (
-            <div className={`${styles.resultBanner} ${won ? styles.resultWin : styles.resultLoss}`}>
-              {won ? (
-                <>
-                  <b className={styles.resultHead}>YOU HIT THE {usdcWhole(result.entry.packCostUsdc)} PACK</b>
-                  <p>
-                    Your pack is ripping automatically — the card lands in your <a href="/inventory">Inventory</a> in
-                    about a minute. If fulfillment ever stalls past 24h, the contract lets you withdraw the full pack
-                    cost in USDG yourself.
-                  </p>
-                </>
-              ) : (
-                <>
-                  <b className={styles.resultHead}>No hit.</b>
-                  <p>
-                    Rolled <span className="mono">{result.entry.roll.toLocaleString()}</span> — needed under{" "}
-                    <span className="mono">{result.entry.winChancePpm.toLocaleString()}</span> of 1,000,000. Rolled
-                    from the block hash after your entry — verifiable on-chain.
-                  </p>
-                </>
-              )}
-              <button className={styles.resultClose} onClick={() => setResult(null)}>✕</button>
-            </div>
-          )}
           {error && <p className={styles.error}>{error}</p>}
 
           {live && snap!.recentWins.length > 0 && (
@@ -333,44 +325,75 @@ export default function HyperPackPage() {
       {confirmTier && (() => {
         const t = confirmTier;
         const m = getMachine(t.machineSlug);
+        const art = packArt(t.machineSlug);
+        const rolling = phase === "approving" || phase === "entering" || phase === "rolling";
+        const showResult = !!result && result.tier.id === t.id;
         const blocked = !live ? "Launching soon — the contract isn't live yet."
           : !address ? "Connect your wallet first."
           : !t.open && t.closedReason === "pool refilling" ? "Pool refilling — this tier re-opens as entries rebuild it."
           : !t.open ? "This tier is closed right now."
           : null;
-        const art = packArt(t.machineSlug);
+        // Money is committed once the roll is in flight — no dismiss until it lands.
+        const dismiss = () => { if (!rolling) { setConfirmTier(null); setResult(null); setError(null); } };
+        const rollLabel = phase === "approving" ? "Approving…" : phase === "entering" ? "Placing your entry…" : "Rolling…";
         return (
-          <div className={styles.infoOverlay} onClick={() => setConfirmTier(null)}>
+          <div className={styles.infoOverlay} onClick={dismiss}>
             <div className={styles.confirmModal} onClick={(e) => e.stopPropagation()}>
-              <div className={styles.confirmStage}>
-                <PackSpin3D front={art.front} back={art.back} />
+              <div className={`${styles.confirmStage} ${showResult ? (won ? styles.stageWin : styles.stageLoss) : ""}`}>
+                <PackSpin3D front={art.front} back={art.back} spinRef={spinRef} />
               </div>
               <div className={styles.confirmBody}>
                 <div className={styles.gameTag}>Hyper Pack</div>
-                <h2 className={styles.confirmName}>{m?.name ?? t.machineSlug}</h2>
-                <div className={styles.confirmSpecs}>
-                  <div className={styles.confirmSpecRow}><span>You pay</span><b>{usdcWhole(t.entryCostUsdc)}</b></div>
-                  <div className={styles.confirmSpecRow}><span>Win chance</span><b>{winPct(t.winChancePpm)} ({oddsIn(t.winChancePpm)})</b></div>
-                  <div className={styles.confirmSpecRow}><span>Prize</span><b>{usdcWhole(t.packCostUsdc)} pack rip</b></div>
-                  <div className={styles.confirmSpecRow}><span>You receive</span><b>Real graded card · Robinhood mirror</b></div>
-                  <div className={styles.confirmSpecRow}><span>Randomness</span><b>On-chain block hash, after payment</b></div>
-                </div>
-                <p className={styles.confirmCopy}>
-                  Hit and the pack rips automatically to your wallet, with the normal 72h instant-sell window.
-                  Miss and you get nothing.
-                </p>
-                {blocked && <p className={styles.confirmBlocked}>{blocked}</p>}
-                <button
-                  className={styles.ripBtn}
-                  disabled={!!blocked}
-                  onClick={() => {
-                    setConfirmTier(null);
-                    void enter(t);
-                  }}
-                >
-                  RIP IT — {usdcWhole(t.entryCostUsdc)}
-                </button>
-                <button className={styles.cancelBtn} onClick={() => setConfirmTier(null)}>CANCEL</button>
+
+                {showResult ? (
+                  won ? (
+                    <>
+                      <h2 className={styles.winHead}>YOU HIT THE {usdcWhole(result.entry.packCostUsdc)} PACK</h2>
+                      <p className={styles.confirmCopy}>
+                        Your pack is ripping now — the graded card lands in your <a href="/inventory">Inventory</a> in
+                        about a minute. If it ever stalls past 24h, you can withdraw the full pack cost in USDG yourself.
+                      </p>
+                      <button className={styles.ripBtn} onClick={dismiss}>NICE</button>
+                    </>
+                  ) : (
+                    <>
+                      <h2 className={styles.confirmName}>Better luck next time</h2>
+                      <p className={styles.confirmCopy}>
+                        Rolled <span className="mono">{result.entry.roll.toLocaleString()}</span> — needed under{" "}
+                        <span className="mono">{result.entry.winChancePpm.toLocaleString()}</span> of 1,000,000. Drawn
+                        from the block hash after your entry, verifiable on-chain.
+                      </p>
+                      <button className={styles.ripBtn} onClick={dismiss}>TRY AGAIN</button>
+                    </>
+                  )
+                ) : rolling ? (
+                  <>
+                    <h2 className={styles.confirmName}>{rollLabel}</h2>
+                    <p className={styles.confirmCopy}>
+                      Your number is being drawn from the block hash after payment. Nobody, us included, can steer it.
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <h2 className={styles.confirmName}>{m?.name ?? t.machineSlug}</h2>
+                    <div className={styles.confirmSpecs}>
+                      <div className={styles.confirmSpecRow}><span>You pay</span><b>{usdcWhole(t.entryCostUsdc)}</b></div>
+                      <div className={styles.confirmSpecRow}><span>Win chance</span><b>{winPct(t.winChancePpm)} ({oddsIn(t.winChancePpm)})</b></div>
+                      <div className={styles.confirmSpecRow}><span>Prize</span><b>{usdcWhole(t.packCostUsdc)} pack rip</b></div>
+                      <div className={styles.confirmSpecRow}><span>You receive</span><b>Real graded card · Robinhood mirror</b></div>
+                      <div className={styles.confirmSpecRow}><span>Randomness</span><b>On-chain block hash, after payment</b></div>
+                    </div>
+                    <p className={styles.confirmCopy}>
+                      Hit and the pack rips automatically to your wallet, with the normal 72h instant-sell window.
+                      Miss and you get nothing.
+                    </p>
+                    {blocked && <p className={styles.confirmBlocked}>{blocked}</p>}
+                    <button className={styles.ripBtn} disabled={!!blocked} onClick={() => void enter(t)}>
+                      RIP IT — {usdcWhole(t.entryCostUsdc)}
+                    </button>
+                    <button className={styles.cancelBtn} onClick={dismiss}>CANCEL</button>
+                  </>
+                )}
               </div>
             </div>
           </div>

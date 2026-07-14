@@ -5,15 +5,17 @@
 // body, unlit MeshBasicMaterial) so it can never read 2D or pick up lighting glow:
 // no environment map, no clearcoat, no lights at all — the foil art as printed.
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type MutableRefObject } from "react";
 import * as THREE from "three";
 import { pouchGeometry, goldSilhouette } from "./HyperCarousel3D";
 import { renderDpr } from "@/lib/mobile";
 
 const PACK_H = 4.2;
 
-export default function PackSpin3D({ front, back }: { front: string; back: string }) {
+export default function PackSpin3D({ front, back, spinRef }: { front: string; back: string; spinRef?: MutableRefObject<number> }) {
   const mountRef = useRef<HTMLDivElement>(null);
+  // The parent animates spinRef.current (1 = idle soft spin; ramps up while a roll resolves). Reading
+  // a ref each frame means the speed change never re-renders React or re-inits the three.js scene.
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -90,9 +92,12 @@ export default function PackSpin3D({ front, back }: { front: string; back: strin
     const tick = () => {
       raf = requestAnimationFrame(tick);
       const t = clock.getElapsedTime();
-      pack.rotation.y += 0.011; // soft spin
-      pack.rotation.x = -0.05 + Math.sin(t * 1.1) * 0.05;
-      pack.position.y = Math.sin(t * 0.95) * 0.07; // gentle float
+      const s = spinRef?.current ?? 1; // 1 = idle soft spin; ramps up while a roll is resolving
+      pack.rotation.y += 0.011 * s; // spin speed scales with the multiplier
+      // Ease the idle wobble/float out as the spin accelerates, so a fast roll reads as a clean blur.
+      const calm = Math.max(0, 1 - (s - 1) / 12);
+      pack.rotation.x = -0.05 + Math.sin(t * 1.1) * 0.05 * calm;
+      pack.position.y = Math.sin(t * 0.95) * 0.07 * calm; // gentle float
       renderer.render(scene, camera);
     };
     tick();
