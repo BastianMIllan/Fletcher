@@ -52,6 +52,7 @@ export type RipStatus =
       paidUsd?: number; // what the user actually paid for this rip, in USD
       card?: CardRef;
       mirror?: { tokenId: string; txHash: string };
+      payoutTx?: string; // Robinhood tx that paid the user their turbo auto-sell cash (no mirror on that path)
       /** The user no longer owns this mirror ON-CHAIN (sold/transferred) — inventory drops it. */
       mirrorGone?: boolean;
       error?: string;
@@ -237,6 +238,9 @@ export class Worker {
       paidUsd: inst.ctx.pricePaidUsdc !== undefined ? Number(inst.ctx.pricePaidUsdc) / 1e6 : undefined,
       card: sanitizeCard(inst.ctx.card),
       mirror: inst.ctx.mirror ? { tokenId: inst.ctx.mirror.tokenId.toString(), txHash: inst.ctx.mirror.txHash } : undefined,
+      // On the turbo auto-sell path the saga stores the buyback-payout tx in ctx.refund (it reuses that
+      // field for the credit-to-user). For an auto_sold rip this IS the Robinhood tx that paid the user.
+      payoutTx: inst.state === "auto_sold" ? inst.ctx.refund?.txHash : undefined,
       error: inst.ctx.error,
     };
   }

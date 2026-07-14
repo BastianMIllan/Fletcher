@@ -172,25 +172,42 @@ async function fetchMentions(creds: XCreds, sinceId?: string): Promise<Mention[]
  *  Uses the v2 media endpoint — the v1.1 upload.x.com endpoint is SUNSET on current API tiers
  *  and fails silently, which would strip the card image from every result tweet. */
 export async function uploadMedia(creds: XCreds, imageUrl: string, log?: (m: string) => void): Promise<string | null> {
-  try {
-    const img = await fetch(imageUrl);
-    if (!img.ok) return null;
-    const bytes = Buffer.from(await img.arrayBuffer());
-    if (bytes.length > 5_000_000) return null; // X image cap; skip oversized art rather than fail
-    const uploadUrl = "https://api.x.com/2/media/upload";
-    const form = new FormData();
-    form.append("media", new Blob([bytes], { type: img.headers.get("content-type") || "image/png" }));
-    form.append("media_category", "tweet_image"); // REQUIRED on v2 — omitting it is a 400 (seen live 2026-07-11)
-    const r = await fetch(uploadUrl, { method: "POST", headers: { authorization: oauth1Header("POST", uploadUrl, creds) }, body: form });
-    if (!r.ok) {
-      log?.(`xbot: media upload ${r.status}: ${(await r.text()).slice(0, 120)}`); // visible, never silent
-      return null;
+  // RETRY: a transient card-image render or X upload hiccup used to silently drop the image and post
+  // a text-only tweet (the "where's the slab" bug). Retry a few times with backoff, and LOG every
+  // failure (the fetch-not-ok path was previously silent) so a genuine failure is never invisible.
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const img = await fetch(imageUrl, { signal: AbortSignal.timeout(12_000) });
+      if (!img.ok) {
+        log?.(`xbot: media fetch ${img.status} (attempt ${attempt}/3) ${imageUrl.slice(0, 90)}`);
+        await new Promise((r) => setTimeout(r, 1500 * attempt));
+        continue;
+      }
+      const bytes = Buffer.from(await img.arrayBuffer());
+      if (bytes.length === 0) {
+        log?.(`xbot: media fetch returned 0 bytes (attempt ${attempt}/3)`);
+        await new Promise((r) => setTimeout(r, 1500 * attempt));
+        continue;
+      }
+      if (bytes.length > 5_000_000) return null; // X image cap; skip oversized art rather than fail
+      const uploadUrl = "https://api.x.com/2/media/upload";
+      const form = new FormData();
+      form.append("media", new Blob([bytes], { type: img.headers.get("content-type") || "image/png" }));
+      form.append("media_category", "tweet_image"); // REQUIRED on v2 — omitting it is a 400 (seen live 2026-07-11)
+      const r = await fetch(uploadUrl, { method: "POST", headers: { authorization: oauth1Header("POST", uploadUrl, creds) }, body: form });
+      if (!r.ok) {
+        log?.(`xbot: media upload ${r.status}: ${(await r.text()).slice(0, 120)} (attempt ${attempt}/3)`);
+        await new Promise((r) => setTimeout(r, 1500 * attempt));
+        continue;
+      }
+      const j = (await r.json()) as { data?: { id?: string }; media_id_string?: string };
+      return j.data?.id ?? j.media_id_string ?? null; // v2 shape, v1.1 kept as a fallback parse
+    } catch (e) {
+      log?.(`xbot: media attempt ${attempt}/3 error: ${String(e).slice(0, 100)}`);
+      await new Promise((r) => setTimeout(r, 1500 * attempt));
     }
-    const j = (await r.json()) as { data?: { id?: string }; media_id_string?: string };
-    return j.data?.id ?? j.media_id_string ?? null; // v2 shape, v1.1 kept as a fallback parse
-  } catch {
-    return null;
   }
+  return null;
 }
 
 /** X wraps every URL to 23 chars (t.co). Send the FULL raw text when X will accept it; only
@@ -882,7 +899,9 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
         // Turbo auto-sold a Common for cash — there's no card to keep, just confirm the payout.
         if (card?.autoSoldUsd) {
           const soldImg = cardImageUrl(cfg.siteUrl, card, card.name ? parseCardMeta(card.name) : {}, { soldUsd: card.autoSoldUsd });
-          await reply(`Turbo rip: pulled ${card.name ?? "a card"} and auto-sold it for $${card.autoSoldUsd.toFixed(2)} USDC, paid straight to your wallet.`, p.tweetId, soldImg);
+          // Turbo has no mirror mint, but the buyback cash was paid to the user on Robinhood — link THAT tx.
+          const txLink = s.payoutTx ? ` On-chain: https://robinhoodchain.blockscout.com/tx/${s.payoutTx}` : "";
+          await reply(`Turbo rip: pulled ${card.name ?? "a card"} and auto-sold it for $${card.autoSoldUsd.toFixed(2)} USDC, paid straight to your wallet.${txLink}`, p.tweetId, soldImg);
           delete state.pending[p.sagaId];
           persist();
           continue;
