@@ -426,6 +426,12 @@ async function main(): Promise<void> {
     });
   void tick();
   setInterval(tick, 45_000).unref();
+
+  // FAST HYPER ROLL RESOLUTION: the 45s maintenance tick made players stare at "rolling…" for up to
+  // that long before the block-hash roll resolved (long enough that they refresh, losing the result
+  // banner). The keeper is cheap and idempotent — busy-guarded, and just one nextId call when idle —
+  // so run it on a tight interval too. A roll then lands within a few seconds of the entry block.
+  if (hyperKeep) setInterval(() => void hyperKeep.tick(), 4_000).unref();
 }
 
 main().catch((e) => {
