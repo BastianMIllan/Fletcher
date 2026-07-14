@@ -15,12 +15,9 @@ export type DepositSeen = { sagaId: Hex; from: Hex; amount: bigint; txHash: Hex;
 // Explicit typing for the slice of Intake we touch (events + calls), so strict
 // mode doesn't trip on ethers' dynamic method/filter proxies.
 type Tx = { wait(): Promise<{ hash: string }> };
-type DepositPayload = { log: { transactionHash: string; blockNumber: number } };
 type QueriedLog = { transactionHash: string; blockNumber: number; args: [string, string, bigint] };
 interface IntakeContract {
   filters: { Deposited(): unknown };
-  on(event: string, listener: (sagaId: string, from: string, amount: bigint, ev: DepositPayload) => void): unknown;
-  off(event: string, listener: (sagaId: string, from: string, amount: bigint, ev: DepositPayload) => void): unknown;
   queryFilter(filter: unknown, from: number, to: number | string): Promise<QueriedLog[]>;
   refund(sagaId: string): Promise<Tx>;
   sweep(sagaId: string, to: string, fee: bigint): Promise<Tx>;
@@ -44,13 +41,55 @@ export function liveIntake(cfg: IntakeLiveConfig) {
   const SPAN = Math.max(1, Number(process.env.INTAKE_LOGS_SPAN || 9));
 
   return {
-    /** Subscribe to live deposits. Returns an unsubscribe fn. */
+    /** Subscribe to live deposits. POLLS getLogs over new block ranges rather than using an ethers
+     * event listener (`intake.on`). `.on` relies on a server-side `eth_newFilter` that Alchemy silently
+     * expires ("filter not found" -32000) after a while — which made the worker go DEAF to deposits and
+     * left every rip stuck at await_deposit until it refunded. getLogs is stateless: there is no filter
+     * to expire. Idempotent — re-seeing a deposit is a downstream no-op. Returns an unsubscribe fn. */
     watch(onDeposit: (d: DepositSeen) => void): () => void {
-      const handler = (sagaId: string, from: string, amount: bigint, ev: DepositPayload) => {
-        onDeposit({ sagaId: sagaId as Hex, from: from as Hex, amount, txHash: ev.log.transactionHash as Hex, block: ev.log.blockNumber });
+      const map = (l: QueriedLog): DepositSeen => ({
+        sagaId: l.args[0] as Hex,
+        from: l.args[1] as Hex,
+        amount: l.args[2],
+        txHash: l.transactionHash as Hex,
+        block: l.blockNumber,
+      });
+      const POLL_MS = Math.max(2000, Number(process.env.INTAKE_POLL_MS || 4000));
+      let stopped = false;
+      let cursor = -1; // last block scanned; -1 until the first poll seeds it
+      let timer: ReturnType<typeof setTimeout> | undefined;
+
+      const poll = async (): Promise<void> => {
+        if (stopped || !provider) return;
+        const head = await provider.getBlockNumber();
+        // First poll starts a small window behind head so a deposit landing between the boot catch-up
+        // and here is never skipped (overlap is harmless — onDeposit is idempotent).
+        const from = cursor < 0 ? Math.max(0, head - SPAN) : cursor + 1;
+        if (from > head) return; // no new blocks yet
+        for (let start = from; start <= head; start += SPAN + 1) {
+          const end = Math.min(start + SPAN, head);
+          // eslint-disable-next-line no-await-in-loop
+          const logs = await intake.queryFilter(intake.filters.Deposited(), start, end);
+          for (const l of logs) onDeposit(map(l));
+        }
+        cursor = head;
       };
-      intake.on("Deposited", handler);
-      return () => void intake.off("Deposited", handler);
+
+      const loop = (): void => {
+        if (stopped) return;
+        poll()
+          .catch(() => {
+            /* transient RPC hiccup — keep the cursor and retry next tick; never rely on a live filter */
+          })
+          .finally(() => {
+            if (!stopped) timer = setTimeout(loop, POLL_MS);
+          });
+      };
+      loop();
+      return () => {
+        stopped = true;
+        if (timer) clearTimeout(timer);
+      };
     },
 
     /** Replay deposits from `fromBlock` to the chain head — boot catch-up so a deposit that landed
