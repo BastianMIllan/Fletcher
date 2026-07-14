@@ -76,11 +76,6 @@ export default function HyperPackPage() {
   const [error, setError] = useState<string | null>(null);
   const [showInfo, setShowInfo] = useState(false);
   const [confirmTier, setConfirmTier] = useState<HyperTier | null>(null);
-  // THE LOW-INVENTORY RULE: a tier whose CC machine is low/dead takes NO entries — it
-  // shows UNAVAILABLE exactly like the real gacha, and re-opens on restock. Probed via
-  // the same /api/available gate the gacha page uses. Missing key = assumed up (the
-  // worker's own probe is the final pre-purchase check).
-  const [machineUp, setMachineUp] = useState<Record<string, boolean>>({});
 
   const workerUrl = hyperWorkerUrl();
   const live = !!snap && snap.tiers.length > 0;
@@ -102,42 +97,9 @@ export default function HyperPackPage() {
     };
   }, [workerUrl]);
 
-  // ---- machine availability (the entry gate) ----
-  const tierSlugs = tiers.map((t) => t.machineSlug).join(",");
-  useEffect(() => {
-    if (!tierSlugs) return;
-    let alive = true;
-    const probe = async () => {
-      const results = await Promise.all(
-        tierSlugs.split(",").map(async (slug) => {
-          try {
-            const r = await fetch(`/api/available?slug=${encodeURIComponent(slug)}`, { cache: "no-store" });
-            const d = (await r.json()) as { available?: boolean };
-            return [slug, d.available !== false] as const;
-          } catch {
-            return [slug, true] as const; // probe hiccup — fail open, the worker re-checks pre-purchase
-          }
-        })
-      );
-      if (alive) setMachineUp(Object.fromEntries(results));
-    };
-    void probe();
-    const id = setInterval(probe, 120_000);
-    return () => {
-      alive = false;
-      clearInterval(id);
-    };
-  }, [tierSlugs]);
-
-  // fresh probe the moment the confirm modal opens — the answer must be current when money is next
-  useEffect(() => {
-    if (!confirmTier) return;
-    const slug = confirmTier.machineSlug;
-    void fetch(`/api/available?slug=${encodeURIComponent(slug)}`, { cache: "no-store" })
-      .then((r) => r.json())
-      .then((d: { available?: boolean }) => setMachineUp((m) => ({ ...m, [slug]: d.available !== false })))
-      .catch(() => {});
-  }, [confirmTier]);
+  // No entry gate on inventory: a player can ALWAYS enter. Low CC stock is handled at
+  // fulfillment — a win rips as soon as the machine restocks (usually within the hour), and
+  // if it stays down the contract/worker pays the full pack cost in USDG. A win is never lost.
 
   // ---- my ticket history ----
   const refreshMine = useCallback(async () => {
@@ -316,7 +278,7 @@ export default function HyperPackPage() {
                     disabled={comingSoon || phase !== "idle"}
                     onClick={() => { if (!comingSoon) setConfirmTier(t); }}
                   >
-                    {comingSoon ? "Coming soon" : busy ? label : machineUp[t.machineSlug] === false ? "UNAVAILABLE" : usdcWhole(t.entryCostUsdc)}
+                    {comingSoon ? "Coming soon" : busy ? label : usdcWhole(t.entryCostUsdc)}
                   </button>
                 </div>
               );
@@ -373,8 +335,6 @@ export default function HyperPackPage() {
         const m = getMachine(t.machineSlug);
         const blocked = !live ? "Launching soon — the contract isn't live yet."
           : !address ? "Connect your wallet first."
-          : machineUp[t.machineSlug] === false
-            ? "This machine is low on inventory at CC right now — the tier re-opens when it restocks (usually within hours). Nothing is charged while it's down."
           : !t.open && t.closedReason === "pool refilling" ? "Pool refilling — this tier re-opens as entries rebuild it."
           : !t.open ? "This tier is closed right now."
           : null;
@@ -430,7 +390,7 @@ export default function HyperPackPage() {
               <li>Before your roll even starts, the contract locks the pack&apos;s <b>full cost</b> from the prize pool. If the pool can&apos;t cover a prize, entries are refused — never the other way around.</li>
               <li>Your number is rolled AFTER payment from the hash of the next block, which is unknown at entry. Under the threshold = you win the pack. Nobody, us included, can see or steer a roll.</li>
               <li>A win rips the real CC machine automatically with you as the recipient: full pack-opening, real graded card, normal 72h instant-sell window.</li>
-              <li>If a machine runs low on inventory at CC, its tier shows UNAVAILABLE and takes no entries — exactly like the gacha — until it restocks. A win caught by a restock simply waits for it; if the machine stays down, the win pays out in USDG instead.</li>
+              <li>You can always enter, even if a machine is briefly low at CC. If your pack hits while it&apos;s low, the rip lands the moment it restocks (usually within the hour); if it somehow stays down, your win pays out the full pack cost in USDG instead.</li>
               <li>If we ever fail to deliver within 24h, the contract lets you withdraw the locked pack cost in USDG yourself. A won prize cannot be stranded.</li>
             </ol>
             <div className={styles.oddsTable}>
