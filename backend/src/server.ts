@@ -17,6 +17,7 @@ import type { MemberBuyInput } from "./orchestrator/member-buy";
 import type { SellInput } from "./orchestrator/sell";
 import { xLinkMessage, xUnlinkMessage, xTagVisibilityMessage, type XLinkStore } from "./xbot";
 import { maintenanceUntil, setMaintenance } from "./maintenance";
+import { createReferral, resolveReferral, referralByWallet } from "./referral";
 
 export type RouteResult = { status: number; body: unknown; headers?: Record<string, string> };
 /** Read-only snapshot provider for the Offers inbox (the bid-watcher's `current()`). */
@@ -468,6 +469,33 @@ export async function route(
     if (!/^0x[0-9a-fA-F]{40}$/.test(user)) return { status: 400, body: { error: "invalid user address" } };
     const link = xlinks.byWallet(user);
     return { status: 200, body: link ? { linked: true, handle: link.handle, hidden: !!link.hidden } : { linked: false }, headers: { "cache-control": "no-store" } };
+  }
+  // ---- USER-OWNED REFERRAL GACHAS ----
+  if (method === "GET" && path.startsWith("/referral-by-wallet/")) {
+    // Does this wallet already have a referral link? (the create flow shows "you already have one").
+    const wallet = decodeURIComponent(path.slice("/referral-by-wallet/".length));
+    if (!/^0x[0-9a-fA-F]{40}$/.test(wallet)) return { status: 400, body: { error: "invalid wallet" } };
+    const r = referralByWallet(wallet);
+    return { status: 200, body: r ? { handle: r.handle, wallet: r.wallet, xHandle: r.xHandle ?? null } : { handle: null }, headers: { "cache-control": "no-store", "access-control-allow-origin": "*" } };
+  }
+  if (method === "GET" && path.startsWith("/referral/")) {
+    // Resolve a referral handle -> its payout wallet. Public: the gacha page reads this to attribute an
+    // opened pack (?ref=handle), and the rip path routes the 1% to this wallet.
+    const handle = decodeURIComponent(path.slice("/referral/".length));
+    const r = resolveReferral(handle);
+    return r
+      ? { status: 200, body: { handle: r.handle, wallet: r.wallet, xHandle: r.xHandle ?? null }, headers: { "cache-control": "public, max-age=30", "access-control-allow-origin": "*" } }
+      : { status: 404, body: { found: false }, headers: { "cache-control": "no-store", "access-control-allow-origin": "*" } };
+  }
+  if (method === "POST" && path === "/referral") {
+    // Create/re-save a referral gacha. Wallet path posts {handle, wallet}; the X path resolves the
+    // creator's X-linked wallet first (via /xbot/link) then posts {handle, wallet, xHandle}.
+    const b = (body ?? {}) as { handle?: string; wallet?: string; xHandle?: string };
+    if (!b.handle || !b.wallet) return { status: 400, body: { error: "handle and wallet are required" } };
+    const res = createReferral({ handle: b.handle, wallet: b.wallet, xHandle: b.xHandle });
+    return res.ok
+      ? { status: 200, body: { ok: true, referral: res.referral }, headers: { "access-control-allow-origin": "*" } }
+      : { status: 409, body: { ok: false, error: res.error }, headers: { "access-control-allow-origin": "*" } };
   }
   if (method === "GET" && path.startsWith("/meta/")) {
     // ERC-721 tokenURI target: MirrorCard baseURI points here, so explorers/wallets render
