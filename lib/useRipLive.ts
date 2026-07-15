@@ -10,6 +10,7 @@ import { ROBINHOOD_CHAIN_ID } from "@/lib/chain";
 import {
   ripLiveConfig,
   buildRip,
+  resolveReferralWallet,
   buildBuy,
   buildGift,
   buildOffer,
@@ -79,7 +80,11 @@ export function useRipLive() {
         /* network error reaching our own route — don't block; worker probe still guards funds */
       }
 
-      const { input, depositBase } = await buildRip(cfg, machine, address, turbo); // live CC price + fee buffer
+      // REFERRAL GACHA: if opened through a ?ref=<handle> link, resolve the creator wallet. A valid ref
+      // adds +1% to the deposit (undisplayed) which is wired to that creator after the rip.
+      const ref = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("ref") : null;
+      const referral = await resolveReferralWallet(cfg.workerUrl, ref);
+      const { input, depositBase } = await buildRip(cfg, machine, address, turbo, referral); // live CC price + fee buffer
 
       // 1) Tell the worker FIRST, so its Intake watcher is armed before the deposit lands.
       await postRip(cfg.workerUrl, input);

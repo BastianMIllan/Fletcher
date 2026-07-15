@@ -69,6 +69,8 @@ export type RipInput = {
   vaultRecipient: string;
   turbo?: boolean; // user's per-rip turbo choice
   listing?: ListingBuyInput; // set => buy this specific CC marketplace card (not a random pack)
+  referrer?: string; // referral gacha creator wallet — owed 1% of the pack price
+  referralFeeUsdc?: string; // that 1%, in 6-dec base units
 };
 
 export type RipStatus = {
@@ -531,11 +533,27 @@ export function genSagaId(): `0x${string}` {
  *  deposit = pack price + bridge-fee buffer (a few cents) — the buffer is what keeps the FULL
  *  pack price intact after the Across fast-bridge fee. If CC's live price came in ABOVE what the
  *  UI displayed, we abort (never charge more than the user saw). */
+/** Resolve a referral handle (from ?ref=) to its creator wallet. undefined = no/unknown ref (normal
+ *  rip, no surcharge). Never throws — a bad ref just means a plain rip. */
+export async function resolveReferralWallet(workerUrl: string, ref: string | null | undefined): Promise<{ wallet: string } | undefined> {
+  const h = (ref ?? "").replace(/^@+/, "").toLowerCase();
+  if (!h) return undefined;
+  try {
+    const r = await fetch(`${workerUrl}/referral/${encodeURIComponent(h)}`, { cache: "no-store" });
+    if (!r.ok) return undefined;
+    const j = (await r.json()) as { wallet?: string };
+    return /^0x[0-9a-fA-F]{40}$/.test(j.wallet ?? "") ? { wallet: j.wallet as string } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function buildRip(
   cfg: RipLiveConfig,
   machine: { slug: string; priceUsd: number },
   user: `0x${string}`,
-  turbo = false
+  turbo = false,
+  referral?: { wallet: string } // set => a referral rip: +1% of the pack price, wired to this creator
 ): Promise<{ input: RipInput; depositBase: bigint; livePriceUsd: number }> {
   const livePriceUsd = await fetchLivePriceUsd(machine.slug);
   if (livePriceUsd > machine.priceUsd + 0.01) {
@@ -545,17 +563,22 @@ export async function buildRip(
   }
   const ccBase = toUsdcBase(livePriceUsd);
   const bridged = ccBase + bridgeFeeBuffer(ccBase); // burn amount: pack price survives the fee
+  // Referral gacha: the buyer pays +1% of the pack price on top; that 1% does NOT bridge (it stays on
+  // Robinhood and is wired to the creator after the rip). gachaCost (what bridges) is unchanged.
+  const referralFee = referral ? ccBase / 100n : 0n;
+  const deposit = bridged + referralFee;
   return {
-    depositBase: bridged, // user covers pack + the few-cent network fee (transparent, no markup)
+    depositBase: deposit, // user covers pack + the few-cent network fee (+1% only on a referral link)
     livePriceUsd,
     input: {
       id: genSagaId(),
       user: { base: user },
       machineSlug: machine.slug,
-      pricePaidUsdc: bridged.toString(),
-      gachaCostUsdc: bridged.toString(), // all of it bridges; CC takes the pack price on Solana
+      pricePaidUsdc: deposit.toString(),
+      gachaCostUsdc: bridged.toString(), // all of the base bridges; CC takes the pack price on Solana
       vaultRecipient: cfg.vaultRecipient,
       turbo,
+      ...(referral ? { referrer: referral.wallet, referralFeeUsdc: referralFee.toString() } : {}),
     },
   };
 }
