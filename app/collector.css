@@ -1687,6 +1687,28 @@ a.cc-link-x {
   font-family: var(--font-mono);
   font-weight: 700;
 }
+/* "?" help badge on the Referral gacha button — hover shows the earn explanation */
+.referral-help {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--sc-border-hi);
+  color: var(--sc-text-dim);
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: help;
+  flex: 0 0 auto;
+}
+.referral-help:hover {
+  color: var(--sc-green, #9aff00);
+  border-color: var(--sc-green, #9aff00);
+}
+.referral-cta:hover:not(:disabled) {
+  border-color: var(--sc-green, #9aff00);
+}
 .gift-share-overlay {
   position: fixed;
   inset: 0;

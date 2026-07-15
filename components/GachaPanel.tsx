@@ -3,6 +3,7 @@
 import type { Machine } from "@/lib/types";
 import RipButton from "./RipButton";
 import GiftButton from "./GiftButton";
+import ReferralButton from "./ReferralButton";
 import RecentPulls, { type Opening } from "./RecentPulls";
 import UsdcLogo from "./UsdcLogo";
 import { usd } from "@/lib/engine";
@@ -60,6 +61,7 @@ export default function GachaPanel({
         <div className="gacha-rip">
           <RipButton machine={machine} />
           <GiftButton machine={machine} />
+          <ReferralButton machine={machine} />
         </div>
       </div>
 
