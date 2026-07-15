@@ -403,6 +403,7 @@ async function main(): Promise<void> {
       worker.prewarmMeta(),
       worker.healStuckRips(), // auto-resolve any stuck rip: retry the mint OR bridge-back + refund
       worker.reclaimExpiredGifts(), // auto-refund the payer for unopened gifts past their expiry
+      worker.payReferralFees(), // pay each completed referral rip's 1% to its creator (idempotent)
       worker.checkListings(),
       worker.payoutSoldListings(), // CC-filled sales pay the member automatically
       worker.checkOffers(),

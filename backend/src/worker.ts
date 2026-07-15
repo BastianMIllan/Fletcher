@@ -23,6 +23,7 @@ import type { MemberBuyInput } from "./orchestrator/member-buy";
 import type { DepositSeen } from "./adapters/intake.live";
 import type { CardRef, Hex } from "./orchestrator/types";
 import { parseWon } from "./adapters/cc.live";
+import { isReferralPaid, markReferralPaid } from "./referral";
 
 /** Defensive: older sagas stored CC's raw nftWon OBJECT as `name` (pre-parseWon bug, crashed
  *  the reveal). Sanitize on the way out so every API response carries plain strings. */
@@ -243,6 +244,25 @@ export class Worker {
       payoutTx: inst.state === "auto_sold" ? inst.ctx.refund?.txHash : undefined,
       error: inst.ctx.error,
     };
+  }
+
+  /** REFERRAL PAYOUTS: wire each completed referral rip's 1% to its creator on Robinhood, exactly once.
+   *  Funded by the buyer's +1% deposit (which sweeps to the treasury). Idempotent via a persisted
+   *  paid-set + the payout store's idemKey, so a creator is never paid twice. Runs on the tick. */
+  async payReferralFees(): Promise<void> {
+    const all = this.engines.ripStore.list?.() ?? [];
+    for (const i of all) {
+      const fee = i.ctx.referralFeeUsdc;
+      if ((i.state !== "completed" && i.state !== "auto_sold") || !i.ctx.referrer || !fee || BigInt(fee) <= 0n) continue;
+      if (isReferralPaid(i.id)) continue;
+      try {
+        const r = await this.engines.deps.wallet.sendUsdc({ chain: "base", to: i.ctx.referrer, amount: BigInt(fee), idemKey: `ref:${i.id}` });
+        markReferralPaid(i.id);
+        this.log(`REFERRAL: paid ${(Number(fee) / 1e6).toFixed(4)} USDG to ${i.ctx.referrer.slice(0, 8)}… (rip ${i.id.slice(0, 10)}…) ${r.txHash.slice(0, 12)}…`);
+      } catch (e) {
+        this.log(`referral payout ${i.id.slice(0, 10)}… failed (retry next tick): ${String(e).slice(0, 120)}`);
+      }
+    }
   }
 
   /** Global "Recent Openings" feed — the most recent packs ripped on SCALPERS across ALL

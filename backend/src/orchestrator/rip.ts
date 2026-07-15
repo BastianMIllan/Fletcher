@@ -19,6 +19,8 @@ export type RipInput = {
   via?: string; // rip source tag — "x" when started by the X bot (for the activity feed)
   gift?: boolean; // set => deposit parks at awaiting_open until the recipient opens (gift pack)
   giftPayer?: Hex; // the buyer — refunds always go here, never to the (later) recipient
+  referrer?: Hex; // referral gacha: pay this creator 1% of the pack price on completion
+  referralFeeUsdc?: bigint | string; // that 1%, in 6-dec base units (arrives as a string over HTTP)
 };
 
 export const ripSaga: SagaDef<RipState, RipContext, RipEvent, RipInput> = {
@@ -41,6 +43,8 @@ export const ripSaga: SagaDef<RipState, RipContext, RipEvent, RipInput> = {
       via: input.via,
       gift: input.gift,
       giftPayer: input.giftPayer,
+      referrer: input.referrer,
+      referralFeeUsdc: input.referralFeeUsdc !== undefined ? BigInt(input.referralFeeUsdc) : undefined,
       startedAt: Date.now(),
     };
     return { id: input.id, state: "await_deposit", ctx, commands: [{ kind: "WATCH_DEPOSIT", sagaId: input.id }] };

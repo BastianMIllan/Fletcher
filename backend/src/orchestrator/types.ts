@@ -85,6 +85,9 @@ export type RipContext = {
   // The original buyer (set at create). Every REFUND goes here, never to `user.base` — so a
   // post-redeem failure can't hand the recipient the buyer's money. Unset on a normal rip.
   giftPayer?: Hex;
+  referrer?: Hex; // referral gacha creator — owed 1% of the pack price on completion
+  referralFeeUsdc?: bigint; // that 1%, funded by the buyer's +1% deposit
+  referralPaid?: { txHash: Hex }; // set once the 1% has been wired (idempotency latch)
   deposit?: { txHash: Hex };
   funded?: boolean; // latch: the user's USDC has been swept + bridged + minted on Solana
   bridge?: { burnRef: string; mintRef: string }; // Base burn tx + Solana mint sig

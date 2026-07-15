@@ -87,3 +87,29 @@ export function createReferral(input: { handle: string; wallet: string; xHandle?
 export function _resetReferralsForTest(): void {
   store = {};
 }
+
+// ---- payout idempotency: which rip sagaIds have already had their 1% wired to the creator ----
+const PAID_FILE = join(resolve(process.env.DATA_DIR || join(__dirname, "..", ".saga-state")), "referral-paid.json");
+function loadPaid(): Set<string> {
+  try {
+    return new Set(existsSync(PAID_FILE) ? (JSON.parse(readFileSync(PAID_FILE, "utf8")) as string[]) : []);
+  } catch {
+    return new Set();
+  }
+}
+const paidSet = loadPaid();
+
+export function isReferralPaid(sagaId: string): boolean {
+  return paidSet.has(sagaId);
+}
+export function markReferralPaid(sagaId: string): void {
+  paidSet.add(sagaId);
+  try {
+    mkdirSync(dirname(PAID_FILE), { recursive: true });
+    const tmp = `${PAID_FILE}.tmp`;
+    writeFileSync(tmp, JSON.stringify([...paidSet].slice(-20000)));
+    renameSync(tmp, PAID_FILE);
+  } catch {
+    /* best-effort — the payout's own idemKey is the real double-pay guard */
+  }
+}
