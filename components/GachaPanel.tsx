@@ -10,6 +10,21 @@ import { usd } from "@/lib/engine";
 export type { Opening };
 export type RarityStat = { rarity: string; color: string; pct: number; min: number; max: number; count: number };
 
+// Per-machine hero render (public/machine-*.jpg). Starter keeps the original green FLETCHER machine;
+// Elite has its own; Sealed has no dedicated art yet, so it falls back to the green machine.
+const MACHINE_ART: Record<string, string> = {
+  pokemon_25: "/fletcher-machine.jpg", // Starter — unchanged (the green machine)
+  pokemon_50: "/machine-elite.jpg",
+  firegrass_100: "/machine-fire.jpg",
+  water_100: "/machine-water.jpg",
+  pokemon_250: "/machine-legendary.jpg",
+  pokemon_1000: "/machine-grail.jpg",
+  pokemon_2500: "/machine-mythic.jpg",
+  onepiece_50: "/machine-onepiece-ocean.jpg",
+  onepiece_250: "/machine-onepiece.jpg",
+  sports_100: "/machine-sports.jpg",
+};
+
 export default function GachaPanel({
   machine,
   stats,
@@ -21,7 +36,7 @@ export default function GachaPanel({
 }) {
   const bigWin =
     (machine.odds.find((o) => o.rarity === "Epic")?.pct ?? 0) + (machine.odds.find((o) => o.rarity === "Rare")?.pct ?? 0);
-  const machineImg = "/fletcher-machine.jpg";
+  const machineImg = MACHINE_ART[machine.slug] ?? "/fletcher-machine.jpg";
 
   return (
     <aside className="gacha-panel">
