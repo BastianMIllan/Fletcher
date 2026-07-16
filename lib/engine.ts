@@ -165,6 +165,8 @@ const PACK_BY_SLUG: Record<string, string> = {
   pokemon_250: "legendary",
   pokemon_1000: "grail",
   onepiece_250: "grail",
+  espider_25: "marvel",
+  espider_50: "marvel",
 };
 export function packArt(slug: string): { front: string; back: string } {
   const key = PACK_BY_SLUG[slug] ?? "grail";

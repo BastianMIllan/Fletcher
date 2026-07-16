@@ -12,6 +12,7 @@ const PACKS: [string, string][] = [
   ["Elite", "pokemon_50"],
   ["Legendary", "pokemon_250"],
   ["Grail", "pokemon_1000"],
+  ["Marvel", "espider_25"],
 ];
 
 export default function DevRevealTest() {
