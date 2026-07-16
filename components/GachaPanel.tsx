@@ -24,6 +24,9 @@ const MACHINE_ART: Record<string, string> = {
   onepiece_50: "/machine-onepiece-ocean.jpg",
   onepiece_250: "/machine-onepiece.jpg",
   sports_100: "/machine-sports.jpg",
+  // Both Marvel machines share the one Spider-Man render (no per-tier art yet).
+  espider_25: "/machine-spiderman.jpg",
+  espider_50: "/machine-spiderman.jpg",
 };
 
 export default function GachaPanel({
