@@ -123,12 +123,29 @@ export const MACHINES: Machine[] = [
     category: "Sports",
     buybackPct: 90,
   },
+  // Spider-Man — CC's two comic gachas (espider_25 / espider_50): graded slabs and comics
+  // (1973 Amazing Spider-Man, Spider-Man 2099 CGC 9.8…). CC marks both `public:false` and
+  // creator-owned, so they're absent from CC's storefront but sell keylessly like any other
+  // machine — see PRIVATE_MACHINES in lib/collectorcrypt.ts, which is what keeps these two
+  // refreshing live instead of freezing on the numbers below.
+  // CC's own name field is wrong for espider_50 (it repeats "CB Spider-Man 25"), which is
+  // harmless only because overlayLive never copies CC's name — don't "fix" it to pull one.
+  {
+    ...machine("espider_25", "Spider-Man Pack", 25, 25, "🕷️", "linear-gradient(150deg,#e23b3b,#3b6bff)", "#e23b3b", 421, odds(0.8, 0.15, 0.04, 0.01)),
+    category: "Spider-Man",
+  },
+  {
+    ...machine("espider_50", "Spider-Man Elite Pack", 50, 52, "🕸️", "linear-gradient(150deg,#1a1a2e,#e23b3b 55%,#3b6bff)", "#3b6bff", 304, odds(0.75, 0.2, 0.04, 0.01)),
+    category: "Spider-Man",
+  },
 ];
 
 export const CATEGORIES: { key: string; label: string; logo: string }[] = [
   { key: "Pokemon", label: "Pokémon", logo: "/logo-pokemon.png" },
   { key: "One Piece", label: "One Piece", logo: "/logo-onepiece.png" },
   { key: "Sports", label: "Sports", logo: "/logo-sports.png" },
+  // Empty logo → the tab renders a wordmark instead of an <img> (see app/gacha/page.tsx).
+  { key: "Spider-Man", label: "Spider-Man", logo: "" },
 ];
 
 export function getMachine(slug: string): Machine | undefined {

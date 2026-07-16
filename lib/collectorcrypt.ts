@@ -21,6 +21,11 @@ const CC_API_KEY = process.env.CC_API_KEY ?? ""; // x-api-key (required for gach
 // is what keeps the gacha page honest: EV moves as cards get pulled/restocked,
 // and CC's instant-buyback % differs per machine (85 / 90 / 93) — hardcoded
 // copies drifted within days of being written.
+// CC marks creator-owned machines `public:false` — hidden from CC's own storefront, but still
+// sold keylessly to any address (generatePack returns a real tx; verified live). They must be
+// named here or the overlay below skips them and serves the frozen fallback numbers forever.
+const PRIVATE_MACHINES = new Set(["espider_25", "espider_50"]);
+
 export async function listMachines(): Promise<Machine[]> {
   if (typeof window !== "undefined") return MACHINES; // client renders preloaded
   try {
@@ -28,7 +33,7 @@ export async function listMachines(): Promise<Machine[]> {
     if (!res.ok) throw new Error(`CC /api/machines ${res.status}`);
     const rows = ((await res.json()) as { machines?: Record<string, any>[] })?.machines;
     if (!Array.isArray(rows)) return MACHINES;
-    const live = new Map(rows.filter((r) => r.public).map((r) => [String(r.code), r]));
+    const live = new Map(rows.filter((r) => r.public || PRIVATE_MACHINES.has(String(r.code))).map((r) => [String(r.code), r]));
     return MACHINES.map((m) => overlayLive(m, live.get(m.slug)));
   } catch {
     return MACHINES; // offline / CC down → static fallback
