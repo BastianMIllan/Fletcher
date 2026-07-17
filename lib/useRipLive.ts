@@ -20,6 +20,12 @@ import {
   postGiftOpen,
   postOffer,
   postMemberBuy,
+  postRedeem,
+  fetchRedeemStatus,
+  redeemMessage,
+  redeemStatusMessage,
+  genSagaId,
+  toUsdcBase,
   waitForRip,
   waitForOfferPlacement,
   waitForMemberBuy,
@@ -30,6 +36,9 @@ import {
   type RipStatus,
   type OfferStatus,
   type MemberBuyStatus,
+  type RedeemShip,
+  type RedeemQuote,
+  type RedeemStatus,
 } from "./rip-live";
 
 export type RipLivePhase = "approving" | "depositing" | "processing" | "done" | "manual" | "error";
@@ -493,5 +502,140 @@ export function useRipLive() {
     [address]
   );
 
-  return { ripLive, buyLive, offerLive, memberBuyLive, giftLive, openGiftLive, ensureMirrorApproval, ready };
+  // ---------------------------------------------------------------------------
+  // The approve+deposit half of every paid flow, in ONE place.
+  //
+  // This block is currently copy-pasted five times above (ripLive, buyLive, offerLive,
+  // memberBuyLive, giftLive) — redeem would have been the sixth. Extracted here and used
+  // by redeemLive only; porting the other five is a separate change, because they're live
+  // money paths and each deserves its own verification rather than riding along on this one.
+  //
+  // Both guards are load-bearing and were learned the hard way upstream:
+  //   - the allowance re-poll: a load-balanced RPC can serve a node that hasn't seen the
+  //     approve yet, which spuriously reverts a real deposit;
+  //   - the deposit retry: retries a stale-node revert, but NEVER a wallet rejection
+  //     (retrying a rejection re-prompts a user who already said no).
+  // ---------------------------------------------------------------------------
+  const payIntake = useCallback(
+    async (sagaId: `0x${string}`, depositBase: bigint, onPhase?: (p: RipLivePhase) => void): Promise<`0x${string}`> => {
+      const cfg = ripLiveConfig();
+      if (!cfg) throw new Error("rip-live not configured");
+      if (!address) throw new Error("connect your wallet");
+      if (!publicClient) throw new Error("no Robinhood RPC client");
+
+      onPhase?.("approving");
+      const readAllowance = async () =>
+        (await publicClient.readContract({
+          address: cfg.usdcAddress,
+          abi: ERC20_APPROVE_ABI,
+          functionName: "allowance",
+          args: [address, cfg.intakeAddress],
+        })) as bigint;
+      if ((await readAllowance()) < depositBase) {
+        const approveHash = await writeContractAsync({
+          address: cfg.usdcAddress,
+          abi: ERC20_APPROVE_ABI,
+          functionName: "approve",
+          args: [cfg.intakeAddress, (1n << 256n) - 1n],
+          chainId: ROBINHOOD_CHAIN_ID,
+        });
+        await publicClient.waitForTransactionReceipt({ hash: approveHash });
+        for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) {
+          await new Promise((r) => setTimeout(r, 1500));
+        }
+      }
+
+      onPhase?.("depositing");
+      let depositHash: `0x${string}` | undefined;
+      let lastErr: unknown;
+      for (let i = 0; i < 3 && !depositHash; i++) {
+        try {
+          depositHash = await writeContractAsync({
+            address: cfg.intakeAddress,
+            abi: INTAKE_DEPOSIT_ABI,
+            functionName: "deposit",
+            args: [sagaId, depositBase],
+            chainId: ROBINHOOD_CHAIN_ID,
+          });
+        } catch (e) {
+          lastErr = e;
+          const msg = e instanceof Error ? e.message : String(e);
+          if (/user rejected|user denied|rejected the request/i.test(msg)) throw e;
+          await new Promise((r) => setTimeout(r, 2500));
+        }
+      }
+      if (!depositHash) throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+      await publicClient.waitForTransactionReceipt({ hash: depositHash });
+      return depositHash;
+    },
+    [address, publicClient, writeContractAsync]
+  );
+
+  /** Redeem the physical slab: file the request, pay CC's bill, wait for the mirror to be escrowed.
+   *
+   *  The deposit is the EXACT quote — no bridgeFeeBuffer. That buffer exists only because rip funds
+   *  must survive the Across hop to Solana; this fee stays in the treasury on Robinhood Chain (the
+   *  owner pays CC out-of-band), so charging a buffer would be charging a markup. Same reasoning as
+   *  buildMemberBuy.
+   *
+   *  We deposit the WORKER's quote, not the form's: /redeem re-prices server-side, so this is the
+   *  only number guaranteed to match what was recorded. */
+  const redeemLive = useCallback(
+    async (
+      card: { mint: string; mirrorTokenId: string; name: string; valueUsd: number },
+      ship: RedeemShip,
+      signMessage: (msg: string) => Promise<string>,
+      onPhase?: (p: RipLivePhase, s?: RedeemStatus) => void
+    ): Promise<{ id: string; quote: RedeemQuote; status: RedeemStatus["status"] }> => {
+      const cfg = ripLiveConfig();
+      if (!cfg) throw new Error("redemption isn't live yet (deploy addresses missing)");
+      if (!address) throw new Error("connect your wallet");
+
+      // Never start a payment mid-deploy — the user gets "we're updating" instead of a
+      // confusing revert, and no money moves.
+      if (!(await workerHealth(cfg.workerUrl))) throw new Error(UPDATING_MESSAGE);
+
+      const sagaId = genSagaId();
+      const ts = Date.now();
+      const sig = await signMessage(redeemMessage(card.mint, sagaId, ts));
+
+      // Tell the worker FIRST so its Intake watcher is armed before the deposit lands. This also
+      // runs the ownership + Free-state checks, so an ineligible card is refused BEFORE the user
+      // is asked for a single wallet popup.
+      const { id, quote } = await postRedeem(cfg.workerUrl, {
+        wallet: address,
+        cardMint: card.mint,
+        mirrorTokenId: card.mirrorTokenId,
+        cardName: card.name,
+        insuredUsd: card.valueUsd,
+        ship,
+        sagaId,
+        ts,
+        sig,
+      });
+
+      await payIntake(sagaId, toUsdcBase(quote.totalUsd), onPhase);
+
+      // The worker escrows the mirror on the confirmed deposit. Poll until it has.
+      onPhase?.("processing");
+      const statusSig = async () => {
+        const t = Date.now();
+        return { ts: t, sig: await signMessage(redeemStatusMessage(id, t)) };
+      };
+      let last: RedeemStatus | null = null;
+      const auth = await statusSig();
+      for (let i = 0; i < 80; i++) {
+        last = await fetchRedeemStatus(cfg.workerUrl, { wallet: address, id, ...auth });
+        if (last && (last.status === "escrowed" || last.status === "shipped" || last.status === "manual_review")) break;
+        onPhase?.("processing", last ?? undefined);
+        await new Promise((r) => setTimeout(r, 2500));
+      }
+      const status = last?.status ?? "paid";
+      onPhase?.(status === "manual_review" ? "manual" : status === "escrowed" || status === "shipped" ? "done" : "processing", last ?? undefined);
+      return { id, quote, status };
+    },
+    [address, payIntake]
+  );
+
+  return { ripLive, buyLive, offerLive, memberBuyLive, giftLive, openGiftLive, redeemLive, ensureMirrorApproval, ready };
 }

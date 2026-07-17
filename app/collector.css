@@ -3593,6 +3593,50 @@ a.cc-link-x {
   font-size: 15px;
 }
 
+/* ---- redeem strip: full width under the two action columns ----
+   Deliberately NOT a third column of .inv-act-panel — that grid is `1fr 1px 1fr`
+   and a third track crushes both actions on narrow screens. */
+.inv-redeem-strip {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 16px 26px;
+  margin: 2px 0;
+}
+.inv-redeem-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0; /* let the note wrap instead of pushing the button off */
+  flex: 1;
+}
+.inv-redeem-btn {
+  width: auto;
+  min-width: 132px;
+  margin-top: 0; /* .inv-act-btn's `margin-top:auto` is for column layout, not this row */
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+/* An <a> can't use :disabled — mirror the disabled look and kill the click. */
+.inv-redeem-btn.is-off {
+  opacity: 0.4;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+@media (max-width: 720px) {
+  .inv-redeem-strip {
+    flex-direction: column;
+    align-items: stretch;
+    padding: 16px 20px;
+  }
+  .inv-redeem-btn {
+    width: 100%;
+  }
+}
+
 .inv-data-panel {
   padding: 6px 22px 18px;
   margin-top: 4px;

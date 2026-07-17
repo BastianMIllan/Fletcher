@@ -139,6 +139,9 @@ export const listMessage = (cardMint: string, priceUsd: number, ts: number) =>
 export const delistMessage = (cardMint: string, ts: number) => `SCALPERS: delist ${cardMint} ts ${ts}`;
 export const sellMessage = (cardMint: string, sagaId: string, ts: number) =>
   `SCALPERS: sell ${cardMint} saga ${sagaId} ts ${ts}`;
+export const redeemMessage = (cardMint: string, sagaId: string, ts: number) =>
+  `FLETCHER: redeem ${cardMint} saga ${sagaId} ts ${ts}`;
+export const redeemStatusMessage = (id: string, ts: number) => `FLETCHER: redeem-status ${id} ts ${ts}`;
 
 export async function postList(
   workerUrl: string,
@@ -236,6 +239,94 @@ export async function postMemberBuy(workerUrl: string, input: MemberBuyInput): P
     const j = (await r.json().catch(() => ({}))) as { error?: string };
     throw new Error(j.error ?? `buy start failed (${r.status})`);
   }
+}
+
+// ---------------------------------------------------------------------------
+// REDEEM — ship the real slab. The fee is CC's own bill (2% of insured value +
+// shipping), passed through with no markup.
+// ---------------------------------------------------------------------------
+
+export type RedeemShip = {
+  fullName: string;
+  country: string;
+  streetAddress: string;
+  city: string;
+  state: string;
+  apartment?: string;
+  zip?: string;
+  phone?: string;
+  email?: string;
+};
+
+export type RedeemQuote = {
+  region: string;
+  insuredUsd: number;
+  withdrawFeeUsd: number;
+  shippingUsd: number;
+  signatureUsd: number;
+  insuranceUsd: number;
+  totalUsd: number;
+};
+
+export type RedeemStatus = {
+  id: string;
+  status: "awaiting_payment" | "paid" | "escrowed" | "shipped" | "cancelled" | "manual_review";
+  quote?: RedeemQuote;
+  escrowTx?: string;
+  trackingRef?: string;
+};
+
+/** Price a redemption. The worker owns the rates — this is display only; /redeem re-quotes
+ *  server-side, so a tampered number here is ignored rather than charged. */
+export async function fetchRedeemQuote(workerUrl: string, insuredUsd: number, country: string): Promise<RedeemQuote> {
+  const r = await fetch(`${workerUrl}/redeem-quote`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ insuredUsd, country }),
+  });
+  const j = (await r.json()) as { quote?: RedeemQuote; error?: string };
+  if (!r.ok || !j.quote) throw new Error(j.error ?? `couldn't price the redemption (${r.status})`);
+  return j.quote;
+}
+
+/** File the request (status awaiting_payment). Returns the worker's OWN quote — deposit that
+ *  number, not the one the form rendered, so client and server can never disagree on the charge. */
+export async function postRedeem(
+  workerUrl: string,
+  input: {
+    wallet: `0x${string}`;
+    cardMint: string;
+    mirrorTokenId: string;
+    cardName: string;
+    insuredUsd: number;
+    ship: RedeemShip;
+    sagaId: string;
+    ts: number;
+    sig: string;
+  }
+): Promise<{ id: string; quote: RedeemQuote }> {
+  const r = await fetch(`${workerUrl}/redeem`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const j = (await r.json()) as { id?: string; quote?: RedeemQuote; error?: string };
+  if (!r.ok || !j.id || !j.quote) throw new Error(j.error ?? `couldn't open the redemption (${r.status})`);
+  return { id: j.id, quote: j.quote };
+}
+
+export async function fetchRedeemStatus(
+  workerUrl: string,
+  input: { wallet: `0x${string}`; id: string; ts: number; sig: string }
+): Promise<RedeemStatus | null> {
+  const r = await fetch(`${workerUrl}/redeem-status`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+    cache: "no-store",
+  });
+  if (!r.ok) return null;
+  return (await r.json()) as RedeemStatus;
 }
 
 export async function waitForMemberBuy(

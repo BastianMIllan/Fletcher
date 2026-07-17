@@ -239,6 +239,43 @@ export default function InventoryDetail({
             </div>
           </div>
 
+          {/* ---- redeem the real slab ----
+              A full-width strip rather than a third column: .inv-act-panel is a hard
+              `1fr 1px 1fr` grid (collector.css), and a third column would fight it and
+              crush on mobile. Disabled while listed — a listed mirror is ListedBase, which
+              the worker's Free-state check rejects; better to never offer it than to take
+              the click and fail. */}
+          <div className="inv-panel inv-redeem-strip">
+            <div className="inv-redeem-copy">
+              <div className="inv-act-head">
+                <svg className="inv-act-ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5">
+                  <path d="M2 5.5 8 2.5l6 3v5L8 13.5l-6-3z" />
+                  <path d="M2 5.5 8 8.5l6-3M8 8.5v5" />
+                </svg>
+                Redeem physical card
+              </div>
+              <div className="inv-act-note">
+                {listed
+                  ? "Delist it first — a listed card can’t be shipped."
+                  : "Burn the wrapper and have the real graded slab posted to you. You pay Collector Crypt’s own fee — we add nothing."}
+              </div>
+            </div>
+            <a
+              className={`sc-btn inv-act-btn inv-redeem-btn${!card.mirrorTokenId || listed ? " is-off" : ""}`}
+              href={!card.mirrorTokenId || listed ? undefined : `/redeem/${card.mint}`}
+              aria-disabled={!card.mirrorTokenId || listed}
+              title={
+                !card.mirrorTokenId
+                  ? "This card has no mirror to redeem yet"
+                  : listed
+                    ? "Delist this card before redeeming it"
+                    : undefined
+              }
+            >
+              Redeem
+            </a>
+          </div>
+
           {/* ---- tabs: details / offers ---- */}
           <div className="inv-tabs">
             <button
