@@ -24,6 +24,8 @@ import {
   fetchRedeemStatus,
   redeemMessage,
   redeemStatusMessage,
+  postBattleJoin,
+  battleJoinMessage,
   genSagaId,
   toUsdcBase,
   waitForRip,
@@ -637,5 +639,31 @@ export function useRipLive() {
     [address, payIntake]
   );
 
-  return { ripLive, buyLive, offerLive, memberBuyLive, giftLive, openGiftLive, redeemLive, ensureMirrorApproval, ready };
+  /** Claim a battle seat + pay for it. The join call arms the seat's parked rip on the worker
+   *  FIRST (Intake watcher armed before the deposit lands — same order as every rip), and the
+   *  deposit is the WORKER's number: the server froze the price at battle creation and the
+   *  client never chooses an amount. After payment the battle page's polling takes over —
+   *  there is nothing per-seat to wait for until the lobby fills. */
+  const joinBattleLive = useCallback(
+    async (
+      battleId: string,
+      signMessage: (msg: string) => Promise<string>,
+      onPhase?: (p: RipLivePhase) => void
+    ): Promise<{ seatIdx: number }> => {
+      const cfg = ripLiveConfig();
+      if (!cfg) throw new Error("battles aren't live yet (deploy addresses missing)");
+      if (!address) throw new Error("connect your wallet");
+      if (!(await workerHealth(cfg.workerUrl))) throw new Error(UPDATING_MESSAGE);
+
+      const sagaId = genSagaId();
+      const ts = Date.now();
+      const sig = await signMessage(battleJoinMessage(battleId, sagaId, ts));
+      const seat = await postBattleJoin(cfg.workerUrl, { battleId, wallet: address, sagaId, ts, sig });
+      await payIntake(sagaId as `0x${string}`, BigInt(seat.depositUsdc), onPhase);
+      return { seatIdx: seat.seatIdx };
+    },
+    [address, payIntake]
+  );
+
+  return { ripLive, buyLive, offerLive, memberBuyLive, giftLive, openGiftLive, redeemLive, joinBattleLive, ensureMirrorApproval, ready };
 }

@@ -3593,6 +3593,217 @@ a.cc-link-x {
   font-size: 15px;
 }
 
+/* ---------- PACK BATTLES: lobby slots, center stage, seat columns ---------- */
+.bt-lobby-packs {
+  display: flex;
+  justify-content: center;
+  gap: 26px;
+  flex-wrap: wrap;
+}
+.bt-lobby-slot {
+  width: 110px;
+  text-align: center;
+}
+.bt-lobby-foil {
+  width: 74px;
+  height: 126px;
+  object-fit: contain;
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.5));
+  transition: opacity 0.3s;
+}
+.bt-lobby-slot.is-claimed .bt-lobby-foil {
+  animation: btBob 3.2s ease-in-out infinite;
+}
+@keyframes btBob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-7px); }
+}
+/* the stage: one reveal at a time, full cinematic. Position:relative so the pixi/three
+   canvases (absolutely positioned fills) stack inside it. */
+.bt-stage {
+  position: relative;
+  height: 460px;
+  margin-bottom: 14px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.bt-cinema {
+  position: absolute;
+  inset: 0;
+}
+.bt-cinema > * {
+  position: absolute !important;
+  inset: 0;
+}
+.bt-cinema-who {
+  position: absolute;
+  top: 14px;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 11.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--sc-text-dim);
+  z-index: 5;
+}
+.bt-waiting {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+.bt-waiting-foil {
+  width: 108px;
+  height: 184px;
+  object-fit: contain;
+  animation: btArmed 1.6s ease-in-out infinite;
+  filter: drop-shadow(0 8px 26px rgba(0, 0, 0, 0.55));
+}
+@keyframes btArmed {
+  0%, 100% { transform: scale(1) rotate(-1.5deg); }
+  50% { transform: scale(1.04) rotate(1.5deg); }
+}
+.bt-waiting-copy {
+  text-align: center;
+}
+.bt-crown {
+  text-align: center;
+  animation: btCrownIn 0.5s ease-out;
+}
+@keyframes btCrownIn {
+  from { transform: scale(0.85); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+.bt-crown-title {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-size: 34px;
+  letter-spacing: 0.14em;
+  color: var(--sc-red);
+  text-shadow: 0 0 26px rgba(154, 255, 0, 0.5);
+}
+.bt-crown-wallet {
+  font-family: var(--font-mono, monospace);
+  font-size: 19px;
+  margin-top: 6px;
+}
+.bt-crown-total {
+  color: var(--sc-text-dim);
+  font-size: 13.5px;
+  margin-top: 6px;
+}
+.bt-cols {
+  display: grid;
+  gap: 12px;
+}
+.bt-col {
+  background: var(--sc-surface-solid);
+  border: 1px solid var(--sc-border);
+  border-radius: 14px;
+  padding: 12px 12px 14px;
+  min-width: 0;
+  transition: border-color 0.3s, box-shadow 0.3s;
+}
+.bt-col-hot {
+  border-color: rgba(154, 255, 0, 0.45);
+}
+.bt-col-win {
+  border-color: rgba(154, 255, 0, 0.7);
+  animation: btWinPulse 1.6s ease-in-out infinite;
+}
+@keyframes btWinPulse {
+  0%, 100% { box-shadow: 0 0 0 rgba(154, 255, 0, 0); }
+  50% { box-shadow: 0 0 26px rgba(154, 255, 0, 0.28); }
+}
+.bt-col-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  margin-bottom: 10px;
+  min-width: 0;
+}
+.bt-you,
+.bt-winchip {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  border-radius: 999px;
+  padding: 2px 7px;
+  flex: none;
+}
+.bt-you {
+  color: #38e0ff;
+  border: 1px solid rgba(56, 224, 255, 0.4);
+}
+.bt-winchip {
+  color: var(--sc-red);
+  border: 1px solid rgba(154, 255, 0, 0.5);
+}
+.bt-card {
+  text-align: center;
+}
+.bt-card-img {
+  width: 100%;
+  max-width: 130px;
+  aspect-ratio: 0.72;
+  object-fit: cover;
+  border-radius: 8px;
+  animation: btCardIn 0.45s ease-out;
+}
+@keyframes btCardIn {
+  from { transform: translateY(-16px) scale(0.92); opacity: 0; }
+  to { transform: translateY(0) scale(1); opacity: 1; }
+}
+.bt-card-blank {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px dashed var(--sc-border-hi);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  animation: none;
+}
+.bt-card-name {
+  font-size: 11.5px;
+  margin-top: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.bt-card-val {
+  font-family: var(--font-mono, monospace);
+  font-weight: 700;
+  font-size: 16px;
+  margin-top: 3px;
+}
+.bt-card-val.is-win {
+  color: var(--sc-red);
+}
+.bt-lost {
+  font-size: 10.5px;
+  color: var(--sc-text-mute);
+  margin-top: 4px;
+}
+.bt-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--sc-red);
+  animation: btDot 1s ease-in-out infinite;
+}
+@keyframes btDot {
+  0%, 100% { opacity: 0.25; transform: scale(0.8); }
+  50% { opacity: 1; transform: scale(1.2); }
+}
+@media (max-width: 720px) {
+  .bt-stage { height: 380px; }
+  .bt-cols { grid-template-columns: repeat(2, 1fr) !important; }
+}
+
 /* ---- redeem strip: full width under the two action columns ----
    Deliberately NOT a third column of .inv-act-panel — that grid is `1fr 1px 1fr`
    and a third track crushes both actions on narrow screens. */
