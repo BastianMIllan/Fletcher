@@ -11,6 +11,18 @@ import { ripLiveConfig } from "@/lib/rip-live";
 
 const HELP = "Share this referral gacha link and earn 1% of all rips, straight to your connected wallet.";
 
+/** Share/referral nodes glyph — no emoji (house rule). */
+function ReferralIcon({ size = 15 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="18" cy="5" r="3" />
+      <circle cx="6" cy="12" r="3" />
+      <circle cx="18" cy="19" r="3" />
+      <path d="M8.6 13.5l6.8 3.9M15.4 6.6l-6.8 3.9" />
+    </svg>
+  );
+}
+
 export default function ReferralButton({ machine }: { machine: Machine }) {
   const { walletConnected, launched } = useScalpers();
   const [open, setOpen] = useState(false);
@@ -21,12 +33,10 @@ export default function ReferralButton({ machine }: { machine: Machine }) {
         className="gift-cta referral-cta"
         disabled={disabled}
         onClick={() => setOpen(true)}
-        title={disabled ? "Connect your wallet to create a referral gacha" : "Create your referral gacha link"}
+        title={disabled ? "Connect your wallet to create a referral gacha" : HELP}
       >
+        <ReferralIcon size={15} />
         <span>Referral gacha</span>
-        <span className="referral-help" title={HELP} aria-label={HELP} onClick={(e) => e.stopPropagation()}>
-          ?
-        </span>
       </button>
       {open && <ReferralModal machine={machine} onClose={() => setOpen(false)} />}
     </>
