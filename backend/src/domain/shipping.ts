@@ -20,11 +20,11 @@
 // calling /redeem/estimate and deleting the table below. Until then: re-check
 // the doc when a redemption's real CC cost doesn't match what we charged.
 //
-// ---- UNVERIFIED: the 2% ---------------------------------------------------
-// WITHDRAW_FEE_PCT is corroborated by CC-FINDINGS.md and 3rd parties, but is
-// NOT in CC's own docs, and the Shipping API's own example response shows
-// `feesPrice: 0`. If it does not actually apply we over-charge every redemption.
-// Confirm against one real CC redemption before trusting it.
+// ---- the 2% ---------------------------------------------------------------
+// WITHDRAW_FEE_PCT is absent from CC's own docs and their Shipping API example
+// even shows `feesPrice: 0`, so it looks wrong on first read. It isn't —
+// confirmed with CC 2026-07-16. Don't "fix" it back to 0 on the strength of
+// that example response.
 // ============================================================
 
 export type ShipRegion = "USA" | "Canada" | "Europe" | "AustraliaNZ" | "RestOfWorld";
