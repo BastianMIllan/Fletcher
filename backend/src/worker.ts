@@ -1487,8 +1487,12 @@ export class Worker {
     const sagaId = String(input.sagaId);
     if (!/^0x[0-9a-f]{64}$/i.test(sagaId)) throw new Error("bad saga id");
     if (await this.engines.ripStore.load(sagaId)) throw new Error("saga id already used");
-    // Re-validate after the await above — a concurrent join may have taken the last seat.
+    // Re-validate after the await above — a concurrent join may have taken the last seat,
+    // and the SAME wallet may have raced a second join past the dup check. (Adversarial
+    // review: the original re-check tested status+count but not the wallet, so one wallet
+    // could occupy two seats by firing two joins concurrently.)
     if (b.status !== "open" || b.seats.length >= b.seatsTotal) throw new Error("battle filled while you were joining");
+    if (b.seats.some((s) => s.wallet.toLowerCase() === wallet.toLowerCase())) throw new Error("you already have a seat in this battle");
     const vaultRecipient = process.env.VAULT_ADDRESS;
     if (!vaultRecipient) throw new Error("battles unavailable: VAULT_ADDRESS not configured");
 
@@ -1616,6 +1620,20 @@ export class Worker {
   private async advanceBattle(b: Battle): Promise<void> {
     const now = Date.now();
 
+    // A freed seat's late deposit can mine in ANY battle state — the claimant's tx confirms
+    // whenever it confirms. Sweep tombstones on EVERY pass, and never resolve a battle while
+    // one is outstanding. (Adversarial review: the original open/terminal-only sweep stranded
+    // a late deposit forever the moment the battle settled — resolved=true skips the battle,
+    // and battle sagas never enter the gifts store, so nothing else could reclaim it.)
+    await this.sweepDroppedSeats(b);
+    if (b.status === "settled") {
+      if (!b.resolved && !(b.droppedSeats ?? []).length) {
+        b.resolved = true;
+        this.touchBattle(b);
+      }
+      return;
+    }
+
     if (b.status === "open") {
       if (now > b.expiresAt) {
         b.status = "expired";
@@ -1638,6 +1656,13 @@ export class Worker {
       }
       if (b.seats.length === b.seatsTotal) {
         const states = await Promise.all(b.seats.map((s) => this.ripStatus(s.sagaId)));
+        // Re-check AFTER the await: a creator cancel can land while we were reading saga
+        // states, and flipping to "ripping" here would silently clobber a cancel the UI
+        // already reported as "refunded". (Adversarial review finding.)
+        if ((b.status as Battle["status"]) !== "open") {
+          if (changed) this.touchBattle(b);
+          return;
+        }
         if (states.every((st) => st.found && String(st.state) === "awaiting_open")) {
           b.status = "ripping";
           b.ripCursor = 0;
@@ -1647,7 +1672,6 @@ export class Worker {
         }
       }
       if (changed) this.touchBattle(b);
-      await this.sweepDroppedSeats(b);
       return;
     }
 
@@ -1735,6 +1759,17 @@ export class Worker {
           this.touchBattle(b);
           return;
         }
+        // FAIRNESS GUARD: CC occasionally returns no insured value for a just-won card (the
+        // pool listing may no longer contain it). A $0 card can't win, so settling would hand
+        // the pot to whoever's card HAPPENED to have data — the genuinely best card could
+        // lose to a data gap. Void instead: everyone keeps their own pull. (Review finding.)
+        if (cards.some((c) => !((c as { insuredUsd: number }).insuredUsd > 0))) {
+          b.status = "void";
+          b.note = "a pulled card came back from CC with no insured value — voided for fairness: everyone keeps their own pull";
+          this.log(`⚔️ BATTLE ${b.id}: VOID (zero/missing insured value on a pull — never settle on a data gap)`);
+          this.touchBattle(b);
+          return;
+        }
         const r = pickBattleWinner(b.id, cards as { mint: string; insuredUsd: number }[]);
         b.winnerSeat = r.winnerSeat;
         b.winnerWallet = b.seats[r.winnerSeat]!.wallet;
@@ -1760,7 +1795,9 @@ export class Worker {
       }
       if (b.seats.every((s) => !s.tokenId || s.settleTx)) {
         b.status = "settled";
-        b.resolved = true;
+        // Only fully resolved once no freed-seat tombstone is outstanding — a late deposit
+        // must still be findable after settlement (the top-of-tick sweep handles it).
+        b.resolved = !(b.droppedSeats ?? []).length;
         const total = b.seats.reduce((sum, s) => sum + (s.card?.insuredUsd ?? 0), 0);
         b.note = undefined;
         this.log(`🏆 BATTLE ${b.id} SETTLED: ${winner} takes ${b.seats.length} cards ($${total} insured)`);
@@ -1799,7 +1836,12 @@ export class Worker {
           this.log(`⚔️ BATTLE ${b.id}: refunding parked seat of ${seat.wallet}`);
           unresolved++;
         } else if (!st.found || state === "await_deposit") {
-          seat.refunded = true; // never paid — nothing to give back
+          // Never paid — nothing to give back TODAY. But their deposit tx may still mine
+          // later (join → wallet prompt → battle cancelled → tx confirms), so tombstone the
+          // claim: the sweep finds the saga parked then and refunds it. Marking refunded
+          // WITHOUT the tombstone stranded exactly that late deposit. (Adversarial review.)
+          seat.refunded = true;
+          (b.droppedSeats ??= []).push({ wallet: seat.wallet, sagaId: seat.sagaId });
           this.touchBattle(b);
         } else if (st.found && st.status === "manual") {
           unresolved++; // a human owns that saga; the battle stays visible until it resolves
