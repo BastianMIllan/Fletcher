@@ -24,6 +24,8 @@ import type { DepositSeen } from "./adapters/intake.live";
 import type { CardRef, Hex } from "./orchestrator/types";
 import { parseWon } from "./adapters/cc.live";
 import { isReferralPaid, markReferralPaid } from "./referral";
+import type { RedemptionQuote } from "./domain/shipping";
+import { isRedeemPaid, markRedeemPaid, markMintRedeemed } from "./redeem-guards";
 
 /** Defensive: older sagas stored CC's raw nftWon OBJECT as `name` (pre-parseWon bug, crashed
  *  the reveal). Sanitize on the way out so every API response carries plain strings. */
@@ -112,6 +114,47 @@ export type SupportTicket = {
   category: "rip" | "payment" | "card" | "listing" | "other";
   message: string;
   status: "open" | "closed";
+};
+
+/** A request to ship the REAL slab out of CC's vault (Redeem → pay → we do CC by hand).
+ *
+ *  Lifecycle:  awaiting_payment → paid → escrowed → shipped
+ *  (→ cancelled from awaiting_payment; → manual_review whenever money moved but the
+ *  mirror didn't, which is the only state a human MUST resolve before shipping.)
+ *
+ *  Unlike SupportTicket this record holds PII (a real name + home address) and gates a
+ *  payment, so: `wallet` is required (not optional), every write goes through the
+ *  updatedAt-merge in persistRedemptions(), and payment→escrow is guarded by the
+ *  redeem-paid sagaId set rather than by this record's own status field. */
+export type RedemptionShip = {
+  fullName: string;
+  country: string;
+  streetAddress: string;
+  city: string;
+  state: string;
+  apartment?: string;
+  zip?: string;
+  phone?: string;
+  email?: string;
+};
+
+export type RedemptionRequest = {
+  id: string;
+  at: number;
+  updatedAt: number; // drives the merge on concurrent writes — see persistRedemptions()
+  wallet: string; // Base address that owns the mirror; verified against ownerOf at intake
+  cardMint: string; // Solana mint of the real card
+  mirrorTokenId: string;
+  cardName: string;
+  insuredUsd: number;
+  quote: RedemptionQuote; // frozen at request time — what the user actually agreed to pay
+  ship: RedemptionShip;
+  sagaId: string; // the Intake deposit tag; also the key in redeem-paid.json
+  status: "awaiting_payment" | "paid" | "escrowed" | "shipped" | "cancelled" | "manual_review";
+  paidAt?: number;
+  escrowTx?: string;
+  trackingRef?: string;
+  note?: string;
 };
 
 /** A gift pack: the buyer pays now, a claim-link goes to a friend, the friend claims it (binds
@@ -1048,6 +1091,189 @@ export class Worker {
   }
 
   // ---------------------------------------------------------------------------
+  // REDEMPTIONS — ship the real slab out of CC's vault. Same disk-store shape as
+  // tickets, with two deliberate differences (both because this record gates money):
+  //
+  //  1) persistRedemptions() merges by updatedAt, NOT "keep whatever is in memory".
+  //     persistTickets() re-adds an on-disk key only when it's absent from memory, so a
+  //     concurrent write to a record we already hold is dropped on the next flush. On a
+  //     ticket that loses a "closed" flag; here it would lose `paid` — i.e. re-charge or
+  //     re-ship. Last-write-wins by updatedAt keeps the newer of the two.
+  //  2) payment→escrow is guarded by redeem-paid.json (a sagaId Set, exactly the
+  //     referral-paid.json pattern), not by this record's status. A status field that
+  //     round-trips through JSON is not an idempotency key.
+  // ---------------------------------------------------------------------------
+  private redemptions = new Map<string, RedemptionRequest>();
+  private redemptionsPath = "";
+
+  private loadRedemptions(): void {
+    if (this.redemptionsPath) return;
+    this.redemptionsPath = `${this.cfg.dataDir}/redemptions.json`;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const fs = require("node:fs") as typeof import("node:fs");
+      if (fs.existsSync(this.redemptionsPath)) {
+        const m = JSON.parse(fs.readFileSync(this.redemptionsPath, "utf8")) as Record<string, RedemptionRequest>;
+        for (const [k, v] of Object.entries(m)) this.redemptions.set(k, v);
+      }
+    } catch (e) {
+      this.log(`redemptions store load failed (continuing empty): ${String(e).slice(0, 100)}`);
+    }
+  }
+
+  private persistRedemptions(): void {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const fs = require("node:fs") as typeof import("node:fs");
+    try {
+      if (fs.existsSync(this.redemptionsPath)) {
+        const onDisk = JSON.parse(fs.readFileSync(this.redemptionsPath, "utf8")) as Record<string, RedemptionRequest>;
+        for (const [k, v] of Object.entries(onDisk)) {
+          const mine = this.redemptions.get(k);
+          // Newer wins. Absent-from-memory always wins (it's news to us).
+          if (!mine || (v.updatedAt ?? 0) > (mine.updatedAt ?? 0)) this.redemptions.set(k, v);
+        }
+      }
+    } catch {
+      /* merge-write best effort */
+    }
+    const tmp = `${this.redemptionsPath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.redemptions), null, 2));
+    fs.renameSync(tmp, this.redemptionsPath);
+  }
+
+  /** Open a redemption in `awaiting_payment`. Caller (server.ts) MUST have already proved
+   *  wallet owns the mirror and that it's Free — this only validates + records. */
+  createRedemption(input: {
+    wallet: string;
+    cardMint: string;
+    mirrorTokenId: string;
+    cardName: string;
+    insuredUsd: number;
+    quote: RedemptionQuote;
+    ship: RedemptionShip;
+    sagaId: string;
+  }): { id: string } {
+    this.loadRedemptions();
+
+    // Per-wallet cap, not the global one tickets use: a global counter lets one griefer
+    // lock every user out of redeeming (support has the same hole; don't copy it here).
+    const mine = [...this.redemptions.values()].filter(
+      (r) => r.wallet.toLowerCase() === input.wallet.toLowerCase() && (r.status === "awaiting_payment" || r.status === "paid")
+    ).length;
+    if (mine >= 5) throw new Error("you already have 5 redemptions in flight — finish or cancel one first");
+
+    // One live redemption per card. Without this a user can open N requests for the same
+    // mirror, pay them all, and we'd owe N shipments of a card that exists once.
+    const dupe = [...this.redemptions.values()].find(
+      (r) => r.cardMint === input.cardMint && ["awaiting_payment", "paid", "escrowed"].includes(r.status)
+    );
+    if (dupe) throw new Error(`this card already has a redemption in progress (${dupe.id})`);
+
+    const now = Date.now();
+    const id = `r_${now.toString(36)}${Math.random().toString(36).slice(2, 7)}`;
+    const rec: RedemptionRequest = {
+      id,
+      at: now,
+      updatedAt: now,
+      wallet: input.wallet,
+      cardMint: input.cardMint,
+      mirrorTokenId: input.mirrorTokenId,
+      cardName: input.cardName,
+      insuredUsd: input.insuredUsd,
+      quote: input.quote,
+      ship: input.ship,
+      sagaId: input.sagaId,
+      status: "awaiting_payment",
+    };
+    this.redemptions.set(id, rec);
+    this.persistRedemptions();
+    // Deliberately no address in the log line — this goes to ALERT_WEBHOOK (Discord/Slack).
+    this.log(`📦 REDEMPTION ${id} opened by ${input.wallet} for ${input.cardName} → ${input.quote.region} · $${input.quote.totalUsd}`);
+    return { id };
+  }
+
+  /** ADMIN: every redemption, newest first. Carries PII — the route is ADMIN_TOKEN-gated. */
+  listRedemptions(): RedemptionRequest[] {
+    this.loadRedemptions();
+    return [...this.redemptions.values()].sort((a, b) => b.at - a.at);
+  }
+
+  redemptionBySaga(sagaId: string): RedemptionRequest | undefined {
+    this.loadRedemptions();
+    return [...this.redemptions.values()].find((r) => r.sagaId === sagaId);
+  }
+
+  /** Patch a redemption. Always bumps updatedAt so the merge above can order writes. */
+  updateRedemption(id: string, patch: Partial<Omit<RedemptionRequest, "id" | "at">>): RedemptionRequest | undefined {
+    this.loadRedemptions();
+    const r = this.redemptions.get(id);
+    if (!r) return undefined;
+    Object.assign(r, patch, { updatedAt: Date.now() });
+    this.persistRedemptions();
+    return r;
+  }
+
+  /** Open a redemption for a card the caller owns. AUTH mirrors startSell(): the caller must own
+   *  the mirror, or anyone knowing a public token id could file a redemption for someone else's
+   *  card and have the slab posted to their own address.
+   *
+   *  Also re-checks the mirror is Free. MirrorCard's own `_update` gate is bypassed by movers
+   *  (the treasury is one), which is exactly why PrizeVault.sol:71-73 and Buyback.sol:118 re-impose
+   *  it themselves — a listed or already-redeeming card must not be redeemable. Doing it here means
+   *  the user is refused BEFORE they pay, not after. */
+  async openRedemption(input: {
+    wallet: string;
+    cardMint: string;
+    mirrorTokenId: string;
+    cardName: string;
+    insuredUsd: number;
+    quote: RedemptionQuote;
+    ship: RedemptionShip;
+    sagaId: string;
+  }): Promise<{ id: string }> {
+    const { Contract } = await import("ethers");
+    const mc = new Contract(
+      this.cfg.mirror.address,
+      ["function ownerOf(uint256) view returns (address)", "function state(uint256) view returns (uint8)"],
+      this.cfg.evm.signer
+    ) as unknown as { ownerOf(id: string): Promise<string>; state(id: string): Promise<bigint> };
+
+    const owner = await mc.ownerOf(input.mirrorTokenId);
+    if (owner.toLowerCase() !== input.wallet.toLowerCase()) {
+      throw new Error(`caller ${input.wallet} does not own mirror #${input.mirrorTokenId}`);
+    }
+    const MIRROR_FREE = 1n;
+    const st = await mc.state(input.mirrorTokenId);
+    if (BigInt(st) !== MIRROR_FREE) {
+      throw new Error(`mirror #${input.mirrorTokenId} is not free (state ${st}) — delist or finish what's in flight first`);
+    }
+    return this.createRedemption(input);
+  }
+
+  /** ADMIN: move a redemption's status. Refuses shipped-before-escrowed — the mirror must be
+   *  off the user before the slab leaves the vault, or they hold a tradeable claim on a card
+   *  that's in their own hands. manual_review is always reachable (it's the escape hatch). */
+  setRedemptionStatus(
+    id: string,
+    status: RedemptionRequest["status"],
+    extra?: { trackingRef?: string; note?: string }
+  ): { ok: boolean; error?: string } {
+    this.loadRedemptions();
+    const r = this.redemptions.get(id);
+    if (!r) return { ok: false, error: "unknown redemption" };
+    if (status === "shipped" && r.status !== "escrowed") {
+      return { ok: false, error: `cannot ship from "${r.status}" — the mirror must be escrowed first` };
+    }
+    this.updateRedemption(id, {
+      status,
+      ...(extra?.trackingRef !== undefined ? { trackingRef: String(extra.trackingRef).slice(0, 200) } : {}),
+      ...(extra?.note !== undefined ? { note: String(extra.note).slice(0, 500) } : {}),
+    });
+    this.log(`📦 REDEMPTION ${id} → ${status}`);
+    return { ok: true };
+  }
+
+  // ---------------------------------------------------------------------------
   // MEMBER-BUY — buying a member's resale settles entirely on Base: CC listing cancelled,
   // mirror transfers seller -> buyer, seller paid from the buyer's deposit. The deposit is
   // the buyer's authorization (like rips). ALL settleability checks run BEFORE the buyer
@@ -1485,7 +1711,46 @@ export class Worker {
       await this.engines.memberBuy.dispatch(d.sagaId, { type: "DEPOSIT_CONFIRMED", txHash: d.txHash as Hex });
       return;
     }
+    const red = this.redemptionBySaga(d.sagaId);
+    if (red) {
+      await this.onRedemptionPaid(red, d);
+      return;
+    }
     this.log(`deposit for unknown saga ${d.sagaId} (frontend must start the saga first) — ignored`);
+  }
+
+  /** The redemption shipping fee landed. Take the mirror off the user, then let a human ship.
+   *
+   *  Order is payment → escrow (not escrow → payment) so an abandoned request never strands
+   *  someone's mirror: nothing moves until they've actually paid. The mirror is ESCROWED to the
+   *  treasury, never burned — MirrorCard.redeem() parks a token in `Redeeming` whose only exit
+   *  is a Wormhole ack that adapters/acks.solana.ts cannot yet publish, so calling it would
+   *  brick the token permanently. Escrow is what the SELL saga already does and it is reversible.
+   *
+   *  Idempotent via redeem-paid.json: the Intake watcher re-delivers on restart/catch-up. */
+  private async onRedemptionPaid(red: RedemptionRequest, d: DepositSeen): Promise<void> {
+    if (isRedeemPaid(d.sagaId)) {
+      this.log(`redemption ${red.id}: deposit ${d.sagaId} already processed — ignoring redelivery`);
+      return;
+    }
+    this.log(`📦 REDEMPTION ${red.id} paid (${d.txHash.slice(0, 12)}…) — escrowing mirror #${red.mirrorTokenId}`);
+    this.updateRedemption(red.id, { status: "paid", paidAt: Date.now() });
+
+    try {
+      const r = await this.engines.deps.mirror.escrow({ tokenId: BigInt(red.mirrorTokenId), idemKey: `redeem:${red.id}` });
+      // Mark the mint BEFORE flipping to escrowed: mirror.live.ts's recycle branch may hand a
+      // treasury-parked mirror to the next ripper, and this card is never returning to the vault.
+      markMintRedeemed(red.cardMint);
+      markRedeemPaid(d.sagaId);
+      this.updateRedemption(red.id, { status: "escrowed", escrowTx: r.txHash });
+      this.log(`📦 REDEMPTION ${red.id} → escrowed (${String(r.txHash).slice(0, 12)}…) — ready to ship by hand`);
+    } catch (e) {
+      // Money is in the treasury but the mirror is still the user's. Do NOT mark paid — a retry
+      // (or a redelivered deposit) should be able to escrow again. A human resolves: retry the
+      // escrow, or refund. setRedemptionStatus() refuses to ship from this state.
+      this.updateRedemption(red.id, { status: "manual_review", note: `escrow failed: ${String(e).slice(0, 300)}` });
+      this.log(`🚨 REDEMPTION ${red.id}: PAID but escrow FAILED — ${String(e).slice(0, 200)} (manual review; do not ship)`);
+    }
   }
 
   /** Boot: resume in-flight sagas, catch up missed deposits, then watch live. */

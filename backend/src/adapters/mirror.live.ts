@@ -14,6 +14,7 @@ import { Contract, type Signer } from "ethers";
 import { PublicKey } from "@solana/web3.js";
 import type { CardRef, Hex } from "../orchestrator/types";
 import type { MirrorNft } from "./mirror";
+import { isMintRedeemed } from "../redeem-guards";
 
 // The slice of MirrorCard we call, typed explicitly so strict mode doesn't trip
 // on ethers' dynamic (possibly-undefined) method proxy.
@@ -81,6 +82,17 @@ export function liveMirror(cfg: MirrorLiveConfig): MirrorNft {
           return { tokenId: existing, txHash: `0x${"0".repeat(64)}` as Hex };
         }
         if (owner.toLowerCase() === cfg.treasury.toLowerCase()) {
+          // NOT recyclable if the slab was physically redeemed. Recycling assumes the card went
+          // BACK to CC (instant-sell) and can legitimately be re-dealt. A redeemed card was burned
+          // at CC and posted to someone's house — it can never be re-dealt, so seeing it here means
+          // something upstream is wrong. Handing over its parked mirror would give a second person
+          // a tradeable claim on a card that is physically in the first person's hands. Fail the rip
+          // into manual review instead; a stuck rip is recoverable, a double-claim is not.
+          if (isMintRedeemed(card.mint)) {
+            throw new Error(
+              `mint conflict: ${card.mint} was physically redeemed (mirror #${existing} parked at treasury) — CC should not have re-dealt it; do NOT recycle, reconcile manually`
+            );
+          }
           // RECYCLED STOCK: the card was instant-sold (its mirror escrowed to the treasury —
           // burns need the ack relay) and CC re-dealt the same card from the machine. The
           // parked mirror is OUR inventory: hand it to the new ripper instead of failing the

@@ -10,7 +10,8 @@
 // The pure `route()` is unit-tested; `createHandler`/`startServer` are the thin I/O shell.
 
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
-import { POINTS_PER_GRAIL_HIT, POINTS_PER_USD_HYPER, POINTS_PER_USD_SLABZ, type Worker } from "./worker";
+import { POINTS_PER_GRAIL_HIT, POINTS_PER_USD_HYPER, POINTS_PER_USD_SLABZ, type RedemptionShip, type Worker } from "./worker";
+import { quoteRedemption } from "./domain/shipping";
 import type { RipInput } from "./orchestrator/rip";
 import type { OfferInput } from "./orchestrator/offer";
 import type { MemberBuyInput } from "./orchestrator/member-buy";
@@ -156,6 +157,78 @@ export async function route(
     if (!expectedT2 || bS.token !== expectedT2) return { status: 401, body: { error: "unauthorized" } };
     if (!bS.id || !bS.status) return { status: 400, body: { error: "missing fields" } };
     return { status: 200, body: { updated: worker.setTicketStatus(bS.id, bS.status) } };
+  }
+  if (method === "POST" && path === "/redeem-quote") {
+    // What CC will bill to ship this card, computed server-side. The UI shows this but never
+    // supplies it: /redeem re-quotes from the same function, so a tampered client price is
+    // ignored rather than charged.
+    const bQ = (body ?? {}) as { insuredUsd?: number; country?: string };
+    const insured = Number(bQ.insuredUsd);
+    if (!Number.isFinite(insured) || insured < 0) return { status: 400, body: { error: "invalid insuredUsd" } };
+    return { status: 200, body: { quote: quoteRedemption(insured, String(bQ.country ?? "")) } };
+  }
+  if (method === "POST" && path === "/redeem") {
+    const bR = (body ?? {}) as {
+      wallet?: string; cardMint?: string; mirrorTokenId?: string; cardName?: string;
+      insuredUsd?: number; ship?: Record<string, unknown>; sagaId?: string; ts?: number; sig?: string;
+    };
+    if (!bR.wallet || !bR.cardMint || !bR.mirrorTokenId || !bR.sagaId) return { status: 400, body: { error: "missing fields" } };
+
+    // Wallet-signature auth — same rail as /list and /delist. Template must byte-match
+    // SOLANA/lib/rip-live.ts redeemMessage().
+    const authR = await verifySig(bR.wallet, `FLETCHER: redeem ${bR.cardMint} saga ${bR.sagaId} ts ${bR.ts}`, bR.ts, bR.sig);
+    if (authR) return { status: 401, body: { error: authR } };
+
+    const ship = sanitizeShip(bR.ship);
+    if ("error" in ship) return { status: 400, body: { error: ship.error } };
+
+    // Re-quote server-side from the card's insured value: never charge a client-supplied price.
+    const insuredR = Math.max(0, Number(bR.insuredUsd) || 0);
+    const quote = quoteRedemption(insuredR, ship.value.country);
+    try {
+      const r = await worker.openRedemption({
+        wallet: bR.wallet,
+        cardMint: bR.cardMint,
+        mirrorTokenId: String(bR.mirrorTokenId),
+        cardName: String(bR.cardName ?? "").slice(0, 200) || "Graded card",
+        insuredUsd: insuredR,
+        quote,
+        ship: ship.value,
+        sagaId: bR.sagaId,
+      });
+      // `quote` is echoed back so the client deposits EXACTLY what we recorded.
+      return { status: 200, body: { filed: true, id: r.id, quote } };
+    } catch (e) {
+      return { status: 409, body: { error: e instanceof Error ? e.message : String(e) } };
+    }
+  }
+  if (method === "POST" && path === "/redeem-status") {
+    // Poll after depositing: awaiting_payment -> paid -> escrowed. Signature-gated because the
+    // record carries the user's home address — an id alone must not reveal it.
+    const bP = (body ?? {}) as { wallet?: string; id?: string; ts?: number; sig?: string };
+    if (!bP.wallet || !bP.id) return { status: 400, body: { error: "missing fields" } };
+    const authP = await verifySig(bP.wallet, `FLETCHER: redeem-status ${bP.id} ts ${bP.ts}`, bP.ts, bP.sig);
+    if (authP) return { status: 401, body: { error: authP } };
+    const rec = worker.listRedemptions().find((r) => r.id === bP.id);
+    if (!rec || rec.wallet.toLowerCase() !== bP.wallet.toLowerCase()) return { status: 404, body: { error: "unknown redemption" } };
+    return { status: 200, body: { id: rec.id, status: rec.status, quote: rec.quote, escrowTx: rec.escrowTx, trackingRef: rec.trackingRef } };
+  }
+  if (method === "POST" && path === "/admin/redemptions") {
+    // The owner's redemption queue (token-gated). Carries PII — never widen the CORS on this.
+    const bA = (body ?? {}) as { token?: string };
+    const expectedR = process.env.ADMIN_TOKEN;
+    if (!expectedR || bA.token !== expectedR) return { status: 401, body: { error: "unauthorized" } };
+    return { status: 200, body: { redemptions: worker.listRedemptions() } };
+  }
+  if (method === "POST" && path === "/admin/redemption-status") {
+    const bRS = (body ?? {}) as { token?: string; id?: string; status?: string; trackingRef?: string; note?: string };
+    const expectedR2 = process.env.ADMIN_TOKEN;
+    if (!expectedR2 || bRS.token !== expectedR2) return { status: 401, body: { error: "unauthorized" } };
+    if (!bRS.id || !bRS.status) return { status: 400, body: { error: "missing fields" } };
+    const allowed = ["awaiting_payment", "paid", "escrowed", "shipped", "cancelled", "manual_review"];
+    if (!allowed.includes(bRS.status)) return { status: 400, body: { error: "invalid status" } };
+    const r = worker.setRedemptionStatus(bRS.id, bRS.status as never, { trackingRef: bRS.trackingRef, note: bRS.note });
+    return r.ok ? { status: 200, body: { updated: true } } : { status: 409, body: { error: r.error } };
   }
   if (method === "GET" && path === "/recent-openings") {
     // Show EVERY real pull since launch (not a recent-12 window). 500 is far above current
@@ -671,6 +744,36 @@ export async function route(
 /** EIP-191 auth check for user-initiated money actions. Returns an error string (or null when
  *  valid): the signer must be `user` and `ts` within ±10 minutes (limits replay; the sell
  *  message also pins the saga id, making its replay a no-op). */
+/** Validate + cap a shipping address. Server-side because the client is never the authority —
+ *  same reasoning as createTicket()'s length limits, but these strings become a real parcel
+ *  label AND land in a durable store, so an unbounded field is both a storage and a print
+ *  problem. Caps are generous enough for real international addresses. */
+function sanitizeShip(raw: unknown): { value: RedemptionShip } | { error: string } {
+  const s = (raw ?? {}) as Record<string, unknown>;
+  const str = (k: string, max: number): string => String(s[k] ?? "").trim().slice(0, max);
+
+  const value: RedemptionShip = {
+    fullName: str("fullName", 120),
+    country: str("country", 60),
+    streetAddress: str("streetAddress", 200),
+    city: str("city", 80),
+    state: str("state", 80),
+    apartment: str("apartment", 80) || undefined,
+    zip: str("zip", 20) || undefined,
+    phone: str("phone", 40) || undefined,
+    email: str("email", 200) || undefined,
+  };
+
+  // CC's /shipping-address/create requires exactly these five.
+  for (const k of ["fullName", "country", "streetAddress", "city", "state"] as const) {
+    if (!value[k]) return { error: `missing ${k}` };
+  }
+  if (value.fullName.length < 2) return { error: "fullName looks too short" };
+  if (value.streetAddress.length < 4) return { error: "streetAddress looks too short" };
+  if (value.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.email)) return { error: "invalid email" };
+  return { value };
+}
+
 async function verifySig(user: string | undefined, message: string, ts?: number, sig?: string): Promise<string | null> {
   if (!user || !ts || !sig) return "missing signature — sign the request in your wallet";
   if (Math.abs(Date.now() - ts) > 10 * 60_000) return "signature expired — try again";

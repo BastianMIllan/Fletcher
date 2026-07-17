@@ -8,6 +8,7 @@ import { makeRipExecutor, makeSellExecutor } from "./executors";
 import { buildRipEngine, buildSellEngine, mockDeps } from "./wire";
 import { InMemoryStore } from "./store/memory";
 import { usdc, userPriceUsdc } from "./domain/money";
+import { quoteRedemption, regionFor } from "./domain/shipping";
 import { planRebalance, floatAlerts, type FloatTargets } from "./treasury/policy";
 import { TreasuryManager } from "./treasury/manager";
 import { mockBridge } from "./adapters/mocks";
@@ -492,6 +493,142 @@ async function main(): Promise<void> {
     const fakeWorker2 = {} as unknown as Worker;
     const res = await route(fakeWorker2, "GET", "/offers", undefined, { current: () => w.current() });
     ok(res.status === 200 && (res.body as { offers: unknown[] }).offers.length === 2, "host: GET /offers serves the watcher snapshot");
+  }
+
+  console.log("\nRedemption pricing (CC pass-through)");
+  {
+    // Every expectation below is CC's published table, not our arithmetic:
+    // docs.collectorcrypt.com/vault/shipping-api (read 2026-07-16). If one of these
+    // fails after a CC rate change, the table in domain/shipping.ts is what's stale.
+    const us100 = quoteRedemption(100, "United States");
+    ok(us100.withdrawFeeUsd === 2 && us100.shippingUsd === 5.99 && us100.signatureUsd === 0 && us100.totalUsd === 7.99,
+      "quote: US $100 -> 2% + $5.99, no signature under $500");
+
+    const us600 = quoteRedemption(600, "United States");
+    ok(us600.signatureUsd === 3 && us600.totalUsd === 20.99, "quote: US $600 -> signature surcharge applies at >= $500");
+
+    ok(quoteRedemption(500, "usa").signatureUsd === 3, "quote: signature threshold is inclusive at exactly $500");
+    ok(quoteRedemption(499.99, "usa").signatureUsd === 0, "quote: no signature a cent under $500");
+
+    const eu1700 = quoteRedemption(1700, "Germany");
+    ok(eu1700.region === "Europe" && eu1700.withdrawFeeUsd === 34 && eu1700.shippingUsd === 29.99 && eu1700.signatureUsd === 0,
+      "quote: EU $1,700 -> 2% + $29.99, signature bundled outside the US");
+
+    // Insurance is "exceeds $5,000" — so $5,000 itself is free, a cent over is not.
+    ok(quoteRedemption(5000, "usa").insuranceUsd === 0, "quote: no insurance AT $5,000 (threshold is exclusive)");
+    const us6k = quoteRedemption(6000, "United States");
+    ok(us6k.insuranceUsd === 30 && us6k.totalUsd === 158.99, "quote: US $6,000 -> 0.5% insurance kicks in above $5,000");
+
+    ok(quoteRedemption(100, "Canada").shippingUsd === 20.99, "quote: Canada base rate");
+    ok(quoteRedemption(100, "Australia").region === "AustraliaNZ" && quoteRedemption(100, "New Zealand").region === "AustraliaNZ",
+      "quote: AU and NZ share one region");
+    ok(quoteRedemption(100, "United Kingdom").region === "Europe", "quote: UK bills as Europe");
+    ok(regionFor("  UnItEd StAtEs  ") === "USA", "quote: country match is trimmed + case-insensitive");
+
+    // An unrecognised country must land on the DEAREST tier — under-charging here means
+    // FLETCHER silently eats CC's bill on every redemption to that country.
+    ok(regionFor("Wakanda") === "RestOfWorld" && regionFor("") === "RestOfWorld",
+      "quote: unknown/blank country falls back to RestOfWorld (never under-charge)");
+    ok(quoteRedemption(100, "Wakanda").shippingUsd === 34.99, "quote: RestOfWorld is the most expensive base");
+
+    ok(quoteRedemption(-5, "usa").insuredUsd === 0 && quoteRedemption(NaN, "usa").totalUsd === 5.99,
+      "quote: junk insured value clamps to 0 rather than producing a negative charge");
+
+    const q = quoteRedemption(1234.56, "usa");
+    ok(q.totalUsd === +(q.withdrawFeeUsd + q.shippingUsd + q.signatureUsd + q.insuranceUsd).toFixed(2),
+      "quote: total is exactly the sum of its parts (no markup, no rounding drift)");
+  }
+
+  console.log("\nRedemption routes (auth + validation are the whole boundary here)");
+  {
+    const { Wallet } = await import("ethers");
+    const holder = Wallet.createRandom();
+    const opened: Array<{ wallet: string; quote: { totalUsd: number } }> = [];
+    const fakeWorker = {
+      openRedemption: async (i: { wallet: string; quote: { totalUsd: number } }) => {
+        opened.push(i);
+        return { id: "r_test1" };
+      },
+      listRedemptions: () => [
+        { id: "r_test1", wallet: holder.address, status: "escrowed", quote: { totalUsd: 7.99 }, ship: { fullName: "Real Person" } },
+        { id: "r_other", wallet: "0x000000000000000000000000000000000000dEaD", status: "paid", quote: { totalUsd: 40 }, ship: { fullName: "Someone Else" } },
+      ],
+      setRedemptionStatus: (_id: string, s: string) =>
+        s === "shipped" ? { ok: false, error: 'cannot ship from "paid" — the mirror must be escrowed first' } : { ok: true },
+    } as unknown as Worker;
+
+    const goodShip = { fullName: "Real Person", country: "United States", streetAddress: "1 Main St", city: "Austin", state: "Texas", zip: "78701" };
+    const mkBody = async (over: Record<string, unknown> = {}) => {
+      const ts = Date.now();
+      const base = { wallet: holder.address, cardMint: "MINT1", mirrorTokenId: "7", cardName: "Charizard", insuredUsd: 100, ship: goodShip, sagaId: "0xsaga1", ts, ...over };
+      const sig = await holder.signMessage(`FLETCHER: redeem ${base.cardMint} saga ${base.sagaId} ts ${base.ts}`);
+      return { ...base, sig };
+    };
+
+    // --- quote route
+    const qr = await route(fakeWorker, "POST", "/redeem-quote", { insuredUsd: 100, country: "United States" });
+    ok(qr.status === 200 && (qr.body as { quote: { totalUsd: number } }).quote.totalUsd === 7.99, "route: /redeem-quote prices server-side");
+    ok((await route(fakeWorker, "POST", "/redeem-quote", { insuredUsd: -1 })).status === 400, "route: /redeem-quote rejects a negative value");
+
+    // --- signature gate
+    ok((await route(fakeWorker, "POST", "/redeem", { wallet: holder.address, cardMint: "MINT1", mirrorTokenId: "7", sagaId: "0xsaga1" })).status === 401,
+      "route: /redeem unsigned -> 401");
+    const stale = await mkBody({ ts: Date.now() - 20 * 60_000 });
+    ok((await route(fakeWorker, "POST", "/redeem", stale)).status === 401, "route: /redeem with an expired signature -> 401");
+
+    // Signed by someone else for the SAME body — the exact "I know your token id" attack.
+    const attacker = Wallet.createRandom();
+    const forged = await mkBody();
+    forged.sig = await attacker.signMessage(`FLETCHER: redeem MINT1 saga 0xsaga1 ts ${forged.ts}`);
+    ok((await route(fakeWorker, "POST", "/redeem", forged)).status === 401, "route: /redeem signed by a different wallet -> 401");
+
+    // --- address validation
+    for (const missing of ["fullName", "country", "streetAddress", "city", "state"]) {
+      const bad = await mkBody({ ship: { ...goodShip, [missing]: "" } });
+      const res = await route(fakeWorker, "POST", "/redeem", bad);
+      ok(res.status === 400, `route: /redeem rejects a missing ${missing}`);
+    }
+    ok((await route(fakeWorker, "POST", "/redeem", await mkBody({ ship: { ...goodShip, email: "nope" } }))).status === 400,
+      "route: /redeem rejects a malformed email");
+
+    // --- happy path + the price-tamper guard
+    opened.length = 0;
+    const okRes = await route(fakeWorker, "POST", "/redeem", await mkBody());
+    ok(okRes.status === 200 && (okRes.body as { id: string }).id === "r_test1", "route: /redeem signed + valid -> 200");
+    ok(opened[0]?.quote.totalUsd === 7.99, "route: /redeem re-quotes server-side (US $100 -> $7.99)");
+
+    // A client claiming a $0 fee must still be charged CC's real bill.
+    opened.length = 0;
+    await route(fakeWorker, "POST", "/redeem", await mkBody({ quote: { totalUsd: 0 }, totalUsd: 0 }));
+    ok(opened[0]?.quote.totalUsd === 7.99, "route: /redeem ignores a client-supplied price (no free shipping by POST)");
+
+    // An unknown country must bill the dearest tier, not fall through to the cheapest.
+    opened.length = 0;
+    await route(fakeWorker, "POST", "/redeem", await mkBody({ ship: { ...goodShip, country: "Wakanda" } }));
+    ok(opened[0]?.quote.totalUsd === 36.99, "route: /redeem prices an unknown country as RestOfWorld");
+
+    // --- admin gate
+    ok((await route(fakeWorker, "POST", "/admin/redemptions", { token: "wrong" })).status === 401, "route: /admin/redemptions wrong token -> 401");
+    ok((await route(fakeWorker, "POST", "/admin/redemptions", {})).status === 401, "route: /admin/redemptions no token -> 401");
+    process.env.ADMIN_TOKEN = "test-admin-token";
+    const adm = await route(fakeWorker, "POST", "/admin/redemptions", { token: "test-admin-token" });
+    ok(adm.status === 200 && (adm.body as { redemptions: unknown[] }).redemptions.length === 2, "route: /admin/redemptions with the token -> the queue");
+    ok((await route(fakeWorker, "POST", "/admin/redemption-status", { token: "test-admin-token", id: "r_test1", status: "bogus" })).status === 400,
+      "route: /admin/redemption-status rejects an unknown status");
+    const shipEarly = await route(fakeWorker, "POST", "/admin/redemption-status", { token: "test-admin-token", id: "r_test1", status: "shipped" });
+    ok(shipEarly.status === 409, "route: cannot mark shipped before the mirror is escrowed");
+
+    // --- the PII gate: an id alone must not reveal someone's home address
+    const sts = async (w: typeof holder, id: string) => {
+      const ts = Date.now();
+      return route(fakeWorker, "POST", "/redeem-status", { wallet: w.address, id, ts, sig: await w.signMessage(`FLETCHER: redeem-status ${id} ts ${ts}`) });
+    };
+    ok((await sts(holder, "r_test1")).status === 200, "route: /redeem-status returns the owner's own record");
+    ok((await sts(attacker, "r_test1")).status === 404, "route: /redeem-status hides a record from a non-owner");
+    ok((await sts(holder, "r_other")).status === 404, "route: /redeem-status won't leak another wallet's redemption");
+    delete process.env.ADMIN_TOKEN;
+    ok((await route(fakeWorker, "POST", "/admin/redemptions", { token: "test-admin-token" })).status === 401,
+      "route: admin routes fail CLOSED when ADMIN_TOKEN is unset");
   }
 
   console.log(`\n${pass} passed, ${fail} failed\n`);
