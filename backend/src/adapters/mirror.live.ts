@@ -107,7 +107,19 @@ export function liveMirror(cfg: MirrorLiveConfig): MirrorNft {
       }
       const tx = await mc.mint(to, b32);
       const rcpt = await tx.wait();
-      const tokenId = (await mc.tokenOfMint(b32)) as bigint;
+      // Read back the freshly-minted tokenId — but Robinhood RPC nodes can lag the very block they
+      // just confirmed (the eth_blockNumber vs block.number skew), so a naive read here can return 0
+      // and poison the rip record with a bogus mirror #0, which then reads as "gone" and HIDES the
+      // card in the owner's inventory. Retry until the view catches up; NEVER persist a 0 for a mint
+      // that landed. If it never resolves, fail into manual_review (recoverable via RETRY_MINT once
+      // the node catches up — the on-chain mint is real either way).
+      let tokenId = 0n;
+      for (let i = 0; i < 10; i++) {
+        tokenId = (await mc.tokenOfMint(b32)) as bigint;
+        if (tokenId !== 0n) break;
+        await new Promise((res) => setTimeout(res, 600));
+      }
+      if (tokenId === 0n) throw new Error(`mint landed (${rcpt.hash}) but tokenOfMint(${card.mint}) still 0 after retries — RPC lag; will retry`);
       return { tokenId, txHash: rcpt.hash as Hex };
     },
 
