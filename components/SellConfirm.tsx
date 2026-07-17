@@ -76,7 +76,16 @@ export default function SellConfirm({ card, onClose, onSold }: { card: Card; onC
         const q = await fetchSellQuote(cfg.workerUrl, card.mint);
         if (!alive) return;
         if (!q.available || q.amountUsdc <= 0n) {
-          setMessage("Instant sell isn't available for this card right now (outside the 72h buyback window).");
+          // Collector Crypt declined an instant buyback. CC doesn't tell us WHY, so don't invent a
+          // reason — only claim the 72h window when the card is actually past it (we know its age).
+          // Either way the real path forward is a marketplace listing, which always works.
+          const ageMs = card.acquiredAt ? Date.now() - card.acquiredAt : 0;
+          const past72 = ageMs > 72 * 3_600_000;
+          setMessage(
+            past72
+              ? "This card is past Collector Crypt's 72-hour instant-buyback window. You can still sell it by listing it on the marketplace."
+              : "Collector Crypt isn't offering an instant buyback for this card right now. You can sell it by listing it on the marketplace instead."
+          );
           setStep("error");
           return;
         }
