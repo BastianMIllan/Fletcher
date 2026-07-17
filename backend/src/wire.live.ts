@@ -19,6 +19,8 @@ import { liveIntake, type LiveIntake } from "./adapters/intake.live";
 import { mockBridge, mockCc } from "./adapters/mocks";
 import { acrossBridge, fileBridgeStore, type BridgeStore } from "./adapters/across.live";
 import { acrossSolana } from "./adapters/across.solana";
+import { relayBridge, fileRelayStore } from "./adapters/relay.live";
+import { relaySolana } from "./adapters/relay.solana";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import type { Hex, MemberBuyContext, MemberBuyEvent, MemberBuyState, OfferContext, OfferEvent, OfferState, RipContext, RipEvent, RipState, SellContext, SellEvent, SellState } from "./orchestrator/types";
 import type { CcAdapter } from "./adapters/cc";
@@ -79,12 +81,27 @@ function buildBridge(cfg: LiveConfig) {
   if (!cfg.bridge) return mockBridge(); // EVM-isolated tests / no Solana side configured
   const connection = new Connection(cfg.bridge.solanaRpc, "confirmed");
   const treasury = Keypair.fromSecretKey(Uint8Array.from(cfg.bridge.solanaTreasurySecret));
-  return acrossBridge({
+
+  // Across removed the Robinhood<->Solana route (2026-07-17: Across->Solana routes = 0), so every rip
+  // died at FUND_RIP. RELAY is the default bridge now. BRIDGE_PROVIDER=across forces the (currently
+  // dead) Across path back if Relay ever regresses and Across restores its route.
+  if ((process.env.BRIDGE_PROVIDER || "relay").toLowerCase() === "across") {
+    return acrossBridge({
+      evm: { signer: cfg.evm.signer },
+      evmRecipient: cfg.treasury,
+      solana: acrossSolana({ connection, treasury, log: cfg.bridge.log }),
+      store: cfg.bridge.store ?? fileBridgeStore(`${cfg.dataDir}/bridge.json`),
+      log: cfg.bridge.log,
+    });
+  }
+  return relayBridge({
     evm: { signer: cfg.evm.signer }, // Robinhood treasury/operator signer
     evmRecipient: cfg.treasury, // treasury Robinhood addr — recipient when bridging INTO Robinhood
-    solana: acrossSolana({ connection, treasury, log: cfg.bridge.log }),
-    // DURABLE by default: the deposit→fill window must survive a worker crash (double-deposit guard).
-    store: cfg.bridge.store ?? fileBridgeStore(`${cfg.dataDir}/bridge.json`),
+    usdgToken: cfg.usdc, // USDG on Robinhood
+    solUsdc: process.env.SOLANA_USDC || "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+    solana: relaySolana({ connection, treasury, log: cfg.bridge.log }),
+    // DURABLE: the deposit->fill window must survive a worker crash (double-deposit guard + requestId).
+    store: fileRelayStore(`${cfg.dataDir}/relay-bridge.json`),
     log: cfg.bridge.log,
   });
 }
