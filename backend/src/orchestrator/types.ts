@@ -149,7 +149,8 @@ export type SellEvent =
   | { type: "BUYBACK_DONE"; grossUsdc: Usdc; sig: Base58 }
   | { type: "PAYOUT_CONFIRMED"; txHash: Hex }
   | { type: "MIRROR_RETURNED"; txHash: Hex }
-  | { type: "STEP_FAILED"; step: SellState; reason: string; permanent: boolean };
+  | { type: "STEP_FAILED"; step: SellState; reason: string; permanent: boolean }
+  | { type: "RETRY_PAYOUT" }; // operator re-drive of a payout-stuck sell (proceeds held, user unpaid)
 
 // ----------------------------- Commands -----------------------------
 // ---------------------------------------------------------------------------

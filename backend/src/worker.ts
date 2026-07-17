@@ -481,6 +481,25 @@ export class Worker {
     return { ok: after.state === "completed", state: String(after.state), error: after.ctx.error };
   }
 
+  /** OPERATOR: re-drive a payout-stuck sell (token-gated at the route). Only valid for a
+   *  manual_review sell where CC already bought the card (proceeds held on Solana) but the
+   *  bridge-back/pay to the user failed — e.g. the relay Solana hex-decode bug. Re-issues
+   *  PAY_USER, which the fixed bridge now completes. The reducer guards; anything else no-ops
+   *  (already paid or no proceeds -> nothing happens, never double-pays). */
+  async retrySellPayout(id: string): Promise<{ ok: boolean; state: string; error?: string }> {
+    const inst = await this.engines.sellStore.load(id);
+    if (!inst) return { ok: false, state: "not_found", error: "unknown sell saga" };
+    if (inst.state !== "manual_review") {
+      return { ok: false, state: String(inst.state), error: `sell is ${String(inst.state)} — only manual_review can be retried` };
+    }
+    if (!inst.ctx.proceeds || inst.ctx.payout) {
+      return { ok: false, state: String(inst.state), error: "not a payout-stage escalation (no held proceeds, or already paid)" };
+    }
+    this.log(`retrySellPayout ${id} — re-issuing PAY_USER for ${inst.ctx.cardMint} (owe user ${Number(inst.ctx.quoteUsdc) / 1e6} USDG)`);
+    const after = await this.engines.sell.dispatch(id, { type: "RETRY_PAYOUT" });
+    return { ok: after.state === "completed", state: String(after.state), error: after.ctx.error };
+  }
+
   /** ADMIN one-off: bridge trapped USDC out of the treasury's Solana ATA to Base and send it
    *  to a Base address. SAME proven legs as payoutSoldListings — the durable bridge store's
    *  double-burn guard + the payout store's pinned nonces make BOTH legs exactly-once, so a

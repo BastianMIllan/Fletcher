@@ -299,6 +299,18 @@ export function sellReducer(
         ]);
       }
       break;
+
+    case "manual_review":
+      // OPERATOR RE-DRIVE of a payout-stuck sell: CC already bought the card (proceeds held on
+      // Solana) but the bridge-back/pay failed (e.g. the relay Solana hex-decode bug). Re-issue
+      // PAY_USER. Guard: only when we hold proceeds and have NOT already paid — never re-pay, and
+      // never touch a sale that failed before buyback (no proceeds; handled as abort/return).
+      if (ev.type === "RETRY_PAYOUT" && ctx.proceeds && !ctx.payout) {
+        return t("paying_user", { ...ctx, error: undefined }, [
+          { kind: "PAY_USER", sagaId: ctx.id, to: ctx.user.base, amount: ctx.quoteUsdc },
+        ]);
+      }
+      break;
   }
 
   return t(state, ctx); // idempotent replay

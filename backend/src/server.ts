@@ -124,6 +124,16 @@ export async function route(
     if (!bR.id) return { status: 400, body: { error: "missing id" } };
     return { status: 200, body: await worker.retryRipMint(bR.id) };
   }
+  if (method === "POST" && path === "/admin/sell-retry") {
+    // OPERATOR: re-drive a payout-stuck sell (CC bought the card, proceeds held on Solana, user
+    // unpaid because the bridge-back failed). Re-issues PAY_USER; the worker + reducer enforce the
+    // guards (proceeds held + not already paid). Token-gated.
+    const bS = (body ?? {}) as { token?: string; id?: string };
+    const expectedS = process.env.ADMIN_TOKEN;
+    if (!expectedS || bS.token !== expectedS) return { status: 401, body: { error: "unauthorized" } };
+    if (!bS.id) return { status: 400, body: { error: "missing id" } };
+    return { status: 200, body: await worker.retrySellPayout(bS.id) };
+  }
   if (method === "POST" && path === "/admin/treasury-sweep") {
     // ADMIN one-off: bridge trapped USDC from the treasury's Solana ATA to Base + send to an
     // address. Token-gated; idempotent per `tag` (exactly-once bridge + payout). Irreversible.
