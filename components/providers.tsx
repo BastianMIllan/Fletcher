@@ -208,17 +208,36 @@ export function Providers({ children }: { children: React.ReactNode }) {
         if ((l.status === "sold_paid" || l.status === "sold_pending_payout") && soldAfterRip(l.cardMint, l.soldAt ?? l.listedAt)) soldMints.add(l.cardMint);
       }
       // ON-CHAIN truth beats all bookkeeping: a rip whose mirror this wallet no longer owns
-      // (member-buy, transfer) is not theirs — drop it even if every record was lost.
-      for (const r of rips) if (r.mirrorGone && r.card?.mint) soldMints.add(r.card.mint);
+      // (member-buy, transfer) is not theirs — drop it even if every record was lost. BUT only
+      // unown a mint when NO other rip of that mint is still held: a re-pull re-acquires the card,
+      // and a corrupted zero-tokenId rip record must never strip a sibling rip that IS owned (that
+      // silently hid a live card the user still holds).
+      const heldMints = new Set<string>();
+      for (const r of rips) {
+        if (r.state === "completed" && r.card?.mint && !r.mirrorGone && r.mirror?.tokenId && r.mirror.tokenId !== "0") {
+          heldMints.add(r.card.mint);
+        }
+      }
+      for (const r of rips) if (r.mirrorGone && r.card?.mint && !heldMints.has(r.card.mint)) soldMints.add(r.card.mint);
       // Drop any sold card the local state still carries (e.g. single-wallet test).
       if (soldMints.size) setUser((u) => ({ ...u, collection: u.collection.filter((c) => !soldMints.has(c.mint)) }));
-      // One card per mint, from its LATEST completed rip — a re-pull is a fresh acquisition
-      // (fresh 72h buyback window), and two rip records of the same card must not dupe.
+      // One card per mint. A re-pull is a fresh acquisition (fresh 72h window) and two rip records
+      // of the same card must not dupe. Prefer the record whose mirror this wallet still HOLDS (a
+      // corrupted zero-tokenId re-mint must never win over the owned copy), then the latest.
+      const heldScore = (r: (typeof rips)[number]) => (!r.mirrorGone && r.mirror?.tokenId && r.mirror.tokenId !== "0" ? 1 : 0);
+      // Best display name per mint: a recycled/re-pull record can carry a generic "Graded Card"
+      // placeholder while a sibling rip of the same physical card holds the real graded name —
+      // prefer any sibling whose name parses to a real grade so it never renders as "Graded Card".
+      const bestNameByMint = new Map<string, string>();
       const byMint = new Map<string, (typeof rips)[number]>();
       for (const r of rips) {
         if (r.state !== "completed" || !r.card || typeof r.card.name !== "string") continue;
+        const nm = bestNameByMint.get(r.card.mint);
+        if (!nm || (!parseGradedName(nm).grade && !!parseGradedName(r.card.name).grade)) bestNameByMint.set(r.card.mint, r.card.name);
         const prev = byMint.get(r.card.mint);
-        if (!prev || (r.at ?? 0) >= (prev.at ?? 0)) byMint.set(r.card.mint, r);
+        if (!prev || heldScore(r) > heldScore(prev) || (heldScore(r) === heldScore(prev) && (r.at ?? 0) >= (prev.at ?? 0))) {
+          byMint.set(r.card.mint, r);
+        }
       }
       const kept = [...byMint.values()];
       if (!kept.length) return;
@@ -228,13 +247,14 @@ export function Providers({ children }: { children: React.ReactNode }) {
           .filter((r) => !have.has(r.card!.mint) && !soldMints.has(r.card!.mint))
           .map((r) => {
             const lc = r.card!;
-            const g = parseGradedName(lc.name); // real grade/year/num from the name (shared parser)
+            const displayName = bestNameByMint.get(lc.mint) ?? lc.name;
+            const g = parseGradedName(displayName); // real grade/year/num from the name (shared parser)
             const rarity: Rarity =
               CC_RARITY[String(lc.rarity ?? "").toLowerCase()] ??
               ((RARITIES as readonly string[]).includes(lc.rarity) ? (lc.rarity as Rarity) : "Common");
             return {
               mint: lc.mint,
-              name: lc.name,
+              name: displayName,
               set: "",
               year: g.year,
               num: g.num,
