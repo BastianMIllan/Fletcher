@@ -357,7 +357,7 @@ export function liveCc(cfg: CcLiveConfig): CcAdapter {
       return { txHash: sub.signature, grossUsdc: BigInt(Math.trunc(Number(r.refundAmount ?? avail.amountUsdc))) };
     },
 
-    async buyListing({ nftAddress, priceUsd, currency = "USDC", tokenStandard = "Pnft", sellerWallet, card, idemKey }): Promise<CardRef> {
+    async buyListing({ nftAddress, priceUsd, currency = "USDC", sellerWallet, card, idemKey }): Promise<CardRef> {
       // CC marketplace buy — https://docs.collectorcrypt.com/marketplace/api
       //   POST /marketplace/buy → unsigned tx (or {transactions:[withdraw, buy]} for escrow
       //   funding) → sign with the treasury → POST /marketplace/broadcast.
@@ -398,7 +398,8 @@ export function liveCc(cfg: CcLiveConfig): CcAdapter {
       const built = await postLoose<{ transactions?: string[]; fundingSource?: string }>(
         `${marketBase}/marketplace/buy`,
         cfg.apiKey,
-        { wallet: cfg.player.address, nftAddress, price: priceUsd, currency, tokenStandard, sellerWallet, fundingSource: "wallet" }
+        // NO tokenStandard — Core assets have no legacy metadata account; sending it 404s (see listCard).
+        { wallet: cfg.player.address, nftAddress, price: priceUsd, currency, sellerWallet, fundingSource: "wallet" }
       );
       const txs = (typeof built === "string" ? [built] : built.transactions ?? []).filter(Boolean);
       if (!txs.length) throw new Error(`CC marketplace/buy: no transaction in response: ${JSON.stringify(built)}`);
@@ -426,13 +427,17 @@ export function liveCc(cfg: CcLiveConfig): CcAdapter {
       // Resolve CC's internal cardId for the card we custody (browse endpoint by owner).
       const cardId = await findCardId(marketBase, cfg.player.address, nftAddress);
       if (!cardId) throw new Error(`CC listCard: card ${nftAddress} not found under our wallet on CC`);
+      // NO tokenStandard: CC cards are Metaplex CORE assets (owner program CoREENx…), which
+      // have NO legacy Token-Metadata account. Sending tokenStandard (any value: "Pnft",
+      // "Core", …) makes /marketplace/list resolve a legacy metadata PDA and 404 with
+      // "Metadata account not found" — this broke EVERY listing since launch. Omitting it lets
+      // CC auto-detect the Core asset and return the listing tx. (Verified live 2026-07-17.)
       const built = await postLoose<{ transaction?: string }>(`${marketBase}/marketplace/list`, cfg.apiKey, {
         wallet: cfg.player.address,
         cardId,
         currency: "USDC",
         price: priceUsd,
         nftAddress,
-        tokenStandard: "Pnft",
         userHasSol: true,
       });
       const txB64 = typeof built === "string" ? built : built.transaction;
@@ -458,7 +463,7 @@ export function liveCc(cfg: CcLiveConfig): CcAdapter {
           nftAddress,
           price: priceUsd,
           currency: "USDC",
-          tokenStandard: "Pnft",
+          // NO tokenStandard — Core assets have no legacy metadata account; sending it 404s (see listCard).
           userHasSol: true,
           ownerWallet: sellerWallet,
         }
