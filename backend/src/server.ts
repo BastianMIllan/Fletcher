@@ -230,6 +230,59 @@ export async function route(
     const r = worker.setRedemptionStatus(bRS.id, bRS.status as never, { trackingRef: bRS.trackingRef, note: bRS.note });
     return r.ok ? { status: 200, body: { updated: true } } : { status: 409, body: { error: r.error } };
   }
+  if (method === "POST" && path === "/battle/create") {
+    // Open a battle lobby. Signature-gated so nobody can spam lobbies under someone else's
+    // name (the per-creator cap keys on the wallet). Price is frozen server-side.
+    const bBC = (body ?? {}) as { creator?: string; machineSlug?: string; seatsTotal?: number; visibility?: string; ts?: number; sig?: string };
+    if (!bBC.creator || !bBC.machineSlug || !bBC.seatsTotal) return { status: 400, body: { error: "missing fields" } };
+    const authBC = await verifySig(bBC.creator, `FLETCHER: battle-create ${bBC.machineSlug} x${bBC.seatsTotal} ts ${bBC.ts}`, bBC.ts, bBC.sig);
+    if (authBC) return { status: 401, body: { error: authBC } };
+    try {
+      const battle = await worker.createBattle({
+        creator: bBC.creator,
+        machineSlug: bBC.machineSlug,
+        seatsTotal: Number(bBC.seatsTotal),
+        visibility: bBC.visibility === "private" ? "private" : "public",
+      });
+      return { status: 200, body: { battle } };
+    } catch (e) {
+      return { status: 409, body: { error: e instanceof Error ? e.message : String(e) } };
+    }
+  }
+  if (method === "POST" && path === "/battle/join") {
+    // Claim a seat + arm its parked rip. The response's depositUsdc is what the client must
+    // deposit — the client never chooses the amount. Template must byte-match rip-live.ts.
+    const bBJ = (body ?? {}) as { battleId?: string; wallet?: string; sagaId?: string; ts?: number; sig?: string };
+    if (!bBJ.battleId || !bBJ.wallet || !bBJ.sagaId) return { status: 400, body: { error: "missing fields" } };
+    const authBJ = await verifySig(bBJ.wallet, `FLETCHER: battle-join ${bBJ.battleId} saga ${bBJ.sagaId} ts ${bBJ.ts}`, bBJ.ts, bBJ.sig);
+    if (authBJ) return { status: 401, body: { error: authBJ } };
+    try {
+      const seat = await worker.joinBattle({ battleId: bBJ.battleId, wallet: bBJ.wallet, sagaId: bBJ.sagaId });
+      return { status: 200, body: seat };
+    } catch (e) {
+      return { status: 409, body: { error: e instanceof Error ? e.message : String(e) } };
+    }
+  }
+  if (method === "POST" && path === "/battle/cancel") {
+    const bBX = (body ?? {}) as { battleId?: string; wallet?: string; ts?: number; sig?: string };
+    if (!bBX.battleId || !bBX.wallet) return { status: 400, body: { error: "missing fields" } };
+    const authBX = await verifySig(bBX.wallet, `FLETCHER: battle-cancel ${bBX.battleId} ts ${bBX.ts}`, bBX.ts, bBX.sig);
+    if (authBX) return { status: 401, body: { error: authBX } };
+    const r = worker.cancelBattle({ battleId: bBX.battleId, wallet: bBX.wallet });
+    return r.ok ? { status: 200, body: { cancelled: true } } : { status: 409, body: { error: r.error } };
+  }
+  if (method === "GET" && path === "/battles") {
+    // Public lobby — open/running battles + recent results. Private battles never appear here.
+    return { status: 200, body: { battles: worker.listBattles() }, headers: { "cache-control": "public, max-age=3" } };
+  }
+  if (method === "GET" && path.startsWith("/battle/")) {
+    // Battle state for the arena (poll-driven). A private battle's id IS its bearer secret —
+    // same access model as gift links.
+    const battleId = path.slice("/battle/".length);
+    if (!battleId) return { status: 400, body: { error: "missing battle id" } };
+    const v = await worker.battleView(battleId);
+    return v ? { status: 200, body: { battle: v } } : { status: 404, body: { error: "unknown battle" } };
+  }
   if (method === "GET" && path === "/recent-openings") {
     // Show EVERY real pull since launch (not a recent-12 window). 500 is far above current
     // volume and is effectively "all"; add pagination before this is ever reached.

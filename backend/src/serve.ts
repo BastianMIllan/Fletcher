@@ -403,6 +403,7 @@ async function main(): Promise<void> {
       worker.prewarmMeta(),
       worker.healStuckRips(), // auto-resolve any stuck rip: retry the mint OR bridge-back + refund
       worker.reclaimExpiredGifts(), // auto-refund the payer for unopened gifts past their expiry
+      worker.battleTick(), // PACK BATTLES: fill → sequential rips → settle all cards to the winner
       worker.payReferralFees(), // pay each completed referral rip's 1% to its creator (idempotent)
       worker.checkListings(),
       worker.payoutSoldListings(), // CC-filled sales pay the member automatically
@@ -433,6 +434,11 @@ async function main(): Promise<void> {
   // banner). The keeper is cheap and idempotent — busy-guarded, and just one nextId call when idle —
   // so run it on a tight interval too. A roll then lands within a few seconds of the entry block.
   if (hyperKeep) setInterval(() => void hyperKeep.tick(), 4_000).unref();
+
+  // FAST BATTLE PROGRESSION: same reasoning as the hyper keeper — the 45s tick would add up to
+  // 45s of dead air between each seat's rip in a battle (players are WATCHING this screen).
+  // battleTick is busy-latched and observe-then-act, so a tight interval is safe and idle-cheap.
+  setInterval(() => void worker.battleTick().catch(() => {}), 5_000).unref();
 }
 
 main().catch((e) => {
