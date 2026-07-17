@@ -659,11 +659,35 @@ export function useRipLive() {
       const ts = Date.now();
       const sig = await signMessage(battleJoinMessage(battleId, sagaId, ts));
       const seat = await postBattleJoin(cfg.workerUrl, { battleId, wallet: address, sagaId, ts, sig });
+      // The seat is claimed the moment the join lands. If the user rejects the deposit in
+      // the wallet, the sagaId would otherwise be lost with the closure — persist it so the
+      // arena can offer "Retry payment" instead of a 10-minute dead-end. Cleared on success.
+      try {
+        sessionStorage.setItem(`bt-pay-${battleId}`, JSON.stringify({ sagaId, depositUsdc: seat.depositUsdc }));
+      } catch { /* private browsing — retry just won't be offered */ }
       await payIntake(sagaId as `0x${string}`, BigInt(seat.depositUsdc), onPhase);
+      try {
+        sessionStorage.removeItem(`bt-pay-${battleId}`);
+      } catch { /* ignore */ }
       return { seatIdx: seat.seatIdx };
     },
     [address, payIntake]
   );
 
-  return { ripLive, buyLive, offerLive, memberBuyLive, giftLive, openGiftLive, redeemLive, joinBattleLive, ensureMirrorApproval, ready };
+  /** Finish paying for a seat claimed on THIS device whose deposit was rejected/interrupted. */
+  const retryBattlePayment = useCallback(
+    async (battleId: string, onPhase?: (p: RipLivePhase) => void): Promise<void> => {
+      if (!address) throw new Error("connect your wallet");
+      const raw = sessionStorage.getItem(`bt-pay-${battleId}`);
+      if (!raw) throw new Error("nothing to retry on this device — your claim frees automatically in 10 minutes");
+      const { sagaId, depositUsdc } = JSON.parse(raw) as { sagaId: string; depositUsdc: string };
+      await payIntake(sagaId as `0x${string}`, BigInt(depositUsdc), onPhase);
+      try {
+        sessionStorage.removeItem(`bt-pay-${battleId}`);
+      } catch { /* ignore */ }
+    },
+    [address, payIntake]
+  );
+
+  return { ripLive, buyLive, offerLive, memberBuyLive, giftLive, openGiftLive, redeemLive, joinBattleLive, retryBattlePayment, ensureMirrorApproval, ready };
 }

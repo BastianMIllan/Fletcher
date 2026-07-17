@@ -391,14 +391,14 @@ export async function fetchBattles(workerUrl: string): Promise<BattleLobbyRow[]>
   }
 }
 
+/** null means a REAL 404 (the battle doesn't exist). Transient failures (network blip,
+ *  worker mid-deploy) THROW instead — a private battle's id is the holder's only key, and
+ *  rendering "Battle not found" on a 30s deploy hiccup teaches them to discard it. */
 export async function fetchBattle(workerUrl: string, id: string): Promise<BattleView | null> {
-  try {
-    const r = await fetch(`${workerUrl}/battle/${encodeURIComponent(id)}`, { cache: "no-store" });
-    if (!r.ok) return null;
-    return ((await r.json()) as { battle?: BattleView }).battle ?? null;
-  } catch {
-    return null;
-  }
+  const r = await fetch(`${workerUrl}/battle/${encodeURIComponent(id)}`, { cache: "no-store" });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`battle fetch ${r.status}`);
+  return ((await r.json()) as { battle?: BattleView }).battle ?? null;
 }
 
 export async function postBattleCreate(

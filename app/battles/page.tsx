@@ -42,13 +42,15 @@ export default function BattlesPage() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
-  const cfg = ripLiveConfig();
   const machine = useMemo(() => MACHINES.find((m) => m.slug === slug), [slug]);
 
+  // ripLiveConfig() returns a fresh object per call — resolve it INSIDE the effect/callback
+  // (house style) or its identity churns the deps into a fetch-at-network-speed loop.
   const load = useCallback(async () => {
+    const cfg = ripLiveConfig();
     if (!cfg) return;
     setRows(await fetchBattles(cfg.workerUrl));
-  }, [cfg]);
+  }, []);
 
   useEffect(() => {
     void load();
@@ -57,6 +59,7 @@ export default function BattlesPage() {
   }, [load]);
 
   const create = useCallback(async () => {
+    const cfg = ripLiveConfig();
     if (!cfg || !user.address) return;
     setBusy(true);
     setErr(null);
@@ -76,7 +79,7 @@ export default function BattlesPage() {
       setErr(e instanceof Error ? e.message : String(e));
       setBusy(false);
     }
-  }, [cfg, user.address, slug, seats, visibility, signMessageAsync, router]);
+  }, [user.address, slug, seats, visibility, signMessageAsync, router]);
 
   const live = (rows ?? []).filter((r) => r.status !== "settled");
   const done = (rows ?? []).filter((r) => r.status === "settled");

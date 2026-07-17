@@ -38,6 +38,9 @@ const PixiBlast = dynamic(() => import("@/components/PixiBlast"), { ssr: false }
 
 const short = (a?: string) => (a && a.length > 9 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a ?? "—");
 const money = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 0 });
+/** Same proxying PackOpen3D's SRC helper does — preloading the RAW url would warm the wrong
+ *  cache entry and the 3D card face would still fetch cold at reveal time (review finding). */
+const proxied = (u?: string) => (u && !u.startsWith("/") ? `/api/img?u=${encodeURIComponent(u)}` : u);
 
 /** Saga-state → human copy for the "what's happening" line under the armed pack. */
 const RIP_COPY: Record<string, string> = {
@@ -52,9 +55,8 @@ const RIP_COPY: Record<string, string> = {
 export default function BattleArenaPage() {
   const { id } = useParams<{ id: string }>();
   const { user, walletConnected } = useScalpers();
-  const { joinBattleLive } = useRipLive();
+  const { joinBattleLive, retryBattlePayment } = useRipLive();
   const { signMessageAsync } = useSignMessage();
-  const cfg = ripLiveConfig();
 
   const [battle, setBattle] = useState<BattleView | null | undefined>(undefined); // undefined = loading
   const [joinPhase, setJoinPhase] = useState<RipLivePhase | null>(null);
@@ -68,12 +70,22 @@ export default function BattleArenaPage() {
   const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // ---- polling ----
+  // ripLiveConfig() is called INSIDE the effect (house style, every other page does this):
+  // it returns a fresh object per call, and having it as a render-scope dep turned this
+  // interval into a fetch-at-network-speed loop (review finding — each setBattle re-render
+  // tore the effect down and refetched immediately, forever).
   useEffect(() => {
-    if (!cfg || !id) return;
+    if (!id) return;
+    const cfg = ripLiveConfig();
+    if (!cfg) return;
     let dead = false;
     const load = async () => {
-      const b = await fetchBattle(cfg.workerUrl, id);
-      if (!dead) setBattle((prev) => b ?? (prev === undefined ? null : prev));
+      try {
+        const b = await fetchBattle(cfg.workerUrl, id);
+        if (!dead) setBattle(b); // null only on a REAL 404
+      } catch {
+        /* transient (worker deploy, network blip) — keep the last good state and re-poll */
+      }
     };
     void load();
     const t = setInterval(() => void load(), 2500);
@@ -81,7 +93,7 @@ export default function BattleArenaPage() {
       dead = true;
       clearInterval(t);
     };
-  }, [cfg, id]);
+  }, [id]);
 
   // First load decides replay policy: a battle that's already over plays no theater.
   useEffect(() => {
@@ -92,11 +104,12 @@ export default function BattleArenaPage() {
     }
   }, [battle]);
 
-  // Preload card art the moment a card lands (before its cinematic) — the 3D card must
-  // hit the browser cache, not the network, at reveal time. Same trick as RevealOverlay.
+  // Preload card art the moment a card lands (before its cinematic) — the 3D card must hit
+  // the browser cache, not the network, at reveal time. Warm the PROXIED url (what PackOpen3D
+  // actually loads), not the raw one — they're different cache entries.
   useEffect(() => {
     for (const s of battle?.seats ?? []) {
-      for (const src of [s.card?.image, s.card?.back]) {
+      for (const src of [proxied(s.card?.image), proxied(s.card?.back)]) {
         if (src) {
           const img = new window.Image();
           img.src = src;
@@ -106,10 +119,16 @@ export default function BattleArenaPage() {
   }, [battle]);
 
   // Advance the reveal queue: next unrevealed seat with a card starts its cinematic.
+  // startedFor guards double-starts: the effect re-runs on every poll (battle identity
+  // changes) and twice per mount under dev StrictMode — without the guard, two timers arm
+  // for the same seat and the queue skips a cinematic when both fire (review finding).
+  const startedFor = useRef(-1);
   useEffect(() => {
     if (!battle || activeReveal || skipCinematics.current) return;
+    if (startedFor.current >= revealedUpTo) return;
     const next = battle.seats[revealedUpTo];
     if (next?.card) {
+      startedFor.current = revealedUpTo;
       const startAt = performance.now();
       setActiveReveal({ seatIdx: revealedUpTo, startAt });
       const stages = stagesFor(next);
@@ -142,7 +161,20 @@ export default function BattleArenaPage() {
     }
   }, [battle, joinBattleLive, signMessageAsync]);
 
+  const retryPay = useCallback(async () => {
+    if (!battle) return;
+    setErr(null);
+    try {
+      await retryBattlePayment(battle.id, (p) => setJoinPhase(p));
+      setJoinPhase(null);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+      setJoinPhase(null);
+    }
+  }, [battle, retryBattlePayment]);
+
   const cancel = useCallback(async () => {
+    const cfg = ripLiveConfig();
     if (!battle || !cfg || !user.address) return;
     setErr(null);
     try {
@@ -152,7 +184,7 @@ export default function BattleArenaPage() {
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
-  }, [battle, cfg, user.address, signMessageAsync]);
+  }, [battle, user.address, signMessageAsync]);
 
   const share = useCallback(() => {
     void navigator.clipboard?.writeText(window.location.href).then(() => {
@@ -231,14 +263,37 @@ export default function BattleArenaPage() {
               })}
             </div>
             {!mySeat && seatsOpen > 0 && (
-              <button className="sc-btn-primary" style={{ marginTop: 18, padding: "12px 34px" }} disabled={!walletConnected || joinBusy} onClick={() => void join()}>
-                {joinPhase === "approving" ? "Approve in wallet…" : joinPhase === "depositing" ? "Confirm payment…" : `Join battle · ${usd(battle.priceUsd)}`}
-              </button>
+              <>
+                <button className="sc-btn-primary" style={{ marginTop: 18, padding: "12px 34px" }} disabled={!walletConnected || joinBusy} onClick={() => void join()}>
+                  {joinPhase === "approving"
+                    ? "Approve in wallet…"
+                    : joinPhase === "depositing"
+                      ? "Confirm payment…"
+                      : `Join battle · $${(Number(battle.depositUsdc) / 1e6).toFixed(2)}`}
+                </button>
+                {/* the wallet will ask for EXACTLY this number — never surprise the user there */}
+                <p className="dim" style={{ fontSize: 11.5, marginTop: 8 }}>
+                  = {usd(battle.priceUsd)} pack + a small bridge buffer, in USDG
+                </p>
+              </>
             )}
             {mySeat && !mySeat.paid && !joinBusy && (
-              <p className="dim" style={{ fontSize: 12.5, marginTop: 14 }}>
-                Your seat is claimed — finish the payment in your wallet, or it frees up in 10 minutes.
-              </p>
+              <div style={{ marginTop: 14 }}>
+                {typeof window !== "undefined" && sessionStorage.getItem(`bt-pay-${battle.id}`) ? (
+                  <>
+                    <button className="sc-btn-primary" style={{ padding: "11px 28px" }} onClick={() => void retryPay()}>
+                      Retry payment · ${(Number(battle.depositUsdc) / 1e6).toFixed(2)}
+                    </button>
+                    <p className="dim" style={{ fontSize: 12, marginTop: 8 }}>
+                      Your payment didn’t complete. Retry above — or do nothing and your claim frees automatically in 10 minutes.
+                    </p>
+                  </>
+                ) : (
+                  <p className="dim" style={{ fontSize: 12.5 }}>
+                    Your payment didn’t complete on this device. The claim frees automatically in 10 minutes and you can join again.
+                  </p>
+                )}
+              </div>
             )}
             {mySeat?.paid && (
               <p className="dim" style={{ fontSize: 12.5, marginTop: 14 }}>
@@ -342,6 +397,21 @@ function StageReveal({ seat, startAt, packFront, packBack }: { seat: BattleSeatV
 
 /** Between reveals: the armed pack + honest progress copy for whichever seat is ripping. */
 function StageWaiting({ battle, packFront, revealedUpTo }: { battle: BattleView; packFront: string; revealedUpTo: number }) {
+  // A void battle must not show a live "Working…" stage — refunds are in flight, not rips.
+  if (battle.status === "void") {
+    return (
+      <div className="bt-waiting">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={packFront} alt="" className="bt-waiting-foil" style={{ animation: "none", opacity: 0.35, filter: "grayscale(1)" }} />
+        <div className="bt-waiting-copy">
+          <div style={{ fontSize: 11.5, fontWeight: 800, letterSpacing: "0.1em", textTransform: "uppercase", color: "var(--sc-text-dim)" }}>
+            Battle voided
+          </div>
+          <div className="dim" style={{ fontSize: 13, marginTop: 6 }}>Refunds and card returns are in flight — details below.</div>
+        </div>
+      </div>
+    );
+  }
   const current = battle.seats[battle.ripCursor];
   const queued = battle.seats.slice(revealedUpTo).filter((s) => s.card).length; // arrived, not yet played
   const copy =
@@ -393,7 +463,7 @@ function SeatColumn({
         <div className="bt-card">
           {c.image ? (
             // eslint-disable-next-line @next/next/no-img-element
-            <img src={c.image} alt="" className="bt-card-img" />
+            <img src={proxied(c.image)} alt="" className="bt-card-img" />
           ) : (
             <div className="bt-card-img bt-card-blank" />
           )}
