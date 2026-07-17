@@ -14,14 +14,17 @@ export type RelaySolanaConfig = {
   log?: (m: string) => void;
 };
 
-/** Relay instruction `data` is base64. Guard: if the string isn't valid base64 we surface a clear
- *  error (a format change should fail loud, never send a corrupt instruction). */
+/** Relay instruction `data` is a HEX string (verified live 2026-07-17: the u64 deposit amount appears
+ *  little-endian in these bytes, e.g. `…5542a90000000000…` == 11092565). An earlier version decoded it
+ *  as base64 — and because every hex char is also a valid base64 char, the base64 guard PASSED while
+ *  producing corrupt instruction bytes, so every Solana-origin bridge tx failed preflight with a bare
+ *  "Simulation failed" (all sell payouts + refunds stuck on Solana). Decode as hex. */
 function decodeIxData(data: string): Buffer {
-  const b64 = Buffer.from(data, "base64");
-  if (b64.toString("base64").replace(/=+$/, "") !== data.replace(/=+$/, "")) {
-    throw new Error(`relay.solana: instruction data is not base64 (got "${data.slice(0, 16)}…") — verify Relay's encoding`);
+  const hex = data.startsWith("0x") ? data.slice(2) : data;
+  if (hex.length % 2 !== 0 || !/^[0-9a-fA-F]*$/.test(hex)) {
+    throw new Error(`relay.solana: instruction data is not hex (got "${data.slice(0, 16)}…") — verify Relay's encoding`);
   }
-  return b64;
+  return Buffer.from(hex, "hex");
 }
 
 export function relaySolana(cfg: RelaySolanaConfig): RelaySolana {
@@ -29,7 +32,7 @@ export function relaySolana(cfg: RelaySolanaConfig): RelaySolana {
   return {
     recipientOwner: () => cfg.treasury.publicKey.toBase58(),
 
-    async sendInstructions({ instructions, altAddresses }): Promise<{ sig: string }> {
+    async sendInstructions({ instructions, altAddresses, beforeBroadcast }): Promise<{ sig: string }> {
       const ixs = instructions.map(
         (ix: RelaySolIx) =>
           new TransactionInstruction({
@@ -52,7 +55,16 @@ export function relaySolana(cfg: RelaySolanaConfig): RelaySolana {
       }).compileToV0Message(alts);
       const tx = new VersionedTransaction(msg);
       tx.sign([cfg.treasury]);
-      const sig = await cfg.connection.sendRawTransaction(tx.serialize(), { skipPreflight: false, maxRetries: 3 });
+      // SIMULATE FIRST. A preflight failure means the tx never broadcasts (no funds move), so the caller
+      // can safely retry — we therefore run the PENDING-sentinel write (beforeBroadcast) only AFTER a
+      // clean simulation, right before the real send. That way a simulation failure never strands a saga
+      // behind the "deposit may be in flight" guard, and the real error logs are surfaced for diagnosis.
+      const sim = await cfg.connection.simulateTransaction(tx, { sigVerify: false, replaceRecentBlockhash: false, commitment: "confirmed" });
+      if (sim.value.err) {
+        throw new Error(`relay.solana simulation failed: ${JSON.stringify(sim.value.err)} :: ${(sim.value.logs ?? []).slice(-5).join(" | ")}`);
+      }
+      await beforeBroadcast?.();
+      const sig = await cfg.connection.sendRawTransaction(tx.serialize(), { skipPreflight: true, maxRetries: 3 });
       await cfg.connection.confirmTransaction(sig, "confirmed");
       log(`relay.solana sent ${ixs.length} ix (${alts.length} ALT): ${sig}`);
       return { sig };

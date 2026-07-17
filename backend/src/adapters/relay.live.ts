@@ -33,8 +33,10 @@ type Quote = { steps: Step[]; details?: { currencyIn?: { amount?: string }; curr
 
 // ---- injected Solana leg (relay.solana.ts) ----
 export interface RelaySolana {
-  /** Sign + send Relay's Solana-origin v0 tx (from its instructions + ALTs). Returns the signature. */
-  sendInstructions(input: { instructions: RelaySolIx[]; altAddresses: string[] }): Promise<{ sig: string }>;
+  /** Sign + send Relay's Solana-origin v0 tx (from its instructions + ALTs). `beforeBroadcast` runs
+   *  after a clean simulation, immediately before the real send — so a simulation failure (nothing
+   *  broadcast) never leaves a stranding PENDING sentinel. Returns the signature. */
+  sendInstructions(input: { instructions: RelaySolIx[]; altAddresses: string[]; beforeBroadcast?: () => Promise<void> }): Promise<{ sig: string }>;
   /** The treasury Solana OWNER pubkey (base58) — recipient when bridging INTO Solana. */
   recipientOwner(): string;
 }
@@ -103,6 +105,16 @@ function requestIdOf(q: Quote): string | undefined {
     if (m) return m[1];
   }
   return undefined;
+}
+
+/** One-shot status read for a requestId (used by the PENDING self-heal, which must not block on a poll). */
+async function relayStatusOnce(requestId: string): Promise<string> {
+  try {
+    const r = await fetch(`${RELAY_API}/intents/status?requestId=${requestId}`);
+    return String(((await r.json()) as { status?: string }).status ?? "unknown");
+  } catch {
+    return "unknown";
+  }
 }
 
 /** Poll until the cross-chain request reaches a terminal state. success => filled; refund/failure =>
@@ -175,8 +187,24 @@ export function relayBridge(cfg: LiveRelayConfig): BridgeRouter {
   /** Quote + execute + confirm a bridge in either direction. Returns { originTx, requestId }. */
   async function run(input: { from: Chain; to: Chain; amount: bigint; idemKey: string }): Promise<{ originTx: string; requestId: string }> {
     const cached = await store.get(input.idemKey);
-    if (cached?.ref === "PENDING") throw new Error(`relay ${input.idemKey}: a deposit may be in flight from a crashed attempt — manual check before re-depositing`);
-    if (cached?.ref && cached.requestId) return { originTx: cached.ref, requestId: cached.requestId };
+    if (cached?.ref === "PENDING") {
+      // A prior attempt wrote the sentinel but never recorded a broadcast tx. Before refusing (which
+      // would strand the saga forever), ask Relay whether a deposit actually landed for that requestId.
+      // A simulation failure never broadcasts, so Relay has NO deposit -> safe to re-attempt. Only a
+      // genuinely in-flight deposit still blocks. Self-heals stuck sagas instead of bricking them.
+      const st = cached.requestId ? await relayStatusOnce(cached.requestId) : "unknown";
+      if (st === "success") {
+        await store.put(input.idemKey, { route: ROUTE, ref: cached.requestId!, mintRef: `relay:${cached.requestId}`, requestId: cached.requestId });
+        return { originTx: cached.requestId!, requestId: cached.requestId! };
+      }
+      if (st === "pending" || st === "submitted" || st === "depositing") {
+        throw new Error(`relay ${input.idemKey}: a deposit is genuinely in flight (relay status=${st}) — manual check before re-depositing`);
+      }
+      log(`relay ${input.idemKey}: stale PENDING (relay status=${st}) — nothing landed, re-attempting`);
+      // fall through to a fresh quote + send
+    } else if (cached?.ref && cached.requestId) {
+      return { originTx: cached.ref, requestId: cached.requestId };
+    }
 
     const fromSolana = input.from === "solana";
     const body = {
@@ -195,10 +223,15 @@ export function relayBridge(cfg: LiveRelayConfig): BridgeRouter {
 
     let originTx: string;
     if (fromSolana) {
-      await store.put(input.idemKey, { route: ROUTE, ref: "PENDING", requestId });
       const dep = q.steps.flatMap((s) => s.items).find((it) => it.data?.instructions);
       if (!dep?.data?.instructions) throw new Error("relay: Solana quote had no instructions");
-      const { sig } = await cfg.solana.sendInstructions({ instructions: dep.data.instructions, altAddresses: dep.data.addressLookupTableAddresses ?? [] });
+      // PENDING is written by beforeBroadcast — AFTER a clean simulation, right before the real send —
+      // so a simulation failure (nothing broadcast) never leaves a stranding sentinel.
+      const { sig } = await cfg.solana.sendInstructions({
+        instructions: dep.data.instructions,
+        altAddresses: dep.data.addressLookupTableAddresses ?? [],
+        beforeBroadcast: () => store.put(input.idemKey, { route: ROUTE, ref: "PENDING", requestId }),
+      });
       originTx = sig;
     } else {
       originTx = await sendEvmOrigin(
