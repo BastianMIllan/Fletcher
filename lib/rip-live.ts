@@ -353,6 +353,54 @@ export type BattleLobbyRow = {
   turbo?: boolean; // TURBO battle — winner takes the pot in USDG
 };
 
+// ---- community battle chat ----
+export type ChatMsg = { wallet: string; text: string; at: number };
+/** Byte-match with server.ts /chat-auth. Sign once → 24h token → no more wallet popups. */
+export const chatAuthMessage = (ts: number) => `FLETCHER: chat ts ${ts}`;
+
+export async function postChatAuth(workerUrl: string, wallet: string, ts: number, sig: string): Promise<string | null> {
+  try {
+    const r = await fetch(`${workerUrl}/chat-auth`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ wallet, ts, sig }),
+    });
+    if (!r.ok) return null;
+    return ((await r.json()) as { token?: string }).token ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchChat(workerUrl: string): Promise<ChatMsg[]> {
+  try {
+    const r = await fetch(`${workerUrl}/battle-chat`, { cache: "no-store" });
+    if (!r.ok) return [];
+    return ((await r.json()) as { messages?: ChatMsg[] }).messages ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function postChat(
+  workerUrl: string,
+  token: string,
+  text: string
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  try {
+    const r = await fetch(`${workerUrl}/battle-chat`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token, text }),
+    });
+    if (r.ok) return { ok: true };
+    const d = (await r.json().catch(() => ({}))) as { error?: string };
+    return { ok: false, status: r.status, error: d.error ?? `chat error ${r.status}` };
+  } catch {
+    return { ok: false, status: 0, error: "network error — try again" };
+  }
+}
+
 /** Can this machine serve a REGULAR rip right now, and if not, does TURBO fill?
  *  Drives the battle-creation modal's turbo notice / empty gate. Fails OPEN (both true)
  *  on a network blip — the worker re-checks at creation anyway. */

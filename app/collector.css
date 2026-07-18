@@ -3600,15 +3600,13 @@ a.cc-link-x {
 /* ---------- PACK BATTLES: full-viewport stage + docked participants panel ----------
    The battle page owns the whole viewport under the nav: the stage grows to fill,
    and the panel is FLUSH to the right edge, top to bottom — no float, no gaps. */
-/* ---------- BATTLES LOBBY — squares grid centre, PAST BATTLES rail DOCKED right ---------- */
-/* The rail is part of the page frame (like the arena's participants panel): flush to the
-   right edge, stretching top-to-bottom — NOT a floating card in the content flow. */
+/* ---------- BATTLES HUB — community chat rail LEFT, battle ROWS centre, tabs ---------- */
 .bt-lobby {
   display: flex;
   align-items: stretch;
   width: 100%;
   min-height: calc(100dvh - 68px); /* fill the viewport under the in-flow nav */
-  /* the FLETCHER city — dark gradient bands keep the header and grid readable over it */
+  /* the FLETCHER city — dark gradient bands keep the header and list readable over it */
   background:
     linear-gradient(to bottom, rgba(2, 5, 3, 0.86) 0%, rgba(2, 5, 3, 0.55) 32%, rgba(2, 5, 3, 0.6) 68%, rgba(2, 5, 3, 0.94) 100%),
     url("/battles-bg.jpg") center 62% / cover no-repeat;
@@ -3617,81 +3615,261 @@ a.cc-link-x {
   flex: 1;
   min-width: 0;
 }
-.bt-hist {
+/* COMMUNITY CHAT — a full-height glass rail on the left */
+.bt-chat {
   width: 300px;
   flex: none;
-  border-left: 1px solid var(--sc-border-hi, #283150);
-  /* glass over the city backdrop */
-  background: rgba(4, 8, 5, 0.55);
-  backdrop-filter: blur(10px);
-  padding: 24px 18px 18px;
-}
-.bt-hist-inner {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 68px);
   position: sticky;
-  top: 20px; /* the list stays put while the grid scrolls */
+  top: 68px;
+  border-right: 1px solid var(--sc-border-hi, #283150);
+  background: rgba(4, 8, 5, 0.6);
+  backdrop-filter: blur(10px);
 }
-.bt-hist-head {
+.bt-chat-head {
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--sc-text-dim, #868c97);
-  padding-bottom: 10px;
+  padding: 18px 16px 12px;
   border-bottom: 1px solid var(--sc-border, rgba(255, 255, 255, 0.07));
 }
-.bt-hist-row {
+.bt-chat-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.bt-chat-msg {
+  font-size: 12.5px;
+  line-height: 1.45;
+  word-break: break-word;
+}
+.bt-chat-who {
+  font-family: var(--font-mono, monospace);
+  font-weight: 700;
+  font-size: 11.5px;
+  margin-right: 7px;
+}
+.bt-chat-text {
+  color: #d6dae2;
+}
+.bt-chat-err {
+  padding: 6px 14px;
+  font-size: 11.5px;
+  color: var(--sc-red);
+}
+.bt-chat-input {
+  display: flex;
+  gap: 8px;
+  padding: 12px 14px;
+  border-top: 1px solid var(--sc-border, rgba(255, 255, 255, 0.07));
+}
+.bt-chat-input input {
+  flex: 1;
+  min-width: 0;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--sc-border-hi, #283150);
+  border-radius: 10px;
+  padding: 9px 12px;
+  color: #fff;
+  font-size: 12.5px;
+}
+.bt-chat-input input::placeholder {
+  color: var(--sc-text-mute, #5a5f6a);
+}
+
+/* LIVE / PAST tabs — the old side panel, now one clean switch */
+.bt-tabs {
+  display: flex;
+  gap: 8px;
+  margin: 0 0 16px;
+}
+.bt-tabs button {
+  padding: 8px 16px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--sc-text-dim, #868c97);
+  border: 1px solid var(--sc-border-hi, #283150);
+  background: rgba(255, 255, 255, 0.02);
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+}
+.bt-tabs button.is-on {
+  color: #0a0d05;
+  background: #9aff00;
+  border-color: #9aff00;
+}
+.bt-tab-n {
+  margin-left: 7px;
+  font-size: 10.5px;
+  opacity: 0.75;
+}
+
+/* one battle = one ROW: mode/status + seat circles + pack art + cost + JOIN */
+.bt-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 2px;
-  border-bottom: 1px solid var(--sc-border, rgba(255, 255, 255, 0.06));
+  gap: 16px;
+  padding: 16px 18px;
+  margin-bottom: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--sc-border-hi, #283150);
+  border-left: 3px solid rgba(154, 255, 0, 0.55);
+  background: rgba(6, 10, 7, 0.68);
   cursor: pointer;
-  transition: background 0.14s ease;
+  transition: transform 0.15s ease, border-color 0.15s ease;
 }
-.bt-hist-row:hover { background: rgba(255, 255, 255, 0.03); }
-.bt-hist-row:last-child { border-bottom: 0; }
-.bt-hist-art {
-  width: 26px;
-  height: 44px;
-  object-fit: contain;
-  flex: none;
-  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.5));
+.bt-row:hover {
+  transform: translateY(-2px);
+  border-color: rgba(154, 255, 0, 0.5);
 }
-.bt-hist-info {
+.bt-row.is-done {
+  border-left-color: rgba(134, 140, 151, 0.5);
+}
+.bt-row-left {
   flex: 1;
   min-width: 0;
 }
-.bt-hist-name {
-  font-weight: 700;
+.bt-row-mode {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin-bottom: 8px;
+}
+.bt-row-modechip {
+  font-family: var(--font-tech, var(--font-mono, monospace));
+  font-weight: 900;
   font-size: 12px;
-  line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.bt-hist-winner {
-  font-size: 11px;
-  color: var(--sc-text-dim, #868c97);
-  margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.bt-hist-prize {
-  flex: none;
-  text-align: right;
-  font-weight: 800;
-  font-size: 13px;
+  letter-spacing: 0.06em;
   color: #9aff00;
 }
-.bt-hist-prize span {
+.bt-row-turbo {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #0a0d05;
+  background: #9aff00;
+  border-radius: 999px;
+  padding: 2px 7px;
+}
+.bt-row-status {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+.bt-row-status.is-wait { color: #9aff00; }
+.bt-row-status.is-live { color: #38e0ff; }
+.bt-row-status.is-fin { color: var(--sc-text-dim, #868c97); }
+.bt-row-status.is-wait::before,
+.bt-row-status.is-live::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  margin-right: 5px;
+  background: currentColor;
+  animation: btStatusPulse 1.6s ease-in-out infinite;
+}
+.bt-row-seats {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 9px;
+}
+.bt-row-seat {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--sc-text-dim, #868c97);
+  border: 1px dashed rgba(154, 255, 0, 0.35);
+  background: rgba(255, 255, 255, 0.03);
+}
+.bt-row-seat.is-filled {
+  border-style: solid;
+  border-color: rgba(154, 255, 0, 0.7);
+  color: #9aff00;
+  background: rgba(154, 255, 0, 0.1);
+}
+.bt-row-vs {
+  font-size: 9.5px;
+  font-weight: 800;
+  font-style: italic;
+  color: var(--sc-text-mute, #5a5f6a);
+}
+.bt-row-name {
+  font-weight: 800;
+  font-size: 15px;
+}
+.bt-row-sub {
+  font-size: 11.5px;
+  color: var(--sc-text-dim, #868c97);
+  margin-top: 3px;
+}
+.bt-row-art {
+  flex: none;
+  width: 150px;
+  height: 92px;
+  border-radius: 10px;
+  border: 1px solid var(--sc-border, rgba(255, 255, 255, 0.07));
+  background: rgba(0, 0, 0, 0.45);
+  display: grid;
+  place-items: center;
+}
+.bt-row-art img {
+  max-height: 78%;
+  max-width: 40%;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.5));
+}
+.bt-row-right {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.bt-row-cost {
+  text-align: right;
+  font-family: var(--font-tech, var(--font-mono, monospace));
+  font-weight: 900;
+  font-size: 17px;
+  color: #9aff00;
+}
+.bt-row-cost span {
   display: block;
   font-size: 9px;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--sc-text-dim, #868c97);
-  margin-top: 1px;
+  margin-bottom: 2px;
+}
+.bt-row-join {
+  display: inline-block;
+  padding: 10px 22px;
+  border-radius: 12px;
+  background: #9aff00;
+  color: #0a0d05;
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: 0.03em;
+}
+.bt-row-join.is-watch {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--sc-text-hi);
+  border: 1px solid var(--sc-border-hi, #283150);
 }
 /* the Create-battle sheet: full-viewport dim; the DIALOG itself is positioned by the page
    at the measured centre of .bt-lobby-main (the battles section) — correct with or without
@@ -3716,38 +3894,16 @@ a.cc-link-x {
 /* narrow screens: the rail stacks under the grid, full width */
 @media (max-width: 900px) {
   .bt-lobby { flex-direction: column; min-height: 0; }
-  .bt-hist { width: 100%; border-left: 0; border-top: 1px solid var(--sc-border-hi, #283150); }
-  .bt-hist-inner { position: static; }
-}
-
-.bt-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
-}
-@media (min-width: 620px) {
-  .bt-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-}
-@media (min-width: 840px) {
-  .bt-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-}
-.bt-card {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  aspect-ratio: 1 / 1;
-  background: rgba(6, 10, 7, 0.68); /* solid enough to read over the city backdrop */
-  border: 1px solid var(--sc-border-hi, #283150);
-  border-radius: 16px;
-  padding: 14px 13px 13px;
-  cursor: pointer;
-  overflow: hidden;
-  transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
-}
-.bt-card:hover {
-  transform: translateY(-4px);
-  border-color: rgba(154, 255, 0, 0.55);
-  box-shadow: 0 14px 30px -14px rgba(0, 0, 0, 0.7);
+  .bt-chat {
+    width: 100%;
+    height: 320px;
+    max-height: 320px;
+    position: static;
+    order: 2; /* the list first, the chat under it */
+    border-right: 0;
+    border-top: 1px solid var(--sc-border-hi, #283150);
+  }
+  .bt-row-art { display: none; } /* rows tighten on phones */
 }
 /* TURBO notice in the create modal — the mode changes what the winner receives, so it
    reads as a proper warning card, not fine print */
@@ -3772,89 +3928,6 @@ a.cc-link-x {
   background: rgba(255, 122, 61, 0.07);
   color: #e8cec0;
 }
-/* TURBO chip on a lobby card — joiners must see the mode BEFORE clicking in */
-.bt-card-turbo {
-  position: absolute;
-  top: 10px;
-  left: 10px;
-  z-index: 2;
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  color: #0a0d05;
-  background: #9aff00;
-  border-radius: 999px;
-  padding: 3px 8px;
-}
-.bt-card-badge {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  z-index: 2;
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  border-radius: 999px;
-  padding: 3px 8px;
-  border: 1px solid transparent;
-}
-.bt-badge-open { color: #9aff00; border-color: rgba(154, 255, 0, 0.4); background: rgba(154, 255, 0, 0.08); }
-.bt-badge-live { color: #38e0ff; border-color: rgba(56, 224, 255, 0.4); background: rgba(56, 224, 255, 0.08); }
-.bt-badge-done { color: #868c97; border-color: rgba(134, 140, 151, 0.35); background: rgba(134, 140, 151, 0.08); }
-.bt-card-art {
-  /* ABSOLUTE img inside a flexed box: the container's height comes from the card's leftover
-     space; the img is out-of-flow so it can never inflate/overflow the square. */
-  position: relative;
-  flex: 1;
-  min-height: 0;
-  margin-bottom: 8px;
-}
-.bt-card-art img {
-  position: absolute;
-  inset: 6% 20%;
-  width: 60%;
-  height: 88%;
-  object-fit: contain;
-  filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.55));
-}
-.bt-card-name {
-  font-weight: 700;
-  font-size: 13px;
-  line-height: 1.25;
-  text-align: center;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.bt-card-sub {
-  font-size: 11px;
-  text-align: center;
-  color: var(--sc-text-dim, #868c97);
-  margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.bt-card-win {
-  font-size: 10.5px;
-  text-align: center;
-  color: #9aff00;
-  margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.bt-card-cta {
-  display: block;
-  text-align: center;
-  padding: 7px 0;
-  margin-top: 9px;
-  font-size: 12px;
-  width: 100%;
-}
-
 .bt-page {
   display: flex;
   align-items: stretch;
