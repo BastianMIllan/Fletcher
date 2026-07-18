@@ -1,9 +1,10 @@
 "use client";
 
-// PACK BATTLES lobby — the public list of open/running battles + battle creation.
-// Highest-insured-value card takes every card. The arena itself is /battle/[id].
+// PACK BATTLES hub — community chat on the left, the battle list centre stage as full
+// rows (mode, seats, pack art, cost, JOIN), Live/Past as tabs. The arena is /battle/[id].
+// Highest-insured-value card takes every card; TURBO battles pay the pot in USDG.
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useSignMessage } from "wagmi";
@@ -15,10 +16,22 @@ import {
   fetchMachineStock,
   postBattleCreate,
   battleCreateMessage,
+  chatAuthMessage,
+  fetchChat,
+  postChat,
+  postChatAuth,
   type BattleLobbyRow,
+  type ChatMsg,
 } from "@/lib/rip-live";
 
 const short = (a?: string) => (a && a.length > 9 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a ?? "—");
+
+/** Deterministic handle colour per wallet — same wallet, same colour, every visit. */
+const walletHue = (w: string) => {
+  let h = 0;
+  for (let i = 2; i < w.length; i++) h = (h * 31 + w.charCodeAt(i)) % 360;
+  return h;
+};
 
 const field: React.CSSProperties = {
   width: "100%",
@@ -36,6 +49,7 @@ export default function BattlesPage() {
   const { signMessageAsync } = useSignMessage();
 
   const [rows, setRows] = useState<BattleLobbyRow[] | null>(null);
+  const [tab, setTab] = useState<"live" | "past">("live");
   const [showCreate, setShowCreate] = useState(false);
   const [slug, setSlug] = useState(MACHINES[0]?.slug ?? "pokemon_25");
   const [seats, setSeats] = useState(2);
@@ -66,7 +80,7 @@ export default function BattlesPage() {
   const machineEmpty = !!st && !st.regular && !st.turbo;
 
   // The Create-battle dialog centres on the BATTLES SECTION (the main column), not the
-  // viewport — measured live, so it's correct with or without the docked rail beside it.
+  // viewport — measured live, so it's correct with or without the chat rail beside it.
   const [modalCx, setModalCx] = useState<number | null>(null);
   useEffect(() => {
     if (!showCreate) return;
@@ -120,14 +134,15 @@ export default function BattlesPage() {
 
   const live = (rows ?? []).filter((r) => r.status !== "settled");
   const done = (rows ?? []).filter((r) => r.status === "settled");
+  const shown = tab === "live" ? live : done;
 
   return (
-    // full-bleed page: the main column holds the centered lobby; the PAST BATTLES rail is
-    // DOCKED to the right edge and stretches top-to-bottom (same shape as the arena's
-    // participants panel) — not a floating card.
     <div className="bt-lobby">
+      {/* COMMUNITY CHAT — the hub's left rail */}
+      <ChatRail />
+
       <div className="bt-lobby-main">
-        <div className="sc-container" style={{ paddingTop: 32, paddingBottom: 60, maxWidth: 900 }}>
+        <div className="sc-container" style={{ paddingTop: 28, paddingBottom: 60, maxWidth: 980 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 6, flexWrap: "wrap" }}>
             <h2 style={{ margin: 0 }}>Battles</h2>
             <span style={{ flex: 1 }} />
@@ -135,7 +150,7 @@ export default function BattlesPage() {
               Create battle
             </button>
           </div>
-          <p className="dim" style={{ fontSize: 13.5, lineHeight: 1.6, margin: "0 0 24px" }}>
+          <p className="dim" style={{ fontSize: 13.5, lineHeight: 1.6, margin: "0 0 20px" }}>
             Everyone rips the same pack — the highest-value card takes them all. Real graded slabs, decided by
             Collector Crypt’s own draw, never by us.
           </p>
@@ -146,36 +161,29 @@ export default function BattlesPage() {
             </div>
           )}
 
+          {/* LIVE / PAST as tabs — the whole centre column belongs to the list */}
+          <div className="bt-tabs">
+            <button className={tab === "live" ? "is-on" : ""} onClick={() => setTab("live")}>
+              Live battles{live.length > 0 && <span className="bt-tab-n">{live.length}</span>}
+            </button>
+            <button className={tab === "past" ? "is-on" : ""} onClick={() => setTab("past")}>
+              Past battles{done.length > 0 && <span className="bt-tab-n">{done.length}</span>}
+            </button>
+          </div>
+
           {rows === null ? (
             <div className="sc-panel center dim" style={{ padding: "40px 20px" }}>Loading battles…</div>
-          ) : live.length === 0 ? (
+          ) : shown.length === 0 ? (
             <div className="sc-panel center dim" style={{ padding: "40px 20px" }}>
-              No open battles right now — start one and share the link.
+              {tab === "live"
+                ? "No open battles right now — start one and share the link."
+                : "No battles finished yet — the first winner lands here."}
             </div>
           ) : (
-            <div className="bt-grid">
-              {live.map((r) => (
-                <BattleCard key={r.id} r={r} />
-              ))}
-            </div>
+            shown.map((r) => <BattleRow key={r.id} r={r} />)
           )}
         </div>
       </div>
-
-      {/* PAST BATTLES — full-height rail docked right: every settled battle, its winner,
-          and the pot they took. Sticky inner so the list stays put while the grid scrolls. */}
-      <aside className="bt-hist">
-        <div className="bt-hist-inner">
-          <div className="bt-hist-head">Past battles</div>
-          {done.length === 0 ? (
-            <div className="dim" style={{ fontSize: 12.5, padding: "14px 2px" }}>
-              No battles finished yet — the first winner lands here.
-            </div>
-          ) : (
-            done.map((r) => <HistoryRow key={r.id} r={r} />)
-          )}
-        </div>
-      </aside>
 
       {showCreate && (
         <div className="sc-sheet bt-create-overlay">
@@ -268,50 +276,164 @@ export default function BattlesPage() {
   );
 }
 
-function HistoryRow({ r }: { r: BattleLobbyRow }) {
+/** One battle as a full-width ROW: mode + status, seat circles, pack art, cost, JOIN. */
+function BattleRow({ r }: { r: BattleLobbyRow }) {
   const art = packArt(r.machineSlug);
   const m = MACHINES.find((x) => x.slug === r.machineSlug);
+  const open = r.status === "open";
+  const settled = r.status === "settled";
+  const mode = r.seatsTotal === 2 ? "1V1" : `${r.seatsTotal}-WAY`;
   return (
     <Link href={`/battle/${r.id}`} style={{ textDecoration: "none", color: "inherit" }}>
-      <div className="bt-hist-row">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img className="bt-hist-art" src={art.front} alt="" />
-        <div className="bt-hist-info">
-          <div className="bt-hist-name">{m?.name ?? r.machineSlug}</div>
-          <div className="bt-hist-winner">🏆 {short(r.winnerWallet)}</div>
+      <div className={`bt-row${settled ? " is-done" : ""}`}>
+        <div className="bt-row-left">
+          <div className="bt-row-mode">
+            <span className="bt-row-modechip">{mode}</span>
+            {r.turbo && <span className="bt-row-turbo">⚡ Turbo</span>}
+            {open ? (
+              <span className="bt-row-status is-wait">Waiting {r.seatsClaimed}/{r.seatsTotal}</span>
+            ) : settled ? (
+              <span className="bt-row-status is-fin">Finished</span>
+            ) : (
+              <span className="bt-row-status is-live">LIVE</span>
+            )}
+          </div>
+          <div className="bt-row-seats">
+            {Array.from({ length: r.seatsTotal }).map((_, i) => (
+              <span key={i} style={{ display: "contents" }}>
+                {i > 0 && <span className="bt-row-vs">vs</span>}
+                <span className={`bt-row-seat${i < r.seatsClaimed ? " is-filled" : ""}`}>{i < r.seatsClaimed ? "F" : "?"}</span>
+              </span>
+            ))}
+          </div>
+          <div className="bt-row-name">{m?.name ?? r.machineSlug}</div>
+          <div className="bt-row-sub">
+            {settled && r.winnerWallet
+              ? `🏆 ${short(r.winnerWallet)}${r.prizeUsd != null ? ` · ${usd(r.prizeUsd)} won` : ""}`
+              : r.turbo
+                ? "Winner takes the pot in USDG"
+                : "Winner takes all the slabs"}
+          </div>
         </div>
-        <div className="bt-hist-prize">
-          {r.prizeUsd != null ? usd(r.prizeUsd) : "—"}
-          <span>won</span>
+        <div className="bt-row-art">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={art.front} alt="" />
+        </div>
+        <div className="bt-row-right">
+          <div className="bt-row-cost">
+            <span>Cost</span>
+            {usd(r.priceUsd)}
+          </div>
+          <span className={`bt-row-join${open ? "" : " is-watch"}`}>{open ? "JOIN" : "Watch"}</span>
         </div>
       </div>
     </Link>
   );
 }
 
-function BattleCard({ r }: { r: BattleLobbyRow }) {
-  const art = packArt(r.machineSlug);
-  const m = MACHINES.find((x) => x.slug === r.machineSlug);
-  const open = r.status === "open";
-  const settled = r.status === "settled";
-  const badgeClass = open ? "bt-badge-open" : settled ? "bt-badge-done" : "bt-badge-live";
-  const badgeText = open ? "open" : settled ? "finished" : "live";
+/** The community chat rail. Reading is public; posting signs ONCE (24h token) then chats
+ *  freely — no wallet popup per message. */
+function ChatRail() {
+  const { user, walletConnected } = useScalpers();
+  const { signMessageAsync } = useSignMessage();
+  const [msgs, setMsgs] = useState<ChatMsg[]>([]);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const stick = useRef(true); // pinned to the bottom unless the user scrolled up
+
+  useEffect(() => {
+    const cfg = ripLiveConfig();
+    if (!cfg) return;
+    let dead = false;
+    const loadMsgs = async () => {
+      const m = await fetchChat(cfg.workerUrl);
+      if (!dead) setMsgs(m);
+    };
+    void loadMsgs();
+    const t = setInterval(() => void loadMsgs(), 4000);
+    return () => {
+      dead = true;
+      clearInterval(t);
+    };
+  }, []);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [msgs]);
+
+  const send = useCallback(async () => {
+    const cfg = ripLiveConfig();
+    const t = text.trim();
+    if (!cfg || !t || !user.address) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const auth = async () => {
+        const ts = Date.now();
+        const sig = await signMessageAsync({ message: chatAuthMessage(ts) });
+        const tok = await postChatAuth(cfg.workerUrl, user.address as string, ts, sig);
+        if (!tok) throw new Error("chat sign-in failed — try again");
+        sessionStorage.setItem("bt-chat-token", tok);
+        return tok;
+      };
+      let token = sessionStorage.getItem("bt-chat-token") ?? "";
+      if (!token) token = await auth();
+      let r = await postChat(cfg.workerUrl, token, t);
+      if (!r.ok && r.status === 401) {
+        token = await auth(); // token died (redeploy / expiry) — one silent re-sign
+        r = await postChat(cfg.workerUrl, token, t);
+      }
+      if (!r.ok) throw new Error(r.error);
+      setText("");
+      stick.current = true;
+      setMsgs(await fetchChat(cfg.workerUrl));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [text, user.address, signMessageAsync]);
+
   return (
-    <Link href={`/battle/${r.id}`} style={{ textDecoration: "none", color: "inherit" }}>
-      <div className="bt-card">
-        {r.turbo && <span className="bt-card-turbo">⚡ Turbo</span>}
-        <span className={`bt-card-badge ${badgeClass}`}>{badgeText}</span>
-        <div className="bt-card-art">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src={art.front} alt="" />
-        </div>
-        <div className="bt-card-name">{m?.name ?? r.machineSlug}</div>
-        <div className="bt-card-sub">
-          {usd(r.priceUsd)}/seat · {r.seatsClaimed}/{r.seatsTotal} seats
-        </div>
-        {settled && r.winnerWallet && <div className="bt-card-win">🏆 {short(r.winnerWallet)}</div>}
-        <span className="sc-btn bt-card-cta">{open ? "Join" : "Watch"}</span>
+    <aside className="bt-chat">
+      <div className="bt-chat-head">Community chat</div>
+      <div
+        className="bt-chat-list"
+        ref={listRef}
+        onScroll={() => {
+          const el = listRef.current;
+          if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+        }}
+      >
+        {msgs.length === 0 && <div className="dim" style={{ fontSize: 12, padding: "10px 2px" }}>Nothing yet — say gm.</div>}
+        {msgs.map((m, i) => (
+          <div key={`${m.at}-${i}`} className="bt-chat-msg">
+            <span className="bt-chat-who" style={{ color: `hsl(${walletHue(m.wallet)}, 80%, 66%)` }}>
+              {short(m.wallet)}
+            </span>
+            <span className="bt-chat-text">{m.text}</span>
+          </div>
+        ))}
       </div>
-    </Link>
+      {err && <div className="bt-chat-err">{err}</div>}
+      <div className="bt-chat-input">
+        <input
+          value={text}
+          maxLength={240}
+          placeholder={walletConnected ? "Say something…" : "Connect your wallet to chat"}
+          disabled={!walletConnected || busy}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void send();
+          }}
+        />
+        <button className="sc-btn-primary" style={{ padding: "0 14px", fontSize: 12 }} disabled={!walletConnected || busy || !text.trim()} onClick={() => void send()}>
+          Send
+        </button>
+      </div>
+    </aside>
   );
 }
