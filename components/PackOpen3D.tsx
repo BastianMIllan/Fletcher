@@ -246,10 +246,13 @@ export default function PackOpen3D({
       dimMats.push(m);
       return m;
     };
-    loader.load(SRC(cardFront), (frontTex) => {
+    // If the front art can't load (dead url, proxy blip) the reveal must still land a slab —
+    // fall back to the branded card-back texture rather than silently building nothing.
+    const buildCard = (frontTex: THREE.Texture) => {
       if (disposed) return;
-      const iw = frontTex.image?.width || 600;
-      const ih = frontTex.image?.height || 840;
+      const img = frontTex.image as HTMLImageElement | HTMLCanvasElement | undefined;
+      const iw = img?.width || 600;
+      const ih = img?.height || 840;
       const H = 3.7;
       const W = H * (iw / ih);
       const depth = Math.max(W, H) * 0.02;
@@ -270,7 +273,9 @@ export default function PackOpen3D({
       };
       if (cardBack) loader.load(SRC(cardBack), (bt) => !disposed && addBack(bt), undefined, () => !disposed && addBack(cardBackTexture(512, Math.max(1, Math.round(512 * (ih / iw))))));
       else addBack(cardBackTexture(512, Math.max(1, Math.round(512 * (ih / iw)))));
-    });
+    };
+    if (cardFront) loader.load(SRC(cardFront), buildCard, undefined, () => !disposed && buildCard(cardBackTexture(600, 840)));
+    else buildCard(cardBackTexture(600, 840));
 
     // ---------------- TIMELINE (must match PixiBlast) ----------------
     const CHARGE_START = 1.4;

@@ -349,7 +349,23 @@ export type BattleLobbyRow = {
   status: string;
   createdAt: number;
   winnerWallet?: string;
+  prizeUsd?: number; // total insured value the winner took — only set once settled
+  turbo?: boolean; // TURBO battle — winner takes the pot in USDG
 };
+
+/** Can this machine serve a REGULAR rip right now, and if not, does TURBO fill?
+ *  Drives the battle-creation modal's turbo notice / empty gate. Fails OPEN (both true)
+ *  on a network blip — the worker re-checks at creation anyway. */
+export async function fetchMachineStock(workerUrl: string, slug: string): Promise<{ regular: boolean; turbo: boolean }> {
+  try {
+    const r = await fetch(`${workerUrl}/machine-stock/${encodeURIComponent(slug)}`, { cache: "no-store" });
+    if (!r.ok) return { regular: true, turbo: true };
+    const d = (await r.json()) as { regular?: boolean; turbo?: boolean };
+    return { regular: d.regular !== false, turbo: d.turbo !== false };
+  } catch {
+    return { regular: true, turbo: true };
+  }
+}
 
 export type BattleSeatView = {
   idx: number;
@@ -370,6 +386,8 @@ export type BattleView = {
   seatsTotal: number;
   creator: string;
   visibility: "public" | "private";
+  turbo?: boolean; // TURBO battle: pulls can cash out at CC buyback — the winner takes the pot in USDG
+  cashPotUsd?: number; // what the winner was paid in cash (settled turbo battles)
   createdAt: number;
   expiresAt: number;
   rippingAt?: number;

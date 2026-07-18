@@ -34,7 +34,10 @@ const GRADING_LOGOS: Record<string, string> = {
 };
 
 export function revealStages(
-  card: Pick<Card, "name" | "year" | "grade" | "rarity">
+  card: Pick<Card, "name" | "year" | "grade" | "rarity">,
+  /** Battles: the build-up is ALWAYS issued → graded → tier — unparseable data shows a
+   *  suspense fallback instead of silently dropping the stage. */
+  forceAll = false
 ): RevealStage[] {
   const out: RevealStage[] = [];
 
@@ -44,12 +47,22 @@ export function revealStages(
     (card.year && /^(19|20)\d{2}/.exec(card.year)?.[0]) ||
     /\b(19|20)\d{2}\b/.exec(card.name)?.[0];
   if (year) out.push({ key: "year", label: "Issued", value: year });
+  else if (forceAll) out.push({ key: "year", label: "Issued", value: "???" });
 
-  // grade: "PSA 9" / "CGC 10" / "BGS 9.5" from the grade field or the name
-  const gm = /(PSA|CGC|BGS|Beckett)\s*(10|[1-9](?:\.5)?)\b/i.exec(`${card.grade ?? ""} ${card.name}`);
+  // grade: "PSA 9" / "CGC 10" / "BGS 9.5" — CC names usually wedge the QUALIFIER between
+  // company and number ("PSA NM-MT 8", "PSA GEM MT 10"), so the pattern must eat it.
+  const hay = `${card.grade ?? ""} ${card.name}`;
+  const gm = /(PSA|CGC|BGS|Beckett)[\s\-]*(?:(?:GEM|MINT|MT|NM|EX|VG|GD|PR|OC)[\s\-]*)*(10|[1-9](?:\.5)?)\b/i.exec(hay);
+  const cm = /(PSA|CGC|BGS|Beckett)\b/i.exec(hay);
   if (gm) {
     const company = gm[1].toUpperCase() === "BECKETT" ? "BGS" : gm[1].toUpperCase();
     out.push({ key: "grade", label: "Certified", value: `${company} ${gm[2]}`, logo: GRADING_LOGOS[company] });
+  } else if (cm) {
+    // company without a parseable number — still show WHO graded it, with the logo
+    const company = cm[1].toUpperCase() === "BECKETT" ? "BGS" : cm[1].toUpperCase();
+    out.push({ key: "grade", label: "Certified", value: company, logo: GRADING_LOGOS[company] });
+  } else if (forceAll) {
+    out.push({ key: "grade", label: "Certified", value: "AUTHENTIC" });
   }
 
   // tier always closes the build-up

@@ -12,6 +12,7 @@ import { MACHINES, packArt, usd } from "@/lib/engine";
 import {
   ripLiveConfig,
   fetchBattles,
+  fetchMachineStock,
   postBattleCreate,
   battleCreateMessage,
   type BattleLobbyRow,
@@ -43,6 +44,42 @@ export default function BattlesPage() {
   const [err, setErr] = useState<string | null>(null);
 
   const machine = useMemo(() => MACHINES.find((m) => m.slug === slug), [slug]);
+
+  // STOCK CHECK per selected pack: regular stock → normal battle; no regular but turbo fills
+  // → TURBO battle (pulls cash out, winner takes the pot in USDG); neither → block creation.
+  // Cached per slug for the modal's lifetime; the worker re-validates at creation anyway.
+  const [stock, setStock] = useState<Record<string, { regular: boolean; turbo: boolean }>>({});
+  useEffect(() => {
+    if (!showCreate || stock[slug]) return;
+    const cfg = ripLiveConfig();
+    if (!cfg) return;
+    let dead = false;
+    void fetchMachineStock(cfg.workerUrl, slug).then((s) => {
+      if (!dead) setStock((m) => ({ ...m, [slug]: s }));
+    });
+    return () => {
+      dead = true;
+    };
+  }, [showCreate, slug, stock]);
+  const st = stock[slug];
+  const turboOnly = !!st && !st.regular && st.turbo;
+  const machineEmpty = !!st && !st.regular && !st.turbo;
+
+  // The Create-battle dialog centres on the BATTLES SECTION (the main column), not the
+  // viewport — measured live, so it's correct with or without the docked rail beside it.
+  const [modalCx, setModalCx] = useState<number | null>(null);
+  useEffect(() => {
+    if (!showCreate) return;
+    const measure = () => {
+      const el = document.querySelector(".bt-lobby-main");
+      if (!el) return setModalCx(null);
+      const r = el.getBoundingClientRect();
+      setModalCx(r.left + r.width / 2);
+    };
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [showCreate]);
 
   // ripLiveConfig() returns a fresh object per call — resolve it INSIDE the effect/callback
   // (house style) or its identity churns the deps into a fetch-at-network-speed loop.
@@ -85,47 +122,76 @@ export default function BattlesPage() {
   const done = (rows ?? []).filter((r) => r.status === "settled");
 
   return (
-    <div className="sc-container" style={{ paddingTop: 32, paddingBottom: 60, maxWidth: 900 }}>
-      <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 6, flexWrap: "wrap" }}>
-        <h2 style={{ margin: 0 }}>Battles</h2>
-        <span style={{ flex: 1 }} />
-        <button className="sc-btn-primary" style={{ padding: "9px 18px" }} disabled={!walletConnected} onClick={() => setShowCreate(true)}>
-          Create battle
-        </button>
+    // full-bleed page: the main column holds the centered lobby; the PAST BATTLES rail is
+    // DOCKED to the right edge and stretches top-to-bottom (same shape as the arena's
+    // participants panel) — not a floating card.
+    <div className="bt-lobby">
+      <div className="bt-lobby-main">
+        <div className="sc-container" style={{ paddingTop: 32, paddingBottom: 60, maxWidth: 900 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 6, flexWrap: "wrap" }}>
+            <h2 style={{ margin: 0 }}>Battles</h2>
+            <span style={{ flex: 1 }} />
+            <button className="sc-btn-primary" style={{ padding: "9px 18px" }} disabled={!walletConnected} onClick={() => setShowCreate(true)}>
+              Create battle
+            </button>
+          </div>
+          <p className="dim" style={{ fontSize: 13.5, lineHeight: 1.6, margin: "0 0 24px" }}>
+            Everyone rips the same pack — the highest-value card takes them all. Real graded slabs, decided by
+            Collector Crypt’s own draw, never by us.
+          </p>
+
+          {!walletConnected && (
+            <div className="sc-panel dim" style={{ padding: "14px 18px", marginBottom: 18, fontSize: 13 }}>
+              Connect your wallet to create or join a battle. Anyone can watch.
+            </div>
+          )}
+
+          {rows === null ? (
+            <div className="sc-panel center dim" style={{ padding: "40px 20px" }}>Loading battles…</div>
+          ) : live.length === 0 ? (
+            <div className="sc-panel center dim" style={{ padding: "40px 20px" }}>
+              No open battles right now — start one and share the link.
+            </div>
+          ) : (
+            <div className="bt-grid">
+              {live.map((r) => (
+                <BattleCard key={r.id} r={r} />
+              ))}
+            </div>
+          )}
+        </div>
       </div>
-      <p className="dim" style={{ fontSize: 13.5, lineHeight: 1.6, margin: "0 0 24px" }}>
-        Everyone rips the same pack — the highest-value card takes them all. Real graded slabs, decided by
-        Collector Crypt’s own draw, never by us.
-      </p>
 
-      {!walletConnected && (
-        <div className="sc-panel dim" style={{ padding: "14px 18px", marginBottom: 18, fontSize: 13 }}>
-          Connect your wallet to create or join a battle. Anyone can watch.
+      {/* PAST BATTLES — full-height rail docked right: every settled battle, its winner,
+          and the pot they took. Sticky inner so the list stays put while the grid scrolls. */}
+      <aside className="bt-hist">
+        <div className="bt-hist-inner">
+          <div className="bt-hist-head">Past battles</div>
+          {done.length === 0 ? (
+            <div className="dim" style={{ fontSize: 12.5, padding: "14px 2px" }}>
+              No battles finished yet — the first winner lands here.
+            </div>
+          ) : (
+            done.map((r) => <HistoryRow key={r.id} r={r} />)
+          )}
         </div>
-      )}
-
-      {rows === null ? (
-        <div className="sc-panel center dim" style={{ padding: "40px 20px" }}>Loading battles…</div>
-      ) : live.length === 0 ? (
-        <div className="sc-panel center dim" style={{ padding: "40px 20px" }}>
-          No open battles right now — start one and share the link.
-        </div>
-      ) : (
-        live.map((r) => <BattleRow key={r.id} r={r} />)
-      )}
-
-      {done.length > 0 && (
-        <>
-          <h3 style={{ margin: "28px 0 12px", fontSize: 15 }}>Recent results</h3>
-          {done.map((r) => (
-            <BattleRow key={r.id} r={r} />
-          ))}
-        </>
-      )}
+      </aside>
 
       {showCreate && (
-        <div className="sc-sheet" style={{ position: "fixed", inset: 0, zIndex: 90, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(5,6,10,0.78)" }}>
-          <div style={{ width: "min(432px, calc(100vw - 32px))", background: "var(--sc-surface-solid, #121522)", border: "1px solid var(--sc-border-hi)", borderRadius: 18, padding: "24px 24px 20px" }}>
+        <div className="sc-sheet bt-create-overlay">
+          <div
+            style={{
+              position: "absolute",
+              left: modalCx ?? "50%",
+              top: "50%",
+              transform: "translate(-50%, -50%)",
+              width: "min(432px, calc(100vw - 32px))",
+              background: "var(--sc-surface-solid, #121522)",
+              border: "1px solid var(--sc-border-hi)",
+              borderRadius: 18,
+              padding: "24px 24px 20px",
+            }}
+          >
             <div style={{ display: "flex", alignItems: "center", marginBottom: 16 }}>
               <h3 style={{ margin: 0, fontSize: 17 }}>Create battle</h3>
               <span style={{ flex: 1 }} />
@@ -135,7 +201,7 @@ export default function BattlesPage() {
             </div>
 
             <span style={{ fontSize: 11.5, fontWeight: 700, letterSpacing: "0.06em", textTransform: "uppercase", color: "var(--sc-text-dim)", marginBottom: 6, display: "block" }}>Pack</span>
-            <select style={{ ...field, marginBottom: 14 }} value={slug} onChange={(e) => setSlug(e.target.value)} disabled={busy}>
+            <select className="bt-select" style={{ ...field, marginBottom: 14, color: "#9aff00", fontWeight: 600 }} value={slug} onChange={(e) => setSlug(e.target.value)} disabled={busy}>
               {MACHINES.map((m) => (
                 <option key={m.slug} value={m.slug}>
                   {m.name} — {usd(m.priceUsd)}
@@ -168,16 +234,32 @@ export default function BattlesPage() {
               </button>
             </div>
 
-            {machine && (
+            {/* TURBO notice — this pack has no regular stock, only the cash-out mode fills */}
+            {turboOnly && (
+              <div className="bt-turbo-note">
+                <div className="bt-turbo-note-head">⚡ TURBO battle</div>
+                This pack is out of regular stock — pulls cash out instantly at Collector Crypt’s
+                buyback instead of delivering slabs. The winner takes the whole pot in USDG
+                (any slab that still lands goes to the winner too).
+              </div>
+            )}
+            {machineEmpty && (
+              <div className="bt-turbo-note is-empty">
+                This machine is completely empty right now — pick another pack or come back after
+                restock.
+              </div>
+            )}
+            {machine && !machineEmpty && (
               <p className="dim" style={{ fontSize: 12.5, lineHeight: 1.55, margin: "0 0 14px" }}>
-                {seats} players × {usd(machine.priceUsd)} + a small bridge buffer each. Winner takes all {seats} cards.
+                {seats} players × {usd(machine.priceUsd)} + a small bridge buffer each.{" "}
+                {turboOnly ? `Winner takes the pot in USDG.` : `Winner takes all ${seats} cards.`}{" "}
                 You’ll claim your own seat on the next screen.
               </p>
             )}
             {err && <p style={{ color: "var(--sc-red)", fontSize: 12.5, margin: "0 0 12px" }}>{err}</p>}
 
-            <button className="sc-btn-primary" style={{ width: "100%" }} disabled={busy || !walletConnected} onClick={create}>
-              {busy ? "Creating…" : "Create battle"}
+            <button className="sc-btn-primary" style={{ width: "100%" }} disabled={busy || !walletConnected || machineEmpty} onClick={create}>
+              {busy ? "Creating…" : machineEmpty ? "Machine empty" : turboOnly ? "Create TURBO battle ⚡" : "Create battle"}
             </button>
           </div>
         </div>
@@ -186,41 +268,49 @@ export default function BattlesPage() {
   );
 }
 
-function BattleRow({ r }: { r: BattleLobbyRow }) {
+function HistoryRow({ r }: { r: BattleLobbyRow }) {
+  const art = packArt(r.machineSlug);
+  const m = MACHINES.find((x) => x.slug === r.machineSlug);
+  return (
+    <Link href={`/battle/${r.id}`} style={{ textDecoration: "none", color: "inherit" }}>
+      <div className="bt-hist-row">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img className="bt-hist-art" src={art.front} alt="" />
+        <div className="bt-hist-info">
+          <div className="bt-hist-name">{m?.name ?? r.machineSlug}</div>
+          <div className="bt-hist-winner">🏆 {short(r.winnerWallet)}</div>
+        </div>
+        <div className="bt-hist-prize">
+          {r.prizeUsd != null ? usd(r.prizeUsd) : "—"}
+          <span>won</span>
+        </div>
+      </div>
+    </Link>
+  );
+}
+
+function BattleCard({ r }: { r: BattleLobbyRow }) {
   const art = packArt(r.machineSlug);
   const m = MACHINES.find((x) => x.slug === r.machineSlug);
   const open = r.status === "open";
+  const settled = r.status === "settled";
+  const badgeClass = open ? "bt-badge-open" : settled ? "bt-badge-done" : "bt-badge-live";
+  const badgeText = open ? "open" : settled ? "finished" : "live";
   return (
     <Link href={`/battle/${r.id}`} style={{ textDecoration: "none", color: "inherit" }}>
-      <div
-        className="sc-panel"
-        style={{ display: "flex", alignItems: "center", gap: 16, padding: "12px 16px", marginBottom: 10, cursor: "pointer" }}
-      >
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={art.front} alt="" style={{ width: 34, height: 58, objectFit: "contain", flex: "none" }} />
-        <div style={{ minWidth: 0, flex: 1 }}>
-          <div style={{ fontWeight: 700, fontSize: 14 }}>{m?.name ?? r.machineSlug}</div>
-          <div className="dim" style={{ fontSize: 12.5 }}>
-            {usd(r.priceUsd)}/seat · {r.seatsClaimed}/{r.seatsTotal} seats
-            {r.status === "settled" && r.winnerWallet ? ` · won by ${short(r.winnerWallet)}` : ""}
-          </div>
+      <div className="bt-card">
+        {r.turbo && <span className="bt-card-turbo">⚡ Turbo</span>}
+        <span className={`bt-card-badge ${badgeClass}`}>{badgeText}</span>
+        <div className="bt-card-art">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={art.front} alt="" />
         </div>
-        <span
-          style={{
-            fontSize: 10,
-            fontWeight: 800,
-            letterSpacing: 1.1,
-            textTransform: "uppercase",
-            color: open ? "#9aff00" : r.status === "settled" ? "#868c97" : "#38e0ff",
-            border: `1px solid ${open ? "rgba(154,255,0,0.4)" : "rgba(134,140,151,0.4)"}`,
-            borderRadius: 999,
-            padding: "3px 10px",
-            flex: "none",
-          }}
-        >
-          {open ? "open" : r.status === "settled" ? "finished" : "live"}
-        </span>
-        <span className="sc-btn" style={{ padding: "7px 14px", fontSize: 12.5, flex: "none" }}>{open ? "Join" : "Watch"}</span>
+        <div className="bt-card-name">{m?.name ?? r.machineSlug}</div>
+        <div className="bt-card-sub">
+          {usd(r.priceUsd)}/seat · {r.seatsClaimed}/{r.seatsTotal} seats
+        </div>
+        {settled && r.winnerWallet && <div className="bt-card-win">🏆 {short(r.winnerWallet)}</div>}
+        <span className="sc-btn bt-card-cta">{open ? "Join" : "Watch"}</span>
       </div>
     </Link>
   );

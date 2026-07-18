@@ -19,11 +19,10 @@ import dynamic from "next/dynamic";
 import { useSignMessage } from "wagmi";
 import { useScalpers } from "@/components/providers";
 import { useRipLive, type RipLivePhase } from "@/lib/useRipLive";
-import { MACHINES, packArt, usd } from "@/lib/engine";
-import { revealStages, flipAtSec, revealAtMs } from "@/lib/reveal-stages";
+import { packArt, usd } from "@/lib/engine";
+import { revealStages, flipAtSec, revealAtMs, FLIP_DUR } from "@/lib/reveal-stages";
 import type { Card, Rarity } from "@/lib/types";
 import RevealStages from "@/components/RevealStages";
-import type { ArenaPhase, ArenaSeat } from "@/components/BattleArena3D";
 import {
   ripLiveConfig,
   fetchBattle,
@@ -33,15 +32,80 @@ import {
   type BattleSeatView,
 } from "@/lib/rip-live";
 
-const BattleArena3D = dynamic(() => import("@/components/BattleArena3D"), { ssr: false });
 const PackOpen3D = dynamic(() => import("@/components/PackOpen3D"), { ssr: false });
 const PixiBlast = dynamic(() => import("@/components/PixiBlast"), { ssr: false });
+const BattleMatFX = dynamic(() => import("@/components/BattleMatFX"), { ssr: false });
+const BattlePacks3D = dynamic(() => import("@/components/BattlePacks3D"), { ssr: false });
+import type { PackPlacement } from "@/components/BattlePacks3D";
+
+// ---- THE MAT ----------------------------------------------------------------
+// The stage is the FLETCHER battle mat (public/battle-mat.jpg — supplied art with
+// three printed card slots). Seats map onto the mat's own zones; cards land IN the
+// artwork, not on top of a generated scene.
+//
+// Zone centers as % of the mat, measured off the source art. The mat is drawn for
+// THREE players; 2-seat battles use the outer slots, 4-seat battles fall back to a
+// computed spread (until a 2p/4p mat variant exists).
+const MAT_AR = "6688 / 3760";
+// Centres of the mat's three painted card slots, measured off the art (% of the mat box).
+// P1/P3 sit level; P2 hangs lower under the VS. A pack/card floats centred on each.
+const ZONES: Record<number, { x: number; y: number }[]> = {
+  2: [
+    { x: 21, y: 62 },
+    { x: 80, y: 62 },
+  ],
+  3: [
+    { x: 21, y: 62 },
+    { x: 50, y: 68 },
+    { x: 80, y: 62 },
+  ],
+  4: [
+    { x: 16, y: 62 },
+    { x: 39.5, y: 67 },
+    { x: 60.5, y: 67 },
+    { x: 84, y: 62 },
+  ],
+};
+// Where losing cards pile up around the winner's slot at the crown moment.
+const FLY_OFFSETS = [
+  { dx: -5.2, dy: 2.4, rot: -9 },
+  { dx: 5.2, dy: 2.4, rot: 9 },
+  { dx: -1.6, dy: -3.4, rot: -4 },
+  { dx: 2.2, dy: 5.2, rot: 5 },
+];
+
+// Hand-tuned pack placement per slot (x,y = mat %, w = mat % wide, rx/ry/rz = degrees).
+// Each pack sits on the mat's perspective plane in front of its painted slot.
+type PackTuneT = { x: number; y: number; w: number; rx: number; ry: number; rz: number };
+const PACK_LAYOUT: Record<number, PackTuneT[]> = {
+  3: [
+    { x: 20.4, y: 58.5, w: 7.4, rx: -20, ry: 0, rz: -5 },
+    { x: 49.7, y: 70.7, w: 6.7, rx: 11, ry: 0, rz: 0.5 },
+    { x: 79.2, y: 58.4, w: 6.8, rx: 11, ry: 0, rz: 4.5 },
+  ],
+};
+/** Horizontal nudge (mat %) for each seat's ADDRESS label — the outer painted slots sit a
+ *  touch wider than the tuned pack centres, so the outer wallets push outward to align. */
+const ADDR_NUDGE: Record<number, number[]> = {
+  2: [-1.5, 1.5],
+  3: [-1.5, 0, 1.5],
+  4: [-1.5, 0, 0, 1.5],
+};
+/** Default placement for a slot: the hand-tuned layout when we have one, else derived from ZONES. */
+function packDefault(seatsTotal: number, i: number, zones: { x: number; y: number }[]): PackTuneT {
+  const L = PACK_LAYOUT[seatsTotal];
+  if (L?.[i]) return L[i]!;
+  const z = zones[i] ?? zones[zones.length - 1]!;
+  return { x: z.x, y: z.y, w: 5.6, rx: 11, ry: +(((50 - z.x) / 50) * 14).toFixed(1), rz: 0 };
+}
 
 const short = (a?: string) => (a && a.length > 9 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a ?? "—");
 const money = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 0 });
 /** Same proxying PackOpen3D's SRC helper does — preloading the RAW url would warm the wrong
  *  cache entry and the 3D card face would still fetch cold at reveal time. */
 const proxied = (u?: string) => (u && !u.startsWith("/") ? `/api/img?u=${encodeURIComponent(u)}` : u);
+/** Card art for an <img> — NEVER empty: a card with no image url still shows the branded back. */
+const cardImg = (u?: string) => (u ? proxied(u)! : "/card-back.svg");
 
 /** Saga-state → human copy for the status pill over the stage. */
 const RIP_COPY: Record<string, string> = {
@@ -64,9 +128,47 @@ export default function BattleArenaPage() {
   const [err, setErr] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
+  // The character is TWO video layers (body behind the frame, head popping in front). They must
+  // show the IDENTICAL frame or they disjoint the moment the idle animates. Lock the head copy to
+  // the body copy every frame — same pixels → the clipped head + body join is seamless. (Declared
+  // here, above any early return, so the hook order is stable.)
+  const idolBodyRef = useRef<HTMLVideoElement>(null);
+  const idolHeadRef = useRef<HTMLVideoElement>(null);
+  // PERFECT LOOPS: the battle's desired clip (target) vs the one on screen (shown) are
+  // mirrored into refs; the rAF loop below swaps shown → target ONLY at the exact frame
+  // the current loop wraps to 0, so a playing clip is never cut mid-motion.
+  const idolTargetRef = useRef<"idle" | "evil">("idle");
+  const idolShownRef = useRef<"idle" | "evil">("idle");
+  const idolLastT = useRef(0);
+  useEffect(() => {
+    let raf = 0;
+    const sync = () => {
+      raf = requestAnimationFrame(sync);
+      const b = idolBodyRef.current;
+      const h = idolHeadRef.current;
+      if (!b || !h || b.readyState < 2 || h.readyState < 2) return;
+      if (Math.abs(h.currentTime - b.currentTime) > 0.04) h.currentTime = b.currentTime;
+      // `ended` guard: both clips loop today; keeps a future non-looping clip from being
+      // force-restarted by this sync loop.
+      if (b.paused && !b.ended) void b.play().catch(() => {});
+      if (h.paused && !h.ended) void h.play().catch(() => {});
+      // loop boundary: currentTime wrapped → the old loop COMPLETED; safe to swap clips now
+      const t = b.currentTime;
+      if (t + 0.4 < idolLastT.current && idolTargetRef.current !== idolShownRef.current) {
+        setIdolShown(idolTargetRef.current);
+      }
+      idolLastT.current = t;
+    };
+    raf = requestAnimationFrame(sync);
+    return () => cancelAnimationFrame(raf);
+  }, []);
+
   // ---- reveal choreography state ----
   const [revealedUpTo, setRevealedUpTo] = useState(0); // seats whose cinematic has FINISHED locally
   const [activeReveal, setActiveReveal] = useState<{ seatIdx: number; startAt: number } | null>(null);
+  // What the character is SHOWING vs what the battle WANTS it to show. Loops are sacred:
+  // the shown clip only changes at its own loop boundary, never mid-play.
+  const [idolShown, setIdolShown] = useState<"idle" | "evil">("idle");
   const skipCinematics = useRef<boolean | null>(null); // late arrival to a finished battle → no replay
   const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -115,32 +217,99 @@ export default function BattleArenaPage() {
     }
   }, [battle]);
 
-  // Advance the reveal queue. startedFor guards double-starts (poll re-renders + StrictMode).
+  // Warm the cinematic BEFORE the first pack opens: the three.js + pixi chunks (the heavy ones)
+  // and the pack foil art fetch as soon as we have a battle, so the FIRST reveal starts hot
+  // instead of missing its opening seconds while chunks/art load (mirrors the solo-rip preload).
+  const cinemaWarmed = useRef(false);
+  useEffect(() => {
+    if (!battle || cinemaWarmed.current) return;
+    cinemaWarmed.current = true;
+    void import("@/components/PackOpen3D");
+    void import("@/components/PixiBlast");
+    const foil = packArt(battle.machineSlug);
+    for (const src of [foil.front, foil.back]) {
+      const img = new window.Image();
+      img.src = src;
+    }
+  }, [battle]);
+
+  // Advance the reveal queue. A seat's pack sits still on the mat, then a FLASH triggers its
+  // rip cinematic at centre; after it, the card lands in the slot. startedFor guards
+  // double-starts (poll re-renders + StrictMode).
+  //
+  // ART GATE: the cinematic does NOT start until the card's artwork is fetched AND decoded —
+  // starting on data alone raced the download and the slab missed its cue on slow networks.
+  // Capped at 3.5s so a dead CDN can never stall the show (the slab then falls back to the
+  // branded card-back inside PackOpen3D).
   const startedFor = useRef(-1);
+  const artGateTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (!battle || activeReveal || skipCinematics.current) return;
     if (startedFor.current >= revealedUpTo) return;
-    const next = battle.seats[revealedUpTo];
-    if (next?.card) {
-      startedFor.current = revealedUpTo;
-      const startAt = performance.now();
-      setActiveReveal({ seatIdx: revealedUpTo, startAt });
-      const stages = stagesFor(next);
+    const idx = revealedUpTo;
+    const next = battle.seats[idx];
+    if (!next?.card) return;
+    startedFor.current = idx;
+    const stages = stagesFor(next);
+    let started = false;
+    const begin = () => {
+      if (started) return;
+      started = true;
+      if (artGateTimer.current) clearTimeout(artGateTimer.current);
+      setActiveReveal({ seatIdx: idx, startAt: performance.now() });
       revealTimer.current = setTimeout(() => {
         setActiveReveal(null);
         setRevealedUpTo((n) => n + 1);
-      }, revealAtMs(stages.length) + 600);
+      }, revealAtMs(stages.length) + 3300); // + the odometer's drum-lock ladder and a beat to land
+    };
+    const src = next.card.image ? proxied(next.card.image) : null;
+    if (!src) {
+      begin(); // no art to wait for — PackOpen3D shows the branded back
+      return;
     }
+    const img = new window.Image();
+    img.src = src;
+    // decode() resolves once the pixels are ready for the GPU — instant when the preload
+    // effect already warmed the cache (every seat after the first).
+    void img.decode().then(begin).catch(begin);
+    artGateTimer.current = setTimeout(begin, 3500); // slow CDN cap — the show must go on
   }, [battle, activeReveal, revealedUpTo]);
   useEffect(() => () => {
     if (revealTimer.current) clearTimeout(revealTimer.current);
+    if (artGateTimer.current) clearTimeout(artGateTimer.current);
   }, []);
+
+  // BATTLE STARTING splash: fires exactly on the open → ripping transition (all seats paid,
+  // the machine spins up) — big Orbitron slam over the mat + a camera quake, then gone.
+  const [startSplash, setStartSplash] = useState(false);
+  const prevStatus = useRef<string | null>(null);
+  useEffect(() => {
+    const s = battle?.status ?? null;
+    const was = prevStatus.current;
+    prevStatus.current = s;
+    if (was === "open" && (s === "ripping" || s === "settling")) {
+      setStartSplash(true);
+      const t = setTimeout(() => setStartSplash(false), 2150);
+      return () => clearTimeout(t);
+    }
+  }, [battle?.status]);
+
+  // A battle back at "open" is a fresh cycle (new lobby, or the demo Reset reusing this id) —
+  // wipe the reveal queue so the launch → rip → winner theater replays from the top.
+  useEffect(() => {
+    if (battle?.status === "open") {
+      setRevealedUpTo(0);
+      setActiveReveal(null);
+      setIdolShown("idle");
+      startedFor.current = -1;
+      skipCinematics.current = null;
+    }
+  }, [battle?.status]);
 
   const mySeat = useMemo(
     () => battle?.seats.find((s) => user.address && s.wallet.toLowerCase() === user.address.toLowerCase()),
     [battle, user.address]
   );
-  const machine = useMemo(() => MACHINES.find((m) => m.slug === battle?.machineSlug), [battle?.machineSlug]);
   const art = packArt(battle?.machineSlug ?? "pokemon_1000");
 
   const join = useCallback(async () => {
@@ -211,16 +380,37 @@ export default function BattleArenaPage() {
   const crowned = battle.status === "settled" && allRevealed;
   const depositUsd = Number(battle.depositUsdc) / 1e6;
 
-  // ---- what the 3D world sees ----
-  const arenaSeats: ArenaSeat[] = battle.seats.map((s, i) => ({
-    wallet: s.wallet,
-    revealed: i < revealedUpTo && !!s.card,
-    cardImage: s.card?.image,
-    cardBack: s.card?.back,
-    rarity: s.card?.rarity,
-  }));
-  const arenaPhase: ArenaPhase = activeReveal ? "revealing" : crowned ? "settled" : battle.status === "void" ? "void" : "waiting";
   const hotSeat = activeReveal ? activeReveal.seatIdx : battle.status === "ripping" ? battle.ripCursor : -1;
+  const zones = ZONES[battle.seatsTotal] ?? ZONES[3]!;
+
+  // Placements for the 3D pack layer — one per slot, mat FRACTIONS (0..1). A pack spins while
+  // its seat is ripping, and hides once its card has revealed (the flat card img replaces it).
+  const packPlacements: PackPlacement[] = Array.from({ length: battle.seatsTotal }).map((_, i) => {
+    const t = packDefault(battle.seatsTotal, i, zones);
+    const s = battle.seats[i];
+    const revealed = !!s && i < revealedUpTo && !!s.card;
+    return {
+      x: t.x / 100,
+      y: t.y / 100,
+      w: t.w / 100,
+      rx: t.rx,
+      ry: t.ry,
+      rz: t.rz,
+      spin: false, // packs sit still on the mat — no spin
+      launch: false,
+      hidden: revealed || activeReveal?.seatIdx === i, // card shown, or its cinematic is playing
+    };
+  });
+
+  // The character's TARGET clip: EVIL while a pack rips, idle otherwise. What's ON SCREEN
+  // is `idolShown` — the rAF loop swaps it to the target only at a loop boundary, so no
+  // clip is ever cut mid-play.
+  const evil = hotSeat >= 0;
+  const idolTarget: "idle" | "evil" = evil ? "evil" : "idle";
+  idolTargetRef.current = idolTarget;
+  idolShownRef.current = idolShown;
+  const idolSrc = `/battle-${idolShown}.webm`;
+  const idolPoster = `/battle-${idolShown}-poster.png`;
 
   // status pill copy
   const current = battle.seats[battle.ripCursor];
@@ -242,53 +432,150 @@ export default function BattleArenaPage() {
   return (
     <div className="bt-page">
       <div className="bt-page-main">
-        {/* ---- header ---- */}
-        <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 14, flexWrap: "wrap" }}>
-          <Link className="sc-btn" style={{ padding: "6px 12px", fontSize: 12.5 }} href="/battles">← Battles</Link>
-          <h2 style={{ margin: 0, fontSize: 19 }}>{machine?.name ?? battle.machineSlug}</h2>
-          <span className="dim" style={{ fontSize: 13 }}>{usd(battle.priceUsd)}/seat · {battle.seatsTotal} players</span>
-          <span style={{ flex: 1 }} />
-          <button className="sc-btn" style={{ padding: "6px 14px", fontSize: 12.5 }} onClick={share}>
-            {copied ? "Copied ✓" : battle.visibility === "private" ? "Copy private link" : "Share"}
-          </button>
-          {isCreator && battle.status === "open" && (
-            <button className="sc-btn" style={{ padding: "6px 14px", fontSize: 12.5 }} onClick={() => void cancel()}>
-              Cancel battle
-            </button>
-          )}
-        </div>
-
         {err && <p style={{ color: "var(--sc-red)", fontSize: 13, margin: "0 0 12px", lineHeight: 1.5 }}>{err}</p>}
 
-        {/* ---- THE STAGE ---- */}
+        {/* ---- THE STAGE: the mat ---- */}
         <div className="bt-main">
-          <BattleArena3D
-            seats={arenaSeats}
-            seatsTotal={battle.seatsTotal}
-            packFront={art.front}
-            phase={arenaPhase}
-            hotSeat={hotSeat}
-            winnerSeat={battle.winnerSeat}
-          />
+          <div className="bt-matwrap">
+            <div className={`bt-mat${battle.status === "void" ? " is-void" : ""}${startSplash ? " is-quake" : ""}`} style={{ aspectRatio: MAT_AR }}>
+              {/* ambient life BETWEEN the plates: rising embers + the electric core
+                  breathing/arcing. The front plate occludes it — it lives in the mat. */}
+              <BattleMatFX layer="under" />
 
-          {/* per-seat reveal cinematic — full-bleed on top, world dims underneath */}
+              {/* the idle character — BETWEEN the plates (z 2: above the back plate, below the
+                  front plate at z 5), so the painted VS circle overlaps the top of the figure.
+                  Real alpha (VP9 WebM); a transparent PNG poster is the Safari fallback. */}
+              <video
+                key={`body-${idolShown}`}
+                ref={idolBodyRef}
+                className="bt-idol"
+                src={idolSrc}
+                poster={idolPoster}
+                autoPlay
+                loop
+                muted
+                playsInline
+              />
+
+              {/* the 3D foil packs — one WebGL layer, one mesh per slot, placed on the mat.
+                  A pack is hidden once its card has revealed (the card img takes its place). */}
+              <BattlePacks3D front={art.front} back={art.back} placements={packPlacements} />
+
+              {/* revealed CARDS stay as flat imgs in their slots (tilted to the plane) */}
+              {Array.from({ length: battle.seatsTotal }).map((_, i) => {
+                const s = battle.seats[i];
+                const revealed = !!s && i < revealedUpTo && !!s.card;
+                if (!revealed) return null;
+                const isWin = crowned && i === battle.winnerSeat;
+                const flying = crowned && battle.winnerSeat !== undefined && i !== battle.winnerSeat;
+                const z = zones[i] ?? zones[zones.length - 1]!;
+                const wz = battle.winnerSeat !== undefined ? zones[battle.winnerSeat] ?? z : z;
+                const off = FLY_OFFSETS[i % FLY_OFFSETS.length]!;
+                const t = packDefault(battle.seatsTotal, i, zones);
+                const tilt = `perspective(1100px) rotateX(${t.rx}deg) rotateY(${t.ry}deg) rotateZ(${t.rz}deg)`;
+                return (
+                  <div
+                    key={i}
+                    className={`bt-zone${isWin ? " is-win" : ""}`}
+                    style={{
+                      left: `${flying ? wz.x + off.dx : t.x}%`,
+                      top: `${flying ? wz.y + off.dy : t.y}%`,
+                      width: `${t.w}%`,
+                      transform: `translate(-50%, -50%)${flying ? ` rotate(${off.rot}deg)` : ""}`,
+                      transitionDelay: flying ? `${0.3 + i * 0.15}s` : "0s",
+                      zIndex: isWin ? 7 : flying ? 7 : 6,
+                    }}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img className="bt-zone-card" src={cardImg(s!.card!.image)} alt="" style={{ transform: tilt }} />
+                    <div className="bt-zone-tag">${money(s!.card!.insuredUsd)}</div>
+                  </div>
+                );
+              })}
+              {/* each claimed seat's ADDRESS, anchored under its printed slot on the mat */}
+              {Array.from({ length: battle.seatsTotal }).map((_, i) => {
+                const s = battle.seats[i];
+                if (!s) return null;
+                const t = packDefault(battle.seatsTotal, i, zones);
+                const isWin = crowned && i === battle.winnerSeat;
+                return (
+                  <div
+                    key={`addr-${i}`}
+                    className={`bt-addr${isWin ? " is-win" : ""}`}
+                    style={{ left: `${t.x + (ADDR_NUDGE[battle.seatsTotal]?.[i] ?? 0)}%`, top: `${t.y + 14.5}%` }}
+                  >
+                    {short(s.wallet)}
+                  </div>
+                );
+              })}
+
+              {/* the FRONT plate — same canvas as the back, pixel-registered on top of the
+                  zones so packs and cards sit INSIDE the mat, not on it */}
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img className="bt-mat-front" src="/battle-mat-front.png" alt="" />
+
+              {/* HEAD copy — same video, same box, but layered ABOVE the front plate and
+                  clipped to just the head. So the head pops OVER the mat's top rail (3D),
+                  while the body stays behind the frame from the copy above. Identical
+                  pixels + a clip line that falls inside the transparent window = no seam. */}
+              <video
+                key={`head-${idolShown}`}
+                ref={idolHeadRef}
+                className="bt-idol bt-idol-head"
+                src={idolSrc}
+                poster={idolPoster}
+                autoPlay
+                loop
+                muted
+                playsInline
+              />
+              {/* a few big soft bokeh motes ABOVE the front plate — foreground depth */}
+              <BattleMatFX layer="over" />
+
+              {/* BATTLE STARTING — slams in over everything the moment the machine spins up */}
+              {startSplash && (
+                <div className="bt-start">
+                  <span className="bt-start-txt">BATTLE STARTING</span>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* per-seat reveal cinematic — full-bleed, OPAQUE backdrop (so the character behind
+              it never shows through), with a white FLASH on entry. Keyed per seat so the flash
+              and cinematic restart cleanly for each pack. */}
           {activeReveal && battle.seats[activeReveal.seatIdx]?.card && (
-            <StageReveal
-              seat={battle.seats[activeReveal.seatIdx]!}
-              startAt={activeReveal.startAt}
-              packFront={art.front}
-              packBack={art.back}
-            />
+            <div className="bt-reveal" key={`reveal-wrap-${activeReveal.seatIdx}`}>
+              <div className="bt-flash" />
+              <StageReveal
+                seat={battle.seats[activeReveal.seatIdx]!}
+                startAt={activeReveal.startAt}
+                packFront={art.front}
+                packBack={art.back}
+              />
+            </div>
           )}
 
-          {/* the crown — floats over the orbiting cards */}
+          {/* THE WINNER MOMENT — a real celebration: light rays, the winning card held up
+              big, WINNER banner, pot value. Sits over the whole stage. */}
           {crowned && !activeReveal && (
-            <div className="bt-crown-overlay">
-              <div className="bt-crown">
-                <div className="bt-crown-title">WINNER</div>
-                <div className="bt-crown-wallet">{short(battle.winnerWallet)}</div>
-                <div className="bt-crown-total">
-                  takes {battle.seats.length} cards · ${money(battle.seats.reduce((s, x) => s + (x.card?.insuredUsd ?? 0), 0))} insured
+            <div className="bt-win">
+              <div className="bt-win-inner">
+                <div className="bt-win-title">WINNER</div>
+                {battle.winnerSeat !== undefined && battle.seats[battle.winnerSeat]?.card?.image && (
+                  <div className="bt-win-cardwrap">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img className="bt-win-card" src={cardImg(battle.seats[battle.winnerSeat]!.card!.image)} alt="" />
+                    <div className="bt-win-cardname">
+                      {battle.seats[battle.winnerSeat]!.card!.name}
+                      <span className="bt-win-cardval"> ${money(battle.seats[battle.winnerSeat]!.card!.insuredUsd)}</span>
+                    </div>
+                  </div>
+                )}
+                <div className="bt-win-wallet">{short(battle.winnerWallet)}</div>
+                <div className="bt-win-pot">
+                  takes all {battle.seats.length} cards ·{" "}
+                  <strong>${money(battle.seats.reduce((s, x) => s + (x.card?.insuredUsd ?? 0), 0))}</strong> insured
                 </div>
                 {battle.tieBreak && <div className="dim" style={{ fontSize: 11, marginTop: 8 }}>{battle.tieBreak}</div>}
               </div>
@@ -296,7 +583,6 @@ export default function BattleArenaPage() {
           )}
 
           {/* status pill */}
-          {pill && !activeReveal && <div className="bt-pill">{pill}</div>}
         </div>
 
         {/* ---- terminal-but-not-pretty states ---- */}
@@ -322,6 +608,10 @@ export default function BattleArenaPage() {
             <span className="dim">{battle.seats.length}/{battle.seatsTotal}</span>
           </div>
 
+          {/* live status — waiting / opening pack N / revealing — lives IN the panel,
+              never floating over the mat */}
+          {pill && <div className="bt-side-status">{pill}</div>}
+
           <div className="bt-side-rows">
             {Array.from({ length: battle.seatsTotal }).map((_, i) => {
               const s = battle.seats[i];
@@ -332,11 +622,16 @@ export default function BattleArenaPage() {
                 <div key={i} className={`bt-srow${isWinner ? " is-winner" : ""}${!s ? " is-open" : ""}${hotSeat === i ? " is-hot" : ""}`}>
                   {revealed && s.card?.image ? (
                     // eslint-disable-next-line @next/next/no-img-element
-                    <img src={proxied(s.card.image)} alt="" className="bt-srow-thumb" />
-                  ) : (
-                    <div className="bt-srow-thumb bt-srow-thumb-blank">
-                      {s ? (hotSeat === i ? <span className="bt-dot" /> : null) : "+"}
+                    <img src={cardImg(s.card.image)} alt="" className="bt-srow-thumb" />
+                  ) : s ? (
+                    // claimed seat = a sealed pack, waiting to rip
+                    <div className="bt-srow-thumb bt-srow-pack">
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={art.front} alt="" />
+                      {hotSeat === i && <span className="bt-dot" />}
                     </div>
+                  ) : (
+                    <div className="bt-srow-thumb bt-srow-thumb-blank">+</div>
                   )}
                   <div className="bt-srow-body">
                     <div className="bt-srow-name">
@@ -379,6 +674,11 @@ export default function BattleArenaPage() {
               <p className="dim" style={{ fontSize: 11, margin: "8px 0 0", textAlign: "center" }}>
                 = {usd(battle.priceUsd)} pack + bridge buffer, in USDG
               </p>
+              {battle.turbo && (
+                <p style={{ fontSize: 11.5, fontWeight: 700, color: "#9aff00", margin: "8px 0 0", textAlign: "center" }}>
+                  ⚡ TURBO battle — winner takes the pot in USDG
+                </p>
+              )}
               {!walletConnected && (
                 <p className="dim" style={{ fontSize: 11.5, margin: "8px 0 0", textAlign: "center" }}>Connect your wallet to join. Anyone can watch.</p>
               )}
@@ -424,6 +724,22 @@ export default function BattleArenaPage() {
             Highest insured-value card takes all {battle.seatsTotal}. Cards are locked from payment to settlement.
             Unfilled battles auto-refund in 24h.
           </p>
+
+          {/* share (the private link is the invite) + the creator's cancel — compact, in the panel */}
+          <div style={{ display: "flex", gap: 8, marginTop: 12 }}>
+            <button className="sc-btn" style={{ flex: 1, padding: "8px 0", fontSize: 12 }} onClick={share}>
+              {copied ? "Copied ✓" : battle.visibility === "private" ? "Copy private link" : "Share"}
+            </button>
+            {isCreator && battle.status === "open" && (
+              <button className="sc-btn" style={{ flex: 1, padding: "8px 0", fontSize: 12 }} onClick={() => void cancel()}>
+                Cancel battle
+              </button>
+            )}
+          </div>
+
+          {/* DEMO CONTROLS — only when NEXT_PUBLIC_DEMO=1 (never in production). In the panel,
+              under the rules: Join ×N → Start → watch, against the stateful demo worker. */}
+          {process.env.NEXT_PUBLIC_DEMO === "1" && <DemoControls battle={battle} />}
         </aside>
     </div>
   );
@@ -432,7 +748,39 @@ export default function BattleArenaPage() {
 /** Map a battle card onto the Card-ish shape revealStages expects. */
 function stagesFor(seat: BattleSeatView) {
   const c = seat.card!;
-  return revealStages({ name: c.name, year: "", grade: "", rarity: (c.rarity as Rarity) ?? "Rare" } as Pick<Card, "name" | "year" | "grade" | "rarity">);
+  // forceAll: battles ALWAYS build up issued → graded → tier (fallbacks over skips)
+  return revealStages({ name: c.name, year: "", grade: "", rarity: (c.rarity as Rarity) ?? "Rare" } as Pick<Card, "name" | "year" | "grade" | "rarity">, true);
+}
+
+/** DEMO-only control bar (NEXT_PUBLIC_DEMO=1). Drives the stateful demo worker's /demo/*
+ *  endpoints so the full cycle is clickable with no wallet: Join ×N → Start → watch. */
+function DemoControls({ battle }: { battle: BattleView }) {
+  const claimed = battle.seats.length;
+  const full = claimed >= battle.seatsTotal;
+  const open = battle.status === "open";
+  const hit = (path: string) => {
+    const cfg = ripLiveConfig();
+    if (cfg) void fetch(`${cfg.workerUrl}${path}`, { method: "POST" });
+  };
+  return (
+    <div className="bt-demo-bar">
+      <span className="bt-demo-tag">DEMO</span>
+      {open && !full && (
+        <button className="sc-btn-primary" style={{ padding: "6px 14px", fontSize: 12 }} onClick={() => hit("/demo/join")}>
+          Join seat ({claimed}/{battle.seatsTotal})
+        </button>
+      )}
+      {open && full && (
+        <button className="sc-btn-primary" style={{ padding: "6px 16px", fontSize: 12 }} onClick={() => hit("/demo/start")}>
+          Start battle ▸
+        </button>
+      )}
+      {!open && <span className="dim" style={{ fontSize: 12 }}>cycle running…</span>}
+      <button className="sc-btn" style={{ padding: "6px 12px", fontSize: 12 }} onClick={() => hit("/demo/reset")}>
+        Reset
+      </button>
+    </div>
+  );
 }
 
 /** The live cinematic for one seat — keyed so PixiBlast (empty deps by design) remounts per reveal. */
@@ -444,7 +792,7 @@ function StageReveal({ seat, startAt, packFront, packBack }: { seat: BattleSeatV
       <PixiBlast key={`blast-${seat.idx}`} startAt={startAt} />
       <PackOpen3D
         key={`pack-${seat.idx}`}
-        cardFront={c.image ?? "/card-back.svg"}
+        cardFront={c.image || "/card-back.svg"}
         cardBack={c.back}
         front={packFront}
         back={packBack}
@@ -452,6 +800,88 @@ function StageReveal({ seat, startAt, packFront, packBack }: { seat: BattleSeatV
         flipAt={flipAtSec(stages.length)}
       />
       <RevealStages stages={stages} startAt={startAt} />
+      {/* the payoff: once the card shows its face, the price spins up 0 → insured value */}
+      <PriceCounter target={c.insuredUsd} startAt={startAt} showAtSec={flipAtSec(stages.length) + FLIP_DUR + 0.15} />
+    </div>
+  );
+}
+
+/** MATRIX price decode — no boxes, no machinery: raw phosphor-green digits scrambling at
+ *  full speed (random numbers every frame, flickering brightness, jittering position) that
+ *  LOCK left → right into the real price, each lock a bright snap, the last one a flare.
+ *  Sits right on top of the revealed card. DOM driven per frame — no re-render churn. */
+function PriceCounter({ target, startAt, showAtSec }: { target: number; startAt: number; showAtSec: number }) {
+  const [visible, setVisible] = useState(false);
+  const [done, setDone] = useState(false);
+  const chars = useMemo(() => Math.max(0, Math.round(target)).toLocaleString("en-US").split(""), [target]);
+  const spanRefs = useRef<(HTMLSpanElement | null)[]>([]);
+  const lockedRef = useRef<boolean[]>([]);
+  const visRef = useRef(false);
+  const doneRef = useRef(false);
+  const frame = useRef(0);
+
+  useEffect(() => {
+    const LOCK_BASE = 0.9; // pure scramble before the first digit resolves
+    const LOCK_STEP = 0.28; // each next digit decodes this much later — the tension ladder
+    let raf = 0;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      const t = (performance.now() - startAt) / 1000 - showAtSec;
+      if (t < 0) return;
+      if (!visRef.current) {
+        visRef.current = true;
+        setVisible(true);
+        return; // paint the spans before the first scramble writes
+      }
+      frame.current += 1;
+      const GLITCH = ["#", "%", "&", "§", "Δ", "¥", "Ξ", "◊", "≠", "†"];
+      let k = -1;
+      let all = true;
+      chars.forEach((c, i) => {
+        if (!/\d/.test(c)) return;
+        k += 1;
+        const el = spanRefs.current[i];
+        if (!el) return;
+        const lockAt = LOCK_BASE + k * LOCK_STEP;
+        if (t < lockAt) {
+          all = false;
+          // FERAL scramble, every frame: mostly digits, glitch glyphs bleeding through,
+          // violent flicker + jitter + skew + random blur flashes — a corrupted signal
+          el.textContent =
+            Math.random() < 0.8 ? String(Math.floor(Math.random() * 10)) : GLITCH[Math.floor(Math.random() * GLITCH.length)];
+          el.style.opacity = (0.4 + Math.random() * 0.6).toFixed(2);
+          el.style.transform = `translateY(${(Math.random() * 9 - 4.5).toFixed(1)}px) scale(${(0.85 + Math.random() * 0.35).toFixed(2)}) skewX(${(Math.random() * 16 - 8).toFixed(1)}deg)`;
+          el.style.filter = Math.random() < 0.28 ? "blur(1.6px) brightness(1.9)" : "none";
+        } else if (!lockedRef.current[i]) {
+          lockedRef.current[i] = true; // DECODED — the real digit slams in
+          el.textContent = c;
+          el.style.opacity = "1";
+          el.style.transform = "";
+          el.style.filter = "";
+          el.classList.add("is-lock");
+        }
+      });
+      if (all && !doneRef.current) {
+        doneRef.current = true;
+        setDone(true);
+        cancelAnimationFrame(raf); // fully decoded — hold until the reveal ends
+      }
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [chars, startAt, showAtSec]);
+
+  if (!visible) return null;
+  return (
+    <div className={`bt-mx${done ? " is-done" : ""}`}>
+      <span className="bt-mx-sym">$</span>
+      {chars.map((c, i) =>
+        /\d/.test(c) ? (
+          <span key={i} className="bt-mx-d" ref={(el) => { spanRefs.current[i] = el; }}>0</span>
+        ) : (
+          <span key={i} className="bt-mx-sym">{c}</span>
+        )
+      )}
     </div>
   );
 }
