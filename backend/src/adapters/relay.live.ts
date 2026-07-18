@@ -13,7 +13,7 @@
 // 4663, USDG). The EVM leg is a plain signer.sendTransaction; the Solana leg is injected (relay.solana.ts).
 
 import { Contract, type Signer } from "ethers";
-import type { BridgeRouter } from "./bridge";
+import { type BridgeRouter, bridgeDepositLandedError } from "./bridge";
 import type { BridgeRoute, Chain } from "../orchestrator/types";
 
 const RELAY_API = (process.env.RELAY_API || "https://api.relay.link").replace(/\/+$/, "");
@@ -252,7 +252,7 @@ export function relayBridge(cfg: LiveRelayConfig): BridgeRouter {
       if (cached?.mintRef) { log(`bridge ${idemKey} idempotent hit -> ${cached.mintRef}`); return { route: cached.route, ref: cached.ref }; }
       const { originTx, requestId } = await run({ from, to, amount: BigInt(amount), idemKey });
       const fill = await pollFilled(requestId, log);
-      if (!fill.filled) throw new Error(`bridge ${idemKey}: relay not filled (${fill.status}) — funds refundable on ${from}; escalate`);
+      if (!fill.filled) throw bridgeDepositLandedError(`bridge ${idemKey}: relay not filled (${fill.status}) — funds refundable on ${from}; escalate`);
       await store.put(idemKey, { route: ROUTE, ref: originTx, mintRef: `relay:${requestId}`, requestId });
       return { route: ROUTE, ref: originTx };
     },
@@ -266,7 +266,7 @@ export function relayBridge(cfg: LiveRelayConfig): BridgeRouter {
       const { originTx, requestId } = await run({ from: "base", to: "solana", amount: BigInt(amount), idemKey });
       log(`fundRip ${idemKey} deposited on Robinhood: ${originTx}`);
       const fill = await pollFilled(requestId, log);
-      if (!fill.filled) throw new Error(`fundRip ${idemKey}: relay fill not confirmed (${fill.status}) — deposit refundable on Robinhood; escalate rather than spend on Solana`);
+      if (!fill.filled) throw bridgeDepositLandedError(`fundRip ${idemKey}: relay fill not confirmed (${fill.status}) — deposit refundable on Robinhood; escalate rather than spend on Solana`);
       await store.put(idemKey, { route: ROUTE, ref: originTx, mintRef: `relay:${requestId}`, requestId });
       log(`fundRip ${idemKey} filled on Solana (relay req ${requestId.slice(0, 12)}…)`);
       return { route: ROUTE, burnRef: originTx, mintRef: `relay:${requestId}`, available: true };

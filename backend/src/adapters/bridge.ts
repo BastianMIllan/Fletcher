@@ -4,6 +4,17 @@
 
 import type { BridgeRoute, Chain } from "../orchestrator/types";
 
+/** Mark a POST-deposit failure: the source deposit LANDED (funds are in the bridge's escrow, and it
+ *  refunds on the ORIGIN chain), so a fallback wrapper must NOT re-deposit on another provider —
+ *  that would double-spend. A plain Error (no flag) = pre-deposit failure, safe to re-attempt. */
+export function bridgeDepositLandedError(msg: string): Error {
+  const e = new Error(msg);
+  (e as unknown as { bridgeDepositLanded: boolean }).bridgeDepositLanded = true;
+  return e;
+}
+export const isDepositLanded = (e: unknown): boolean =>
+  !!(e as { bridgeDepositLanded?: boolean } | null | undefined)?.bridgeDepositLanded;
+
 export interface BridgeRouter {
   bridge(input: { from: Chain; to: Chain; amount: bigint; idemKey: string }): Promise<{ route: BridgeRoute; ref: string }>;
   /** NO-FLOAT rip funding (Base->Solana): burn the user's swept USDC on Base, wait for the

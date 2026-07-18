@@ -21,6 +21,9 @@ import { acrossBridge, fileBridgeStore, type BridgeStore } from "./adapters/acro
 import { acrossSolana } from "./adapters/across.solana";
 import { relayBridge, fileRelayStore } from "./adapters/relay.live";
 import { relaySolana } from "./adapters/relay.solana";
+import { debridgeBridge, fileDebridgeStore } from "./adapters/debridge.live";
+import { debridgeSolana } from "./adapters/debridge.solana";
+import { fallbackBridge } from "./adapters/bridge.fallback";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import type { Hex, MemberBuyContext, MemberBuyEvent, MemberBuyState, OfferContext, OfferEvent, OfferState, RipContext, RipEvent, RipState, SellContext, SellEvent, SellState } from "./orchestrator/types";
 import type { CcAdapter } from "./adapters/cc";
@@ -82,28 +85,55 @@ function buildBridge(cfg: LiveConfig) {
   const connection = new Connection(cfg.bridge.solanaRpc, "confirmed");
   const treasury = Keypair.fromSecretKey(Uint8Array.from(cfg.bridge.solanaTreasurySecret));
 
-  // Across removed the Robinhood<->Solana route (2026-07-17: Across->Solana routes = 0), so every rip
-  // died at FUND_RIP. RELAY is the default bridge now. BRIDGE_PROVIDER=across forces the (currently
-  // dead) Across path back if Relay ever regresses and Across restores its route.
-  if ((process.env.BRIDGE_PROVIDER || "relay").toLowerCase() === "across") {
+  // BRIDGE_PROVIDER selects the rail. Across dropped its Solana routes (2026-07-17), so it's a dead
+  // legacy fallback. RELAY is direct but its Solana->Robinhood pool is thin (~$12 when depleted) and
+  // its solvers intermittently take-but-don't-fill. deBridge is direct too with a deeper pool ($5k+).
+  //   relay (default) | debridge | fallback (recommended) | across (legacy/dead)
+  const provider = (process.env.BRIDGE_PROVIDER || "relay").toLowerCase();
+  const log = cfg.bridge.log;
+  if (provider === "across") {
     return acrossBridge({
       evm: { signer: cfg.evm.signer },
       evmRecipient: cfg.treasury,
-      solana: acrossSolana({ connection, treasury, log: cfg.bridge.log }),
+      solana: acrossSolana({ connection, treasury, log }),
       store: cfg.bridge.store ?? fileBridgeStore(`${cfg.dataDir}/bridge.json`),
-      log: cfg.bridge.log,
+      log,
     });
   }
-  return relayBridge({
-    evm: { signer: cfg.evm.signer }, // Robinhood treasury/operator signer
-    evmRecipient: cfg.treasury, // treasury Robinhood addr — recipient when bridging INTO Robinhood
-    usdgToken: cfg.usdc, // USDG on Robinhood
-    solUsdc: process.env.SOLANA_USDC || "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
-    solana: relaySolana({ connection, treasury, log: cfg.bridge.log }),
-    // DURABLE: the deposit->fill window must survive a worker crash (double-deposit guard + requestId).
-    store: fileRelayStore(`${cfg.dataDir}/relay-bridge.json`),
-    log: cfg.bridge.log,
-  });
+
+  const solUsdc = process.env.SOLANA_USDC || "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const mkRelay = () =>
+    relayBridge({
+      evm: { signer: cfg.evm.signer }, // Robinhood treasury/operator signer
+      evmRecipient: cfg.treasury, // treasury Robinhood addr — recipient when bridging INTO Robinhood
+      usdgToken: cfg.usdc, // USDG on Robinhood
+      solUsdc,
+      solana: relaySolana({ connection, treasury, log }),
+      // DURABLE: the deposit->fill window must survive a worker crash (double-deposit guard + requestId).
+      store: fileRelayStore(`${cfg.dataDir}/relay-bridge.json`),
+      log,
+    });
+  const mkDebridge = () =>
+    debridgeBridge({
+      evm: { signer: cfg.evm.signer },
+      evmRecipient: cfg.treasury,
+      usdgToken: cfg.usdc,
+      solUsdc,
+      solanaOwner: treasury.publicKey.toBase58(),
+      solana: debridgeSolana({ connection, treasury, log }),
+      store: fileDebridgeStore(`${cfg.dataDir}/debridge-bridge.json`),
+      log,
+    });
+
+  if (provider === "debridge") return mkDebridge();
+  if (provider === "fallback") {
+    const relay = { name: "relay", router: mkRelay() };
+    const debridge = { name: "debridge", router: mkDebridge() };
+    // Rips (Robinhood->Solana, small + frequent): cheap Relay first, deBridge covers a Relay outage.
+    // Sells/refunds (Solana->Robinhood, the thin direction): deep deBridge first, Relay as the backstop.
+    return fallbackBridge({ fundRipOrder: [relay, debridge], bridgeOrder: [debridge, relay], log });
+  }
+  return mkRelay(); // default
 }
 
 /** RIP executor for live ops: the Intake watcher confirms deposits (WATCH_DEPOSIT
