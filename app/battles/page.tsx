@@ -141,9 +141,13 @@ export default function BattlesPage() {
   if (seatFilter) shown = shown.filter((r) => r.seatsTotal === seatFilter);
 
   return (
-    <div className="bt-lobby">
-      {/* COMMUNITY CHAT — the hub's left rail */}
-      <ChatRail />
+    <div className="bt-hub">
+      {/* LIVE DROPS — full-bleed ticker, edge to edge, right under the nav */}
+      <LiveDrops />
+
+      <div className="bt-lobby">
+        {/* COMMUNITY CHAT — the hub's left rail */}
+        <ChatRail />
 
       <div className="bt-lobby-main">
         <div className="sc-container" style={{ paddingTop: 28, paddingBottom: 60, maxWidth: 980 }}>
@@ -164,9 +168,6 @@ export default function BattlesPage() {
               Connect your wallet to create or join a battle. Anyone can watch.
             </div>
           )}
-
-          {/* LIVE DROPS — real pulls ticking across the top of the hub */}
-          <LiveDrops />
 
           {/* the filter bar: scope group (all / ready to join / recent) + mode group */}
           <div className="bt-bar">
@@ -302,6 +303,7 @@ export default function BattlesPage() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }
