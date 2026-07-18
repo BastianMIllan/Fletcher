@@ -12,7 +12,7 @@
 
 import "dotenv/config"; // load wrapper/.env so all the deployed addresses + keys are present
 import { readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
-import { JsonRpcProvider, Wallet, parseUnits } from "ethers";
+import { JsonRpcProvider, NonceManager, Wallet, parseUnits } from "ethers";
 import { Worker } from "./worker";
 import { startServer } from "./server";
 import { giveawayEngine } from "./giveaway";
@@ -91,7 +91,12 @@ async function main(): Promise<void> {
   // default 4s. Deposits are never missed (getLogs covers the whole gap) — just seen up to ~12s
   // later, negligible next to the Across bridge leg. Cuts the idle watcher cost ~3x. Override POLL_MS.
   provider.pollingInterval = Number(process.env.POLL_MS || "12000");
-  const signer = new Wallet(env("ROBINHOOD_PRIVATE_KEY"), provider);
+  // NonceManager wraps the treasury wallet so CONCURRENT sends (rip-deposit + payout at the same
+  // instant) get sequential nonces instead of colliding — the "nonce has already been used" failure
+  // that dropped rips to manual_review. `wallet` is kept for the sync `.address` reads NonceManager
+  // doesn't expose. (A worker restart re-reads the on-chain nonce, so a rare failed-tx gap self-heals.)
+  const wallet = new Wallet(env("ROBINHOOD_PRIVATE_KEY"), provider);
+  const signer = new NonceManager(wallet);
 
   // Durable state dir — resolved to an ABSOLUTE path anchored at the package root (dist/..),
   // so running under pm2/systemd/another cwd can't silently fork the saga/bridge/pull state.
@@ -128,7 +133,7 @@ async function main(): Promise<void> {
     mirror: { address: env("MIRROR_ADDR"), abi: abiOf(process.env.MIRROR_ABI || "artifacts/contracts/MirrorCard.sol/MirrorCard.json") },
     intake: { address: env("INTAKE_ADDR"), abi: abiOf(process.env.INTAKE_ABI || "artifacts/contracts/Intake.sol/Intake.json") },
     usdc: env("USDC"),
-    treasury: process.env.TREASURY || signer.address, // default to the deployer (no separate treasury)
+    treasury: process.env.TREASURY || wallet.address, // default to the deployer (no separate treasury)
     desk: process.env.DESK_ADDR, // SettlementDesk — the approval target users grant (verified contract)
     dataDir,
     cc,
@@ -332,7 +337,7 @@ async function main(): Promise<void> {
       siteUrl: process.env.SITE_URL || "https://fletcher.cards",
       dataDir,
       exclude: new Set([
-        (process.env.TREASURY || signer.address).toLowerCase(),
+        (process.env.TREASURY || wallet.address).toLowerCase(),
         giveawaySigner.address.toLowerCase(),
         "0x0000000000000000000000000000000000000000",
         // the FLETCHER LP pair — belt-and-braces on top of the is_contract check, so the pool's

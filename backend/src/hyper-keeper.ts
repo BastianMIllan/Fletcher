@@ -22,7 +22,7 @@
 // Scan strategy: a monotonic cursor over request ids (no getLogs). Each tick advances past the
 // contiguous prefix of already-resolved (or permanently-expired) requests and resolves any ready one.
 
-import { Contract, Wallet } from "ethers";
+import { Contract, type Signer } from "ethers";
 
 const PROVIDER_ABI = [
   "function publicResolve(uint256 id)",
@@ -32,7 +32,7 @@ const PROVIDER_ABI = [
 
 export type HyperKeeperConfig = {
   providerAddress: string;
-  signer: Wallet; // any funded key — publicResolve is permissionless; reuse the worker operator
+  signer: Signer; // any funded key — publicResolve is permissionless; reuse the worker operator (nonce-managed)
   dataDir: string;
   log: (m: string) => void;
 };

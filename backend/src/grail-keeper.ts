@@ -11,7 +11,7 @@
 // Grail Break runs ONE round at a time (one pending hit per game), so there is never more than one
 // request in flight to reorder — the keeper cannot selectively assign outcomes.
 
-import { Contract, Wallet, keccak256, randomBytes, hexlify } from "ethers";
+import { Contract, keccak256, randomBytes, hexlify, type Signer } from "ethers";
 
 const PROVIDER_ABI = [
   "event Requested(uint256 indexed requestId, address indexed consumer, uint256 blockNumber)",
@@ -25,7 +25,7 @@ const PROVIDER_ABI = [
 
 export type GrailKeeperConfig = {
   providerAddress: string;
-  signer: Wallet; // owner + keeper (same operator key the worker already uses)
+  signer: Signer; // owner + keeper (same operator key the worker already uses; nonce-managed)
   dataDir: string;
   chainLen?: number; // reveals per hash chain (default 5000 — a round is <=1000 hits)
   logsSpan?: number; // getLogs window (<=10 on Alchemy free tier)
