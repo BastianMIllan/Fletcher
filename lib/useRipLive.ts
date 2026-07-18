@@ -24,6 +24,8 @@ import {
   fetchRedeemStatus,
   redeemMessage,
   redeemStatusMessage,
+  postBattleJoin,
+  battleJoinMessage,
   genSagaId,
   toUsdcBase,
   waitForRip,
@@ -637,5 +639,55 @@ export function useRipLive() {
     [address, payIntake]
   );
 
-  return { ripLive, buyLive, offerLive, memberBuyLive, giftLive, openGiftLive, redeemLive, ensureMirrorApproval, ready };
+  /** Claim a battle seat + pay for it. The join call arms the seat's parked rip on the worker
+   *  FIRST (Intake watcher armed before the deposit lands — same order as every rip), and the
+   *  deposit is the WORKER's number: the server froze the price at battle creation and the
+   *  client never chooses an amount. After payment the battle page's polling takes over —
+   *  there is nothing per-seat to wait for until the lobby fills. */
+  const joinBattleLive = useCallback(
+    async (
+      battleId: string,
+      signMessage: (msg: string) => Promise<string>,
+      onPhase?: (p: RipLivePhase) => void
+    ): Promise<{ seatIdx: number }> => {
+      const cfg = ripLiveConfig();
+      if (!cfg) throw new Error("battles aren't live yet (deploy addresses missing)");
+      if (!address) throw new Error("connect your wallet");
+      if (!(await workerHealth(cfg.workerUrl))) throw new Error(UPDATING_MESSAGE);
+
+      const sagaId = genSagaId();
+      const ts = Date.now();
+      const sig = await signMessage(battleJoinMessage(battleId, sagaId, ts));
+      const seat = await postBattleJoin(cfg.workerUrl, { battleId, wallet: address, sagaId, ts, sig });
+      // The seat is claimed the moment the join lands. If the user rejects the deposit in
+      // the wallet, the sagaId would otherwise be lost with the closure — persist it so the
+      // arena can offer "Retry payment" instead of a 10-minute dead-end. Cleared on success.
+      try {
+        sessionStorage.setItem(`bt-pay-${battleId}`, JSON.stringify({ sagaId, depositUsdc: seat.depositUsdc }));
+      } catch { /* private browsing — retry just won't be offered */ }
+      await payIntake(sagaId as `0x${string}`, BigInt(seat.depositUsdc), onPhase);
+      try {
+        sessionStorage.removeItem(`bt-pay-${battleId}`);
+      } catch { /* ignore */ }
+      return { seatIdx: seat.seatIdx };
+    },
+    [address, payIntake]
+  );
+
+  /** Finish paying for a seat claimed on THIS device whose deposit was rejected/interrupted. */
+  const retryBattlePayment = useCallback(
+    async (battleId: string, onPhase?: (p: RipLivePhase) => void): Promise<void> => {
+      if (!address) throw new Error("connect your wallet");
+      const raw = sessionStorage.getItem(`bt-pay-${battleId}`);
+      if (!raw) throw new Error("nothing to retry on this device — your claim frees automatically in 10 minutes");
+      const { sagaId, depositUsdc } = JSON.parse(raw) as { sagaId: string; depositUsdc: string };
+      await payIntake(sagaId as `0x${string}`, BigInt(depositUsdc), onPhase);
+      try {
+        sessionStorage.removeItem(`bt-pay-${battleId}`);
+      } catch { /* ignore */ }
+    },
+    [address, payIntake]
+  );
+
+  return { ripLive, buyLive, offerLive, memberBuyLive, giftLive, openGiftLive, redeemLive, joinBattleLive, retryBattlePayment, ensureMirrorApproval, ready };
 }

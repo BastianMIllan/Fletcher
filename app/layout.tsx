@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Archivo_Black, Inter, JetBrains_Mono } from "next/font/google";
+import { Archivo_Black, Inter, JetBrains_Mono, Orbitron } from "next/font/google";
 import "./globals.css";
 import "./collector.css";
 import { Providers } from "@/components/providers";
@@ -29,6 +29,8 @@ export const viewport: Viewport = {
 const display = Archivo_Black({ subsets: ["latin"], weight: "400", variable: "--font-display", display: "swap" });
 const body = Inter({ subsets: ["latin"], variable: "--font-body", display: "swap" });
 const mono = JetBrains_Mono({ subsets: ["latin"], variable: "--font-mono", display: "swap" });
+/* sci-fi HUD numerals — the battle arena's price readout */
+const tech = Orbitron({ subsets: ["latin"], weight: ["700", "900"], variable: "--font-tech", display: "swap" });
 
 export const metadata: Metadata = {
   title: "FLETCHER | Robinhood's first real-asset TCG gacha",
@@ -59,7 +61,7 @@ export const metadata: Metadata = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en">
-      <body className={`${display.variable} ${body.variable} ${mono.variable}`}>
+      <body className={`${display.variable} ${body.variable} ${mono.variable} ${tech.variable}`}>
         <div className="sc-bg-fx" />
         <div className="sc-bg-grid" />
         <BackgroundParticles />

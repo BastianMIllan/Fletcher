@@ -61,8 +61,9 @@ const TABS: { href: string; label: string; Icon: () => React.JSX.Element }[] = [
   { href: "/inventory", label: "Vault", Icon: VaultIcon },
 ];
 
-/* The Games tab stays lit on its sub-games too. */
-const GAME_ROUTES = ["/games", "/grail", "/hyper", "/scratch"];
+/* The Games tab stays lit on its sub-games too (battles ride under Games on mobile —
+   a sixth bottom tab would crowd the bar). */
+const GAME_ROUTES = ["/games", "/grail", "/hyper", "/scratch", "/battles", "/battle"];
 
 export default function MobileTabBar() {
   const path = usePathname();

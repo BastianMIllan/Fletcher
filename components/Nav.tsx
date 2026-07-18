@@ -34,6 +34,7 @@ function TelegramLogo({ size = 16 }: { size?: number }) {
 
 const LINKS: [string, string][] = [
   ["/gacha", "Gacha"],
+  ["/battles", "Battles"], // PvP pack battles — highest card takes all
   ["/market", "Market"],
   ["/games", "Games"], // the arcade hub — Grail Break, Hyper Pack, and what's next
   ["/points", "Points"],

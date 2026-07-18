@@ -329,6 +329,139 @@ export async function fetchRedeemStatus(
   return (await r.json()) as RedeemStatus;
 }
 
+// ---------------------------------------------------------------------------
+// PACK BATTLES — N players, same pack, highest-insured-value card takes all.
+// Auth messages must byte-match the worker (wrapper/src/server.ts battle routes).
+// ---------------------------------------------------------------------------
+
+export const battleCreateMessage = (machineSlug: string, seatsTotal: number, ts: number) =>
+  `FLETCHER: battle-create ${machineSlug} x${seatsTotal} ts ${ts}`;
+export const battleJoinMessage = (battleId: string, sagaId: string, ts: number) =>
+  `FLETCHER: battle-join ${battleId} saga ${sagaId} ts ${ts}`;
+export const battleCancelMessage = (battleId: string, ts: number) => `FLETCHER: battle-cancel ${battleId} ts ${ts}`;
+
+export type BattleLobbyRow = {
+  id: string;
+  machineSlug: string;
+  priceUsd: number;
+  seatsTotal: number;
+  seatsClaimed: number;
+  status: string;
+  createdAt: number;
+  winnerWallet?: string;
+  prizeUsd?: number; // total insured value the winner took — only set once settled
+  turbo?: boolean; // TURBO battle — winner takes the pot in USDG
+};
+
+/** Can this machine serve a REGULAR rip right now, and if not, does TURBO fill?
+ *  Drives the battle-creation modal's turbo notice / empty gate. Fails OPEN (both true)
+ *  on a network blip — the worker re-checks at creation anyway. */
+export async function fetchMachineStock(workerUrl: string, slug: string): Promise<{ regular: boolean; turbo: boolean }> {
+  try {
+    const r = await fetch(`${workerUrl}/machine-stock/${encodeURIComponent(slug)}`, { cache: "no-store" });
+    if (!r.ok) return { regular: true, turbo: true };
+    const d = (await r.json()) as { regular?: boolean; turbo?: boolean };
+    return { regular: d.regular !== false, turbo: d.turbo !== false };
+  } catch {
+    return { regular: true, turbo: true };
+  }
+}
+
+export type BattleSeatView = {
+  idx: number;
+  wallet: string;
+  paid: boolean;
+  ripState: string;
+  card?: { mint: string; name: string; rarity: string; insuredUsd: number; image?: string; back?: string };
+  refunded: boolean;
+  settled: boolean;
+};
+
+export type BattleView = {
+  id: string;
+  status: "open" | "ripping" | "settling" | "settled" | "void" | "expired" | "cancelled";
+  machineSlug: string;
+  priceUsd: number;
+  depositUsdc: string;
+  seatsTotal: number;
+  creator: string;
+  visibility: "public" | "private";
+  turbo?: boolean; // TURBO battle: pulls can cash out at CC buyback — the winner takes the pot in USDG
+  cashPotUsd?: number; // what the winner was paid in cash (settled turbo battles)
+  createdAt: number;
+  expiresAt: number;
+  rippingAt?: number;
+  ripCursor: number;
+  seats: BattleSeatView[];
+  winnerSeat?: number;
+  winnerWallet?: string;
+  tieBreak?: string;
+  note?: string;
+};
+
+export async function fetchBattles(workerUrl: string): Promise<BattleLobbyRow[]> {
+  try {
+    const r = await fetch(`${workerUrl}/battles`, { cache: "no-store" });
+    if (!r.ok) return [];
+    return ((await r.json()) as { battles?: BattleLobbyRow[] }).battles ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** null means a REAL 404 (the battle doesn't exist). Transient failures (network blip,
+ *  worker mid-deploy) THROW instead — a private battle's id is the holder's only key, and
+ *  rendering "Battle not found" on a 30s deploy hiccup teaches them to discard it. */
+export async function fetchBattle(workerUrl: string, id: string): Promise<BattleView | null> {
+  const r = await fetch(`${workerUrl}/battle/${encodeURIComponent(id)}`, { cache: "no-store" });
+  if (r.status === 404) return null;
+  if (!r.ok) throw new Error(`battle fetch ${r.status}`);
+  return ((await r.json()) as { battle?: BattleView }).battle ?? null;
+}
+
+export async function postBattleCreate(
+  workerUrl: string,
+  input: { creator: `0x${string}`; machineSlug: string; seatsTotal: number; visibility: "public" | "private"; ts: number; sig: string }
+): Promise<BattleView> {
+  const r = await fetch(`${workerUrl}/battle/create`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const j = (await r.json()) as { battle?: BattleView; error?: string };
+  if (!r.ok || !j.battle) throw new Error(j.error ?? `couldn't create the battle (${r.status})`);
+  return j.battle;
+}
+
+export async function postBattleJoin(
+  workerUrl: string,
+  input: { battleId: string; wallet: `0x${string}`; sagaId: string; ts: number; sig: string }
+): Promise<{ seatIdx: number; depositUsdc: string; machineSlug: string }> {
+  const r = await fetch(`${workerUrl}/battle/join`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  const j = (await r.json()) as { seatIdx?: number; depositUsdc?: string; machineSlug?: string; error?: string };
+  if (!r.ok || j.seatIdx === undefined || !j.depositUsdc) throw new Error(j.error ?? `couldn't join the battle (${r.status})`);
+  return { seatIdx: j.seatIdx, depositUsdc: j.depositUsdc, machineSlug: j.machineSlug ?? "" };
+}
+
+export async function postBattleCancel(
+  workerUrl: string,
+  input: { battleId: string; wallet: `0x${string}`; ts: number; sig: string }
+): Promise<void> {
+  const r = await fetch(`${workerUrl}/battle/cancel`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  if (!r.ok) {
+    const j = (await r.json().catch(() => ({}))) as { error?: string };
+    throw new Error(j.error ?? `couldn't cancel (${r.status})`);
+  }
+}
+
 export async function waitForMemberBuy(
   workerUrl: string,
   id: string,
