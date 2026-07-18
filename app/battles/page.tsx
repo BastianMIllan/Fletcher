@@ -150,7 +150,8 @@ export default function BattlesPage() {
         <ChatRail />
 
       <div className="bt-lobby-main">
-        <div className="sc-container" style={{ paddingTop: 28, paddingBottom: 60, maxWidth: 980 }}>
+        {/* full-width column: from the chat rail's edge to the right side of the screen */}
+        <div style={{ padding: "28px 28px 60px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 6, flexWrap: "wrap" }}>
             <h2 style={{ margin: 0 }}>Battles</h2>
             <span style={{ flex: 1 }} />
