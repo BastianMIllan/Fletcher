@@ -722,6 +722,26 @@ async function main(): Promise<void> {
       "battle: /machine-stock reports turbo-only when regular is out");
     ok((await route(fakeBattleWorker, "GET", "/machine-stock/../../etc", undefined)).status === 400,
       "battle: /machine-stock rejects a malformed slug");
+
+    // COMMUNITY CHAT — sign-once auth, token-gated posts, public reads
+    const chatWorker = {
+      ...fakeBattleWorker,
+      chatAuth: (w: string) => ({ token: `${w.toLowerCase()}.9999999999999.mac`, exp: 9999999999999 }),
+      chatPost: (i: { token: string; text: string }) =>
+        i.token.endsWith(".mac") ? (i.text ? { ok: true } : { ok: false, error: "empty message" }) : { ok: false, error: "sign in to chat first" },
+      chatList: () => [{ wallet: "0xabc", text: "gm", at: 1 }],
+    } as unknown as Worker;
+    ok((await route(chatWorker, "POST", "/chat-auth", { wallet: player.address })).status === 401,
+      "chat: unsigned auth -> 401");
+    const chSig = await player.signMessage(`FLETCHER: chat ts ${ts}`);
+    const chAuth = await route(chatWorker, "POST", "/chat-auth", { wallet: player.address, ts, sig: chSig });
+    ok(chAuth.status === 200 && !!(chAuth.body as { token: string }).token, "chat: signed auth -> 200 with a token");
+    const tok = (chAuth.body as { token: string }).token;
+    ok((await route(chatWorker, "POST", "/battle-chat", { token: tok, text: "gm" })).status === 200, "chat: token post -> 200");
+    ok((await route(chatWorker, "POST", "/battle-chat", { token: "garbage", text: "gm" })).status === 401,
+      "chat: bad token -> 401 (client re-signs)");
+    const chList = await route(chatWorker, "GET", "/battle-chat", undefined);
+    ok(chList.status === 200 && (chList.body as { messages: unknown[] }).messages.length === 1, "chat: GET returns the wall");
   }
 
   console.log(`\n${pass} passed, ${fail} failed\n`);
