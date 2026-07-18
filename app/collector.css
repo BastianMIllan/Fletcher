@@ -4227,8 +4227,8 @@ a.cc-link-x {
   to { transform: scale(1); opacity: 1; }
 }
 .bt-win-title {
-  font-family: var(--font-display);
-  font-weight: 800;
+  font-family: var(--font-tech, var(--font-display)); /* Orbitron — same face as the price */
+  font-weight: 900;
   font-size: 40px;
   letter-spacing: 0.16em;
   color: var(--sc-red);
