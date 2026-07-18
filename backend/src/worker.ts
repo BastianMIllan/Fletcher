@@ -173,6 +173,7 @@ export type BattleSeat = {
   ripState?: string; // last observed saga state — feeds the arena UI
   card?: { mint: string; name: string; rarity: string; insuredUsd: number; image?: string; back?: string };
   tokenId?: string; // the minted mirror, held by the treasury until settle
+  autoSoldUsd?: number; // TURBO: the pull cashed out at CC buyback — this much USDG joined the pot
   settleTx?: string; // transfer to the winner (settled) or back to this payer (void)
   refunded?: boolean;
 };
@@ -190,6 +191,13 @@ export type Battle = {
   // charging it needs a fee leg in the FUND_RIP sweep, not just arithmetic here.
   seatsTotal: number; // 2..4 (4 columns is the arena's UI ceiling, same as the case-battle sites)
   visibility: "public" | "private";
+  /** TURBO battle: decided at creation when the machine has no regular stock but turbo fills.
+   *  Rips run turbo (a Common cashes out at CC buyback, credited to the TREASURY — battle
+   *  sagas' user.base IS the treasury), and settlement pays the winner the cash pot on top
+   *  of any slabs that still landed. Frozen at creation — joiners see it before paying. */
+  turbo?: boolean;
+  cashPotUsd?: number; // summed auto-sold buybacks — what the winner was paid in USDG
+  cashPayoutTx?: string; // the one idempotent treasury->winner USDG transfer
   status: "open" | "ripping" | "settling" | "settled" | "void" | "expired" | "cancelled";
   seats: BattleSeat[]; // claim order; seats.length <= seatsTotal
   /** Freed unpaid claims. Kept (not deleted) so a deposit that lands AFTER the seat was
@@ -1443,6 +1451,20 @@ export class Worker {
     // rips whose funds cross Across to Solana, unlike the redemption fee which stays home.
     const depositUsdc = (baseUsdc + 250_000n + baseUsdc / 1000n).toString();
 
+    // TURBO DECISION — frozen at creation, before anyone pays. Regular stock → normal battle
+    // (winner takes the slabs). No regular stock but turbo fills → a TURBO battle (pulls can
+    // cash out; the winner takes the pot in USDG on top of any slab that lands). Neither →
+    // refuse creation instead of collecting money for a battle that could only void.
+    let turbo = false;
+    const probe = this.engines.deps.cc.probeAvailability;
+    if (probe) {
+      const fillable = (t: boolean) => probe(String(input.machineSlug), t).then(() => true).catch(() => false);
+      if (!(await fillable(false))) {
+        if (await fillable(true)) turbo = true;
+        else throw new Error("this machine is empty right now — try another pack or come back after restock");
+      }
+    }
+
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const nodeCrypto = require("node:crypto") as typeof import("node:crypto");
     const now = Date.now();
@@ -1458,13 +1480,14 @@ export class Worker {
       feeBps: 0,
       seatsTotal,
       visibility: input.visibility === "private" ? "private" : "public",
+      turbo,
       status: "open",
       seats: [],
       ripCursor: 0,
     };
     this.battles.set(b.id, b);
     this.persistBattles();
-    this.log(`⚔️ BATTLE ${b.id} created by ${creator}: ${b.machineSlug} x${seatsTotal} (${b.visibility}) · $${priceUsd}/seat`);
+    this.log(`⚔️ BATTLE ${b.id} created by ${creator}: ${b.machineSlug} x${seatsTotal} (${b.visibility}${turbo ? " · TURBO" : ""}) · $${priceUsd}/seat`);
     return b;
   }
 
@@ -1506,7 +1529,7 @@ export class Worker {
         pricePaidUsdc: b.depositUsdc,
         gachaCostUsdc: BigInt(Math.round(b.priceUsd * 1e6)).toString(),
         vaultRecipient,
-        turbo: false, // a battle needs a real card, never the turbo cash-out
+        turbo: !!b.turbo, // TURBO battles: a Common cashes out at buyback — into the pot (user.base = treasury)
         gift: true, // park at awaiting_open until the lobby fills — deposit stays refundable in Intake
         giftPayer: wallet as Hex, // every refund leg routes to the actual payer, never the treasury
         via: "battle",
@@ -1535,7 +1558,7 @@ export class Worker {
   }
 
   /** Public lobby list — open + running battles, newest first, plus a few recent results. */
-  listBattles(): Array<Pick<Battle, "id" | "machineSlug" | "priceUsd" | "seatsTotal" | "status" | "createdAt" | "winnerWallet"> & { seatsClaimed: number }> {
+  listBattles(): Array<Pick<Battle, "id" | "machineSlug" | "priceUsd" | "seatsTotal" | "status" | "createdAt" | "winnerWallet"> & { seatsClaimed: number; prizeUsd?: number; turbo?: boolean }> {
     this.loadBattles();
     const pub = [...this.battles.values()].filter((b) => b.visibility === "public");
     const live = pub.filter((b) => ["open", "ripping", "settling"].includes(b.status)).sort((a, z) => z.createdAt - a.createdAt);
@@ -1549,6 +1572,13 @@ export class Worker {
       status: b.status,
       createdAt: b.createdAt,
       winnerWallet: b.winnerWallet,
+      turbo: !!b.turbo,
+      // the pot the winner took home — every card's insured value, summed. Only meaningful
+      // once cards landed (settled); undefined while the battle is still open/ripping.
+      prizeUsd:
+        b.status === "settled"
+          ? b.seats.reduce((s, x) => s + (x.card?.insuredUsd ?? 0), 0)
+          : undefined,
     }));
   }
 
@@ -1583,6 +1613,8 @@ export class Worker {
       seatsTotal: b.seatsTotal,
       creator: b.creator,
       visibility: b.visibility,
+      turbo: !!b.turbo,
+      cashPotUsd: b.cashPotUsd,
       createdAt: b.createdAt,
       expiresAt: b.expiresAt,
       rippingAt: b.rippingAt,
@@ -1593,6 +1625,26 @@ export class Worker {
       tieBreak: b.tieBreak,
       note: b.note,
     };
+  }
+
+  /** Machine fillability for the battle-creation modal: can it serve a REGULAR rip, and if
+   *  not, does TURBO fill? Probed via CC's own dry-run and cached 60s per slug (the modal
+   *  polls on every pack selection — never hammer CC). Fails OPEN without a probe (mock env). */
+  private machineStockCache = new Map<string, { at: number; regular: boolean; turbo: boolean }>();
+  async machineStock(slug: string): Promise<{ regular: boolean; turbo: boolean }> {
+    const hit = this.machineStockCache.get(slug);
+    if (hit && Date.now() - hit.at < 60_000) return { regular: hit.regular, turbo: hit.turbo };
+    const probe = this.engines.deps.cc.probeAvailability;
+    let regular = true;
+    let turbo = true;
+    if (probe) {
+      regular = await probe(slug, false).then(() => true).catch(() => false);
+      // turbo is a strict superset of regular fills (it adds the Common cash-out escape
+      // hatch), so only probe it when regular refused.
+      turbo = regular ? true : await probe(slug, true).then(() => true).catch(() => false);
+    }
+    this.machineStockCache.set(slug, { at: Date.now(), regular, turbo });
+    return { regular, turbo };
   }
 
   /** The coordinator. Runs on a short interval; the latch makes overlapping ticks a no-op.
@@ -1697,10 +1749,11 @@ export class Worker {
       }
       if (state === "awaiting_open") {
         // Not yet redeemed (or a prior dispatch died before landing — re-observing heals it).
-        // Battles rip non-turbo, so probe non-turbo: a machine low on commons refuses this.
+        // Probe the battle's OWN mode: regular battles need regular stock; TURBO battles
+        // only need turbo to fill.
         if (this.engines.deps.cc.probeAvailability) {
           try {
-            await this.engines.deps.cc.probeAvailability(b.machineSlug, false);
+            await this.engines.deps.cc.probeAvailability(b.machineSlug, !!b.turbo);
           } catch {
             b.probeFailSince ??= now;
             if (now - b.probeFailSince > Worker.BATTLE_PROBE_FAIL_TTL_MS) {
@@ -1738,6 +1791,32 @@ export class Worker {
         b.ripCursor += 1;
         if (b.ripCursor >= b.seats.length) b.status = "settling";
         this.log(`⚔️ BATTLE ${b.id}: seat pulled ${seat.card.name} ($${seat.card.insuredUsd})${b.status === "settling" ? " — all packs ripped, settling" : ""}`);
+        this.touchBattle(b);
+        return;
+      }
+      if (state === "auto_sold" && b.turbo) {
+        // TURBO cash-out: the pull instantly sold back to CC; its buyback was credited to
+        // the TREASURY (battle sagas' user.base IS the treasury), so the money is already
+        // in the pot. The card still competes at its insured value — no mirror to hold.
+        const cashUsd = Number((st.card as { autoSoldUsd?: number } | undefined)?.autoSoldUsd) || 0;
+        if (!st.card || !(cashUsd > 0)) {
+          b.status = "void";
+          b.note = `seat ${b.ripCursor} auto-sold without card/amount data — manual look needed`;
+          this.touchBattle(b);
+          return;
+        }
+        seat.card = {
+          mint: st.card.mint,
+          name: st.card.name,
+          rarity: String(st.card.rarity ?? "Common"),
+          insuredUsd: Number(st.card.insuredUsd) || cashUsd,
+          image: st.card.image,
+          back: st.card.back,
+        };
+        seat.autoSoldUsd = cashUsd;
+        b.ripCursor += 1;
+        if (b.ripCursor >= b.seats.length) b.status = "settling";
+        this.log(`⚔️ BATTLE ${b.id}: seat pulled ${seat.card.name} — TURBO cash-out $${cashUsd} into the pot${b.status === "settling" ? " — all packs ripped, settling" : ""}`);
         this.touchBattle(b);
         return;
       }
@@ -1793,14 +1872,30 @@ export class Worker {
         }
         this.touchBattle(b);
       }
-      if (b.seats.every((s) => !s.tokenId || s.settleTx)) {
+      // TURBO cash pot: every auto-sold buyback was credited to the treasury during the rips —
+      // pay the winner the whole pot in ONE transfer. The wallet journal keys on the battle id,
+      // so a crash between transfer and persist can never double-pay.
+      const potUsdc = b.seats.reduce((sum, s) => sum + BigInt(Math.round((s.autoSoldUsd ?? 0) * 1e6)), 0n);
+      if (potUsdc > 0n && !b.cashPayoutTx) {
+        const r = await this.engines.deps.wallet.sendUsdc({
+          chain: "base",
+          to: winner as Hex,
+          amount: potUsdc,
+          idemKey: `battle:${b.id}:cashpot`,
+        });
+        b.cashPayoutTx = r.txHash;
+        b.cashPotUsd = Number(potUsdc) / 1e6;
+        this.log(`⚔️ BATTLE ${b.id}: TURBO cash pot $${b.cashPotUsd} paid to ${winner} (${r.txHash})`);
+        this.touchBattle(b);
+      }
+      if (b.seats.every((s) => !s.tokenId || s.settleTx) && (potUsdc === 0n || b.cashPayoutTx)) {
         b.status = "settled";
         // Only fully resolved once no freed-seat tombstone is outstanding — a late deposit
         // must still be findable after settlement (the top-of-tick sweep handles it).
         b.resolved = !(b.droppedSeats ?? []).length;
         const total = b.seats.reduce((sum, s) => sum + (s.card?.insuredUsd ?? 0), 0);
         b.note = undefined;
-        this.log(`🏆 BATTLE ${b.id} SETTLED: ${winner} takes ${b.seats.length} cards ($${total} insured)`);
+        this.log(`🏆 BATTLE ${b.id} SETTLED: ${winner} takes ${b.seats.length} cards ($${total} insured${b.cashPotUsd ? ` · $${b.cashPotUsd} cash pot` : ""})`);
         this.touchBattle(b);
       }
       return;

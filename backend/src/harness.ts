@@ -680,6 +680,7 @@ async function main(): Promise<void> {
         i.wallet === player.address ? { ok: true } : { ok: false, error: "only the creator can cancel" },
       listBattles: () => [{ id: "b_test1", status: "open", seatsClaimed: 1, seatsTotal: 2 }],
       battleView: async (id: string) => (id === "b_test1" ? { id, status: "open", seats: [] } : null),
+      machineStock: async (slug: string) => ({ regular: slug !== "espider_25", turbo: true }),
     } as unknown as Worker;
 
     const ts = Date.now();
@@ -711,6 +712,16 @@ async function main(): Promise<void> {
     ok((await route(fakeBattleWorker, "GET", "/battles", undefined)).status === 200, "battle: GET /battles serves the public lobby");
     ok((await route(fakeBattleWorker, "GET", "/battle/b_test1", undefined)).status === 200, "battle: GET /battle/:id serves the arena view");
     ok((await route(fakeBattleWorker, "GET", "/battle/b_nope", undefined)).status === 404, "battle: unknown battle -> 404");
+
+    // TURBO: the stock probe route the creation modal drives its notice from
+    const stockReg = await route(fakeBattleWorker, "GET", "/machine-stock/pokemon_25", undefined);
+    ok(stockReg.status === 200 && (stockReg.body as { regular: boolean }).regular === true,
+      "battle: /machine-stock reports regular stock");
+    const stockTurbo = await route(fakeBattleWorker, "GET", "/machine-stock/espider_25", undefined);
+    ok(stockTurbo.status === 200 && (stockTurbo.body as { regular: boolean; turbo: boolean }).regular === false && (stockTurbo.body as { turbo: boolean }).turbo === true,
+      "battle: /machine-stock reports turbo-only when regular is out");
+    ok((await route(fakeBattleWorker, "GET", "/machine-stock/../../etc", undefined)).status === 400,
+      "battle: /machine-stock rejects a malformed slug");
   }
 
   console.log(`\n${pass} passed, ${fail} failed\n`);

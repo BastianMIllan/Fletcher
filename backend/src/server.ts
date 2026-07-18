@@ -275,6 +275,13 @@ export async function route(
     // Public lobby — open/running battles + recent results. Private battles never appear here.
     return { status: 200, body: { battles: worker.listBattles() }, headers: { "cache-control": "public, max-age=3" } };
   }
+  if (method === "GET" && path.startsWith("/machine-stock/")) {
+    // Battle-creation modal: can this machine serve a REGULAR rip, or only TURBO (cash-out)?
+    // Worker-cached 60s per slug; slug sanitized to CC's own shape.
+    const slug = path.slice("/machine-stock/".length);
+    if (!/^[a-z0-9_]{1,40}$/i.test(slug)) return { status: 400, body: { error: "bad slug" } };
+    return { status: 200, body: await worker.machineStock(slug), headers: { "cache-control": "public, max-age=30" } };
+  }
   if (method === "GET" && path.startsWith("/battle/")) {
     // Battle state for the arena (poll-driven). A private battle's id IS its bearer secret —
     // same access model as gift links.
