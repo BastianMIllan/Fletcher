@@ -1388,6 +1388,76 @@ export class Worker {
   private static readonly BATTLE_CLAIM_TTL_MS = 10 * 60 * 1000; // claimed-but-unpaid seat lifetime
   private static readonly BATTLE_PROBE_FAIL_TTL_MS = 30 * 60 * 1000; // machine-down patience before void
 
+  // ---- COMMUNITY BATTLE CHAT ----
+  // One wall for the battles hub. Auth is sign-ONCE: /chat-auth verifies a wallet signature
+  // and mints a 24h HMAC token, so chatting never pops the wallet again — and nobody can
+  // post as a wallet they don't control. Messages are a persisted ring buffer (a lobby
+  // wall, not an archive). Tokens are per-boot: a redeploy just makes clients re-sign.
+  private chatMsgs: { wallet: string; text: string; at: number }[] = [];
+  private chatPath = "";
+  private chatLastAt = new Map<string, number>();
+  private chatSecret = "";
+
+  private chatHmac(payload: string): string {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const nodeCrypto = require("node:crypto") as typeof import("node:crypto");
+    if (!this.chatSecret) this.chatSecret = nodeCrypto.randomBytes(32).toString("hex");
+    return nodeCrypto.createHmac("sha256", this.chatSecret).update(payload).digest("hex");
+  }
+
+  chatAuth(wallet: string): { token: string; exp: number } {
+    const w = wallet.toLowerCase();
+    const exp = Date.now() + 24 * 3600_000;
+    return { token: `${w}.${exp}.${this.chatHmac(`${w}.${exp}`)}`, exp };
+  }
+
+  private loadChat(): void {
+    if (this.chatPath) return;
+    this.chatPath = `${this.cfg.dataDir}/chat.json`;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const fs = require("node:fs") as typeof import("node:fs");
+      if (fs.existsSync(this.chatPath)) this.chatMsgs = JSON.parse(fs.readFileSync(this.chatPath, "utf8")) as typeof this.chatMsgs;
+    } catch {
+      this.chatMsgs = [];
+    }
+  }
+
+  chatPost(input: { token: string; text: string }): { ok: true } | { ok: false; error: string } {
+    this.loadChat();
+    const parts = String(input.token ?? "").split(".");
+    if (parts.length !== 3) return { ok: false, error: "sign in to chat first" };
+    const [w, expS, mac] = parts as [string, string, string];
+    const exp = Number(expS);
+    if (!exp || Date.now() > exp) return { ok: false, error: "chat session expired — sign in again" };
+    if (mac !== this.chatHmac(`${w}.${exp}`)) return { ok: false, error: "sign in to chat first" };
+    const last = this.chatLastAt.get(w) ?? 0;
+    if (Date.now() - last < 5000) return { ok: false, error: "slow down — one message every 5 seconds" };
+    // control chars out, whitespace collapsed, hard cap — the frontend escapes on render
+    const text = String(input.text ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+    if (!text) return { ok: false, error: "empty message" };
+    this.chatLastAt.set(w, Date.now());
+    this.chatMsgs.push({ wallet: w, text, at: Date.now() });
+    if (this.chatMsgs.length > 300) this.chatMsgs.splice(0, this.chatMsgs.length - 300);
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const fs = require("node:fs") as typeof import("node:fs");
+      const tmp = `${this.chatPath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(this.chatMsgs));
+      fs.renameSync(tmp, this.chatPath);
+    } catch {
+      /* best effort — chat is not money */
+    }
+    return { ok: true };
+  }
+
+  chatList(afterAt?: number): { wallet: string; text: string; at: number }[] {
+    this.loadChat();
+    const from = Number(afterAt) || 0;
+    const out = from ? this.chatMsgs.filter((m) => m.at > from) : this.chatMsgs;
+    return out.slice(-100);
+  }
+
   private loadBattles(): void {
     if (this.battlesPath) return;
     this.battlesPath = `${this.cfg.dataDir}/battles.json`;

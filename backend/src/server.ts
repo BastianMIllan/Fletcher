@@ -285,6 +285,26 @@ export async function route(
     // Public lobby — open/running battles + recent results. Private battles never appear here.
     return { status: 200, body: { battles: worker.listBattles() }, headers: { "cache-control": "public, max-age=3" } };
   }
+  if (method === "POST" && path === "/chat-auth") {
+    // Sign ONCE to chat: a wallet signature mints a 24h token, so posting never pops the
+    // wallet again — and nobody can post under a wallet they don't control.
+    const bCA = (body ?? {}) as { wallet?: string; ts?: number; sig?: string };
+    if (!bCA.wallet) return { status: 400, body: { error: "missing wallet" } };
+    const authCA = await verifySig(bCA.wallet, `FLETCHER: chat ts ${bCA.ts}`, bCA.ts, bCA.sig);
+    if (authCA) return { status: 401, body: { error: authCA } };
+    return { status: 200, body: worker.chatAuth(bCA.wallet) };
+  }
+  if (method === "POST" && path === "/battle-chat") {
+    const bCP = (body ?? {}) as { token?: string; text?: string };
+    const rCP = worker.chatPost({ token: String(bCP.token ?? ""), text: String(bCP.text ?? "") });
+    if (rCP.ok) return { status: 200, body: { ok: true } };
+    // 401 tells the client its token died (re-sign); anything else is just shown
+    const dead = /sign in|expired/i.test(rCP.error);
+    return { status: dead ? 401 : 400, body: { error: rCP.error } };
+  }
+  if (method === "GET" && path === "/battle-chat") {
+    return { status: 200, body: { messages: worker.chatList() }, headers: { "cache-control": "no-store" } };
+  }
   if (method === "GET" && path.startsWith("/machine-stock/")) {
     // Battle-creation modal: can this machine serve a REGULAR rip, or only TURBO (cash-out)?
     // Worker-cached 60s per slug; slug sanitized to CC's own shape.
