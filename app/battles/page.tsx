@@ -49,7 +49,9 @@ export default function BattlesPage() {
   const { signMessageAsync } = useSignMessage();
 
   const [rows, setRows] = useState<BattleLobbyRow[] | null>(null);
-  const [tab, setTab] = useState<"live" | "past">("live");
+  // filter bar: SCOPE (all / ready-to-join / recent) + MODE (any / 1v1 / 3-way / 4-way)
+  const [scope, setScope] = useState<"all" | "join" | "recent">("all");
+  const [seatFilter, setSeatFilter] = useState<0 | 2 | 3 | 4>(0);
   const [showCreate, setShowCreate] = useState(false);
   const [slug, setSlug] = useState(MACHINES[0]?.slug ?? "pokemon_25");
   const [seats, setSeats] = useState(2);
@@ -134,7 +136,9 @@ export default function BattlesPage() {
 
   const live = (rows ?? []).filter((r) => r.status !== "settled");
   const done = (rows ?? []).filter((r) => r.status === "settled");
-  const shown = tab === "live" ? live : done;
+  const joinable = live.filter((r) => r.status === "open" && r.seatsClaimed < r.seatsTotal);
+  let shown = scope === "all" ? live : scope === "join" ? joinable : done;
+  if (seatFilter) shown = shown.filter((r) => r.seatsTotal === seatFilter);
 
   return (
     <div className="bt-lobby">
@@ -161,23 +165,49 @@ export default function BattlesPage() {
             </div>
           )}
 
-          {/* LIVE / PAST as tabs — the whole centre column belongs to the list */}
-          <div className="bt-tabs">
-            <button className={tab === "live" ? "is-on" : ""} onClick={() => setTab("live")}>
-              Live battles{live.length > 0 && <span className="bt-tab-n">{live.length}</span>}
-            </button>
-            <button className={tab === "past" ? "is-on" : ""} onClick={() => setTab("past")}>
-              Past battles{done.length > 0 && <span className="bt-tab-n">{done.length}</span>}
-            </button>
+          {/* LIVE DROPS — real pulls ticking across the top of the hub */}
+          <LiveDrops />
+
+          {/* the filter bar: scope group (all / ready to join / recent) + mode group */}
+          <div className="bt-bar">
+            <div className="bt-bar-group">
+              <button className={scope === "all" ? "is-on" : ""} onClick={() => setScope("all")}>
+                ⚔ All battles
+              </button>
+              <button className={scope === "join" ? "is-on" : ""} onClick={() => setScope("join")}>
+                + Ready to join{joinable.length > 0 && <span className="bt-tab-n">{joinable.length}</span>}
+              </button>
+              <button className={scope === "recent" ? "is-on" : ""} onClick={() => setScope("recent")}>
+                Recent
+              </button>
+            </div>
+            <div className="bt-bar-group">
+              {([0, 2, 3, 4] as const).map((n) => (
+                <button key={n} className={seatFilter === n ? "is-on" : ""} onClick={() => setSeatFilter(n)}>
+                  {n === 0 ? "Any" : n === 2 ? "1v1" : `${n}-way`}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* section head over the list */}
+          <div className="bt-list-head">
+            <span className="bt-list-title">
+              {scope === "recent" ? "Recent battles" : "Live battles"}
+              <span className="bt-tab-n">{shown.length}</span>
+            </span>
+            <span className="bt-list-rt">● Real-time</span>
           </div>
 
           {rows === null ? (
             <div className="sc-panel center dim" style={{ padding: "40px 20px" }}>Loading battles…</div>
           ) : shown.length === 0 ? (
             <div className="sc-panel center dim" style={{ padding: "40px 20px" }}>
-              {tab === "live"
-                ? "No open battles right now — start one and share the link."
-                : "No battles finished yet — the first winner lands here."}
+              {scope === "recent"
+                ? "No battles finished yet — the first winner lands here."
+                : seatFilter
+                  ? "No battles in this mode right now — try Any, or start one."
+                  : "No open battles right now — start one and share the link."}
             </div>
           ) : (
             shown.map((r) => <BattleRow key={r.id} r={r} />)
@@ -272,6 +302,56 @@ export default function BattlesPage() {
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+type Drop = { name: string; image?: string; valueUsd: number; at: number };
+const ago = (at: number) => {
+  const m = Math.max(1, Math.round((Date.now() - at) / 60000));
+  return m < 60 ? `${m}m ago` : m < 1440 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`;
+};
+
+/** LIVE DROPS — the newest real pulls, ticking across the top of the hub. */
+function LiveDrops() {
+  const [drops, setDrops] = useState<Drop[]>([]);
+  useEffect(() => {
+    const cfg = ripLiveConfig();
+    if (!cfg) return;
+    let dead = false;
+    const loadDrops = async () => {
+      try {
+        const r = await fetch(`${cfg.workerUrl}/recent-openings`, { cache: "no-store" });
+        const d = (await r.json()) as { openings?: Drop[] };
+        if (!dead) setDrops((d.openings ?? []).filter((x) => x.name && x.valueUsd > 0).slice(0, 20));
+      } catch {
+        /* the strip just keeps its last state */
+      }
+    };
+    void loadDrops();
+    const t = setInterval(() => void loadDrops(), 30000);
+    return () => {
+      dead = true;
+      clearInterval(t);
+    };
+  }, []);
+  if (drops.length === 0) return null;
+  return (
+    <div className="bt-drops">
+      <span className="bt-drops-label">● Live drops</span>
+      <div className="bt-drops-track">
+        {drops.map((d, i) => (
+          <div key={`${d.at}-${i}`} className="bt-drop">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            {d.image && <img src={d.image} alt="" />}
+            <div className="bt-drop-info">
+              <div className="bt-drop-name">{d.name}</div>
+              <div className="bt-drop-ago">{ago(d.at)}</div>
+            </div>
+            <span className="bt-drop-usd">${Math.round(d.valueUsd)}</span>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
@@ -399,6 +479,8 @@ function ChatRail() {
 
   return (
     <aside className="bt-chat">
+      {/* looping brand clip over the chat — a webm loop (gif behavior, a fraction of the size) */}
+      <video className="bt-chat-banner" src="/chat-banner.webm" poster="/chat-banner.jpg" autoPlay loop muted playsInline />
       <div className="bt-chat-head">Community chat</div>
       <div
         className="bt-chat-list"

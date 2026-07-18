@@ -3628,13 +3628,22 @@ a.cc-link-x {
   background: rgba(4, 8, 5, 0.6);
   backdrop-filter: blur(10px);
 }
+/* looping brand clip pinned above the chat header */
+.bt-chat-banner {
+  width: 100%;
+  height: 120px;
+  object-fit: cover;
+  display: block;
+  border-bottom: 1px solid var(--sc-border-hi, #283150);
+  flex: none;
+}
 .bt-chat-head {
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--sc-text-dim, #868c97);
-  padding: 18px 16px 12px;
+  padding: 16px 16px 12px;
   border-bottom: 1px solid var(--sc-border, rgba(255, 255, 255, 0.07));
 }
 .bt-chat-list {
@@ -3685,23 +3694,108 @@ a.cc-link-x {
   color: var(--sc-text-mute, #5a5f6a);
 }
 
-/* LIVE / PAST tabs — the old side panel, now one clean switch */
-.bt-tabs {
+/* LIVE DROPS — the newest real pulls in a horizontal ticker strip */
+.bt-drops {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 14px;
   margin: 0 0 16px;
+  padding: 10px 14px;
+  border: 1px solid var(--sc-border-hi, #283150);
+  border-radius: 14px;
+  background: rgba(6, 10, 7, 0.68);
+  overflow: hidden;
 }
-.bt-tabs button {
-  padding: 8px 16px;
-  border-radius: 999px;
+.bt-drops-label {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #9aff00;
+}
+.bt-drops-track {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-x: auto;
+  scrollbar-width: none; /* the strip scrolls, the bar stays invisible */
+  min-width: 0;
+}
+.bt-drops-track::-webkit-scrollbar { display: none; }
+.bt-drop {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 7px 11px;
+  border: 1px solid var(--sc-border, rgba(255, 255, 255, 0.07));
+  border-radius: 10px;
+  background: rgba(0, 0, 0, 0.4);
+  max-width: 240px;
+}
+.bt-drop img {
+  width: 26px;
+  height: 36px;
+  object-fit: cover;
+  border-radius: 4px;
+  flex: none;
+}
+.bt-drop-info { min-width: 0; }
+.bt-drop-name {
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 130px;
+}
+.bt-drop-ago {
+  font-size: 9.5px;
+  color: var(--sc-text-dim, #868c97);
+  margin-top: 1px;
+}
+.bt-drop-usd {
+  flex: none;
+  font-family: var(--font-tech, var(--font-mono, monospace));
+  font-weight: 900;
   font-size: 12.5px;
+  color: #9aff00;
+}
+
+/* the FILTER BAR — scope group + mode group in one toolbar row */
+.bt-bar {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  margin: 0 0 14px;
+  padding: 8px 10px;
+  border: 1px solid var(--sc-border-hi, #283150);
+  border-radius: 14px;
+  background: rgba(6, 10, 7, 0.55);
+}
+.bt-bar-group {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.bt-bar-group + .bt-bar-group {
+  padding-left: 14px;
+  border-left: 1px solid var(--sc-border, rgba(255, 255, 255, 0.07));
+}
+.bt-bar button {
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-size: 12px;
   font-weight: 700;
   color: var(--sc-text-dim, #868c97);
-  border: 1px solid var(--sc-border-hi, #283150);
-  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid transparent;
+  background: none;
   transition: color 0.15s, background 0.15s, border-color 0.15s;
 }
-.bt-tabs button.is-on {
+.bt-bar button:hover { color: var(--sc-text-hi); }
+.bt-bar button.is-on {
   color: #0a0d05;
   background: #9aff00;
   border-color: #9aff00;
@@ -3710,6 +3804,28 @@ a.cc-link-x {
   margin-left: 7px;
   font-size: 10.5px;
   opacity: 0.75;
+}
+
+/* section head over the list */
+.bt-list-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 2px 12px;
+}
+.bt-list-title {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.bt-list-rt {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #9aff00;
+  animation: btStatusPulse 2s ease-in-out infinite;
 }
 
 /* one battle = one ROW: mode/status + seat circles + pack art + cost + JOIN */
