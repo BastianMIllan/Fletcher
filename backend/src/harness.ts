@@ -17,7 +17,7 @@ import { liveBridge, memBridgeStore, fileBridgeStore } from "./adapters/bridge.l
 import { filePayoutStore } from "./adapters/wallet.live";
 import { crankAcks, relayCctp, memPendingBurns, type AckSource, type CctpRelaySource } from "./treasury/cranks";
 import { route } from "./server";
-import type { Worker } from "./worker";
+import { pickBattleWinner, type Worker } from "./worker";
 import { fetchOpenOffers, OfferWatcher } from "./adapters/offers.live";
 import { ripSaga } from "./orchestrator/rip";
 
@@ -629,6 +629,99 @@ async function main(): Promise<void> {
     delete process.env.ADMIN_TOKEN;
     ok((await route(fakeWorker, "POST", "/admin/redemptions", { token: "test-admin-token" })).status === 401,
       "route: admin routes fail CLOSED when ADMIN_TOKEN is unset");
+  }
+
+  console.log("\nPack battles (winner logic + route guards)");
+  {
+    // --- winner selection: pure, deterministic, tie-break only among the max ---
+    const clear = pickBattleWinner("b_x", [
+      { mint: "M1", insuredUsd: 40 },
+      { mint: "M2", insuredUsd: 1700 },
+      { mint: "M3", insuredUsd: 950 },
+    ]);
+    ok(clear.winnerSeat === 1 && !clear.tieBreak, "battle: highest insured value wins, no tie-break on a clear max");
+
+    const tieA = pickBattleWinner("b_same", [
+      { mint: "MA", insuredUsd: 100 },
+      { mint: "MB", insuredUsd: 100 },
+      { mint: "MC", insuredUsd: 40 },
+    ]);
+    const tieB = pickBattleWinner("b_same", [
+      { mint: "MA", insuredUsd: 100 },
+      { mint: "MB", insuredUsd: 100 },
+      { mint: "MC", insuredUsd: 40 },
+    ]);
+    ok(tieA.winnerSeat === tieB.winnerSeat && !!tieA.tieBreak, "battle: tie-break is deterministic (same battle+mints → same winner)");
+    ok(tieA.winnerSeat !== 2, "battle: tie-break can only pick among the tied max — a lower card never wins");
+    // The tie-break must depend on the battle id (different battle, same cards → possibly different pick,
+    // but ALWAYS still among the tied seats).
+    const tieC = pickBattleWinner("b_other", [
+      { mint: "MA", insuredUsd: 100 },
+      { mint: "MB", insuredUsd: 100 },
+      { mint: "MC", insuredUsd: 40 },
+    ]);
+    ok(tieC.winnerSeat === 0 || tieC.winnerSeat === 1, "battle: tie-break stays among tied seats for any battle id");
+
+    // --- route guards: the signature IS the auth (money joins a pot) ---
+    const { Wallet: BWallet } = await import("ethers");
+    const player = BWallet.createRandom();
+    const calls: string[] = [];
+    const fakeBattleWorker = {
+      createBattle: async (i: { creator: string; seatsTotal: number }) => {
+        calls.push(`create:${i.seatsTotal}`);
+        if (i.seatsTotal > 4) throw new Error("battles are 2 to 4 players");
+        return { id: "b_test1", seatsTotal: i.seatsTotal, status: "open" };
+      },
+      joinBattle: async (i: { battleId: string; wallet: string }) => {
+        calls.push(`join:${i.battleId}:${i.wallet.slice(0, 6)}`);
+        return { seatIdx: 0, depositUsdc: "25275000", machineSlug: "pokemon_25" };
+      },
+      cancelBattle: (i: { wallet: string }) =>
+        i.wallet === player.address ? { ok: true } : { ok: false, error: "only the creator can cancel" },
+      listBattles: () => [{ id: "b_test1", status: "open", seatsClaimed: 1, seatsTotal: 2 }],
+      battleView: async (id: string) => (id === "b_test1" ? { id, status: "open", seats: [] } : null),
+      machineStock: async (slug: string) => ({ regular: slug !== "espider_25", turbo: true }),
+    } as unknown as Worker;
+
+    const ts = Date.now();
+    ok((await route(fakeBattleWorker, "POST", "/battle/create", { creator: player.address, machineSlug: "pokemon_25", seatsTotal: 2 })).status === 401,
+      "battle: unsigned create -> 401");
+    const cSig = await player.signMessage(`FLETCHER: battle-create pokemon_25 x2 ts ${ts}`);
+    const created = await route(fakeBattleWorker, "POST", "/battle/create", { creator: player.address, machineSlug: "pokemon_25", seatsTotal: 2, ts, sig: cSig });
+    ok(created.status === 200 && (created.body as { battle: { id: string } }).battle.id === "b_test1", "battle: signed create -> 200");
+    const cSig7 = await player.signMessage(`FLETCHER: battle-create pokemon_25 x7 ts ${ts}`);
+    ok((await route(fakeBattleWorker, "POST", "/battle/create", { creator: player.address, machineSlug: "pokemon_25", seatsTotal: 7, ts, sig: cSig7 })).status === 409,
+      "battle: seat count outside 2-4 -> 409 from the worker guard");
+
+    const saga = `0x${"ab".repeat(32)}`;
+    ok((await route(fakeBattleWorker, "POST", "/battle/join", { battleId: "b_test1", wallet: player.address, sagaId: saga })).status === 401,
+      "battle: unsigned join -> 401");
+    const attacker = BWallet.createRandom();
+    const forged = await attacker.signMessage(`FLETCHER: battle-join b_test1 saga ${saga} ts ${ts}`);
+    ok((await route(fakeBattleWorker, "POST", "/battle/join", { battleId: "b_test1", wallet: player.address, sagaId: saga, ts, sig: forged })).status === 401,
+      "battle: join signed by a different wallet -> 401");
+    const jSig = await player.signMessage(`FLETCHER: battle-join b_test1 saga ${saga} ts ${ts}`);
+    const joined = await route(fakeBattleWorker, "POST", "/battle/join", { battleId: "b_test1", wallet: player.address, sagaId: saga, ts, sig: jSig });
+    ok(joined.status === 200 && (joined.body as { depositUsdc: string }).depositUsdc === "25275000",
+      "battle: signed join -> 200 with the server-priced deposit");
+
+    const xSig = await attacker.signMessage(`FLETCHER: battle-cancel b_test1 ts ${ts}`);
+    ok((await route(fakeBattleWorker, "POST", "/battle/cancel", { battleId: "b_test1", wallet: attacker.address, ts, sig: xSig })).status === 409,
+      "battle: cancel by a non-creator -> 409");
+
+    ok((await route(fakeBattleWorker, "GET", "/battles", undefined)).status === 200, "battle: GET /battles serves the public lobby");
+    ok((await route(fakeBattleWorker, "GET", "/battle/b_test1", undefined)).status === 200, "battle: GET /battle/:id serves the arena view");
+    ok((await route(fakeBattleWorker, "GET", "/battle/b_nope", undefined)).status === 404, "battle: unknown battle -> 404");
+
+    // TURBO: the stock probe route the creation modal drives its notice from
+    const stockReg = await route(fakeBattleWorker, "GET", "/machine-stock/pokemon_25", undefined);
+    ok(stockReg.status === 200 && (stockReg.body as { regular: boolean }).regular === true,
+      "battle: /machine-stock reports regular stock");
+    const stockTurbo = await route(fakeBattleWorker, "GET", "/machine-stock/espider_25", undefined);
+    ok(stockTurbo.status === 200 && (stockTurbo.body as { regular: boolean; turbo: boolean }).regular === false && (stockTurbo.body as { turbo: boolean }).turbo === true,
+      "battle: /machine-stock reports turbo-only when regular is out");
+    ok((await route(fakeBattleWorker, "GET", "/machine-stock/../../etc", undefined)).status === 400,
+      "battle: /machine-stock rejects a malformed slug");
   }
 
   console.log(`\n${pass} passed, ${fail} failed\n`);

@@ -157,6 +157,87 @@ export type RedemptionRequest = {
   note?: string;
 };
 
+// ---------------------------------------------------------------------------
+// PACK BATTLES — N players each buy the same pack; every pack is ripped; the
+// highest-insured-value card takes ALL the cards.
+// ---------------------------------------------------------------------------
+
+/** One claimed seat. `sagaId` is a rip saga parked as a GIFT (deposit un-swept inside
+ *  Intake) whose mirror recipient is the TREASURY — so mid-battle no player ever holds a
+ *  card ("locked" is custody, not a flag someone could bypass), and an unfilled battle
+ *  refunds cleanly because the money never moved. */
+export type BattleSeat = {
+  wallet: string; // Base address that claimed (and pays for) the seat
+  sagaId: string;
+  claimedAt: number;
+  ripState?: string; // last observed saga state — feeds the arena UI
+  card?: { mint: string; name: string; rarity: string; insuredUsd: number; image?: string; back?: string };
+  tokenId?: string; // the minted mirror, held by the treasury until settle
+  autoSoldUsd?: number; // TURBO: the pull cashed out at CC buyback — this much USDG joined the pot
+  settleTx?: string; // transfer to the winner (settled) or back to this payer (void)
+  refunded?: boolean;
+};
+
+export type Battle = {
+  id: string; // unguessable — doubles as the bearer link for private battles (gift-token pattern)
+  createdAt: number;
+  updatedAt: number; // drives the on-disk merge, same rule as redemptions
+  expiresAt: number; // unfilled past this → every paid seat auto-refunds
+  creator: string;
+  machineSlug: string;
+  priceUsd: number; // CC base price, frozen at creation (server-priced, never client-supplied)
+  depositUsdc: string; // atomic units per seat = base + bridge buffer, frozen
+  feeBps: number; // battle-fee switch, frozen per battle. Always 0 until fee plumbing lands —
+  // charging it needs a fee leg in the FUND_RIP sweep, not just arithmetic here.
+  seatsTotal: number; // 2..4 (4 columns is the arena's UI ceiling, same as the case-battle sites)
+  visibility: "public" | "private";
+  /** TURBO battle: decided at creation when the machine has no regular stock but turbo fills.
+   *  Rips run turbo (a Common cashes out at CC buyback, credited to the TREASURY — battle
+   *  sagas' user.base IS the treasury), and settlement pays the winner the cash pot on top
+   *  of any slabs that still landed. Frozen at creation — joiners see it before paying. */
+  turbo?: boolean;
+  cashPotUsd?: number; // summed auto-sold buybacks — what the winner was paid in USDG
+  cashPayoutTx?: string; // the one idempotent treasury->winner USDG transfer
+  status: "open" | "ripping" | "settling" | "settled" | "void" | "expired" | "cancelled";
+  seats: BattleSeat[]; // claim order; seats.length <= seatsTotal
+  /** Freed unpaid claims. Kept (not deleted) so a deposit that lands AFTER the seat was
+   *  freed is still found parked and refunded — losing track of it would strand real money. */
+  droppedSeats?: { wallet: string; sagaId: string }[];
+  ripCursor: number; // which seat is ripping (strictly sequential — CC caps pending packs per player)
+  rippingAt?: number;
+  probeFailSince?: number; // machine-down retry window during ripping
+  winnerSeat?: number;
+  winnerWallet?: string;
+  tieBreak?: string; // set when the sha256 tie-break decided it — recomputable by anyone
+  resolved?: boolean; // terminal battles: all refunds/returns done, tick can skip
+  note?: string;
+};
+
+/** Highest insured value wins; ties break on sha256(battleId | sorted mints) — the mints were
+ *  fixed by CC's own VRF before anyone (us included) knew the values, so the tie-break is
+ *  deterministic, publicly recomputable, and steerable by nobody. Never a pot split: the
+ *  industry convention is a fair random tie-break, and splitting N cards doesn't divide. */
+export function pickBattleWinner(
+  battleId: string,
+  cards: { mint: string; insuredUsd: number }[]
+): { winnerSeat: number; tieBreak?: string } {
+  if (!cards.length) throw new Error("no cards to judge");
+  const max = Math.max(...cards.map((c) => c.insuredUsd));
+  const tied = cards.map((c, i) => ({ c, i })).filter((x) => x.c.insuredUsd === max);
+  if (tied.length === 1) return { winnerSeat: tied[0]!.i };
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const nodeCrypto = require("node:crypto") as typeof import("node:crypto");
+  const digest = nodeCrypto
+    .createHash("sha256")
+    .update(`${battleId}|${cards.map((c) => c.mint).sort().join(",")}`)
+    .digest();
+  const pick = Number(digest.readBigUInt64BE(0) % BigInt(tied.length));
+  return {
+    winnerSeat: tied[pick]!.i,
+    tieBreak: `${tied.length}-way tie at $${max} → sha256(battle|mints)=0x${digest.toString("hex").slice(0, 16)}… → seat ${tied[pick]!.i}`,
+  };
+}
+
 /** A gift pack: the buyer pays now, a claim-link goes to a friend, the friend claims it (binds
  *  it to their wallet) and opens it whenever — the rip only runs at open time. The card is
  *  undetermined until then. The token is the bearer secret in the link; the saga (sagaId) holds
@@ -1290,6 +1371,628 @@ export class Worker {
     });
     this.log(`📦 REDEMPTION ${id} → ${status}`);
     return { ok: true };
+  }
+
+  // ---------------------------------------------------------------------------
+  // PACK BATTLES — store + lifecycle. Same disk shape as redemptions (updatedAt
+  // merge, atomic tmp/rename). The coordinator (battleTick) is deliberately an
+  // INCREMENTAL state machine: each tick observes saga state and advances one
+  // step, so a crash at any point resumes by re-observing — no long-running loop
+  // holds battle state in memory only.
+  // ---------------------------------------------------------------------------
+  private battles = new Map<string, Battle>();
+  private battlesPath = "";
+  private battleBusy = false; // reentrancy latch, same as giveaway's
+
+  private static readonly BATTLE_FILL_TTL_MS = 24 * 60 * 60 * 1000; // unfilled lobby lifetime
+  private static readonly BATTLE_CLAIM_TTL_MS = 10 * 60 * 1000; // claimed-but-unpaid seat lifetime
+  private static readonly BATTLE_PROBE_FAIL_TTL_MS = 30 * 60 * 1000; // machine-down patience before void
+
+  private loadBattles(): void {
+    if (this.battlesPath) return;
+    this.battlesPath = `${this.cfg.dataDir}/battles.json`;
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const fs = require("node:fs") as typeof import("node:fs");
+      if (fs.existsSync(this.battlesPath)) {
+        const m = JSON.parse(fs.readFileSync(this.battlesPath, "utf8")) as Record<string, Battle>;
+        for (const [k, v] of Object.entries(m)) this.battles.set(k, v);
+      }
+    } catch (e) {
+      this.log(`battles store load failed (continuing empty): ${String(e).slice(0, 100)}`);
+    }
+  }
+
+  private persistBattles(): void {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const fs = require("node:fs") as typeof import("node:fs");
+    try {
+      if (fs.existsSync(this.battlesPath)) {
+        const onDisk = JSON.parse(fs.readFileSync(this.battlesPath, "utf8")) as Record<string, Battle>;
+        for (const [k, v] of Object.entries(onDisk)) {
+          const mine = this.battles.get(k);
+          if (!mine || (v.updatedAt ?? 0) > (mine.updatedAt ?? 0)) this.battles.set(k, v);
+        }
+      }
+    } catch {
+      /* merge-write best effort */
+    }
+    const tmp = `${this.battlesPath}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(Object.fromEntries(this.battles), null, 2));
+    fs.renameSync(tmp, this.battlesPath);
+  }
+
+  private touchBattle(b: Battle): void {
+    b.updatedAt = Date.now();
+    this.persistBattles();
+  }
+
+  /** Live CC price for the battle's machine — same lookup + slug-parse fallback as
+   *  acp-rip/giveaway. Throws rather than guessing when the slug is unpriceable. */
+  private async ccPackPriceUsd(machineSlug: string): Promise<number> {
+    try {
+      const base = process.env.CC_GACHA_URL ?? "https://gacha.collectorcrypt.com";
+      const r = await fetch(`${base}/api/machines`, { headers: { accept: "application/json" } });
+      const rows = ((await r.json()) as { machines?: { code: string; price: number }[] }).machines ?? [];
+      const m = rows.find((x) => String(x.code) === machineSlug);
+      if (m && Number(m.price) > 0) return Number(m.price);
+    } catch {
+      /* fall through to the tier default parsed from the slug */
+    }
+    const n = Number(machineSlug.split("_").pop());
+    if (!(n > 0)) throw new Error(`unknown machine "${machineSlug}" — can't price a battle on it`);
+    return n;
+  }
+
+  private async mirrorOwnerOf(tokenId: string): Promise<string> {
+    const { Contract } = await import("ethers");
+    const mc = new Contract(this.cfg.mirror.address, ["function ownerOf(uint256) view returns (address)"], this.cfg.evm.signer) as unknown as {
+      ownerOf(id: string): Promise<string>;
+    };
+    return mc.ownerOf(tokenId);
+  }
+
+  /** Create a lobby. The price is frozen server-side at creation — the client never
+   *  supplies it (same rule as redemption quotes). */
+  async createBattle(input: { creator: string; machineSlug: string; seatsTotal: number; visibility: "public" | "private" }): Promise<Battle> {
+    this.loadBattles();
+    const creator = String(input.creator);
+    const mine = [...this.battles.values()].filter(
+      (b) => b.creator.toLowerCase() === creator.toLowerCase() && ["open", "ripping", "settling"].includes(b.status)
+    ).length;
+    if (mine >= 3) throw new Error("you already have 3 battles running — finish or cancel one first");
+    const seatsTotal = Math.floor(Number(input.seatsTotal));
+    if (!(seatsTotal >= 2 && seatsTotal <= 4)) throw new Error("battles are 2 to 4 players");
+
+    const priceUsd = await this.ccPackPriceUsd(String(input.machineSlug));
+    const baseUsdc = BigInt(Math.round(priceUsd * 1e6));
+    // + bridge buffer ($0.25 + 0.10%), same formula as acp-rip.ts — battle rips are REAL
+    // rips whose funds cross Across to Solana, unlike the redemption fee which stays home.
+    const depositUsdc = (baseUsdc + 250_000n + baseUsdc / 1000n).toString();
+
+    // TURBO DECISION — frozen at creation, before anyone pays. Regular stock → normal battle
+    // (winner takes the slabs). No regular stock but turbo fills → a TURBO battle (pulls can
+    // cash out; the winner takes the pot in USDG on top of any slab that lands). Neither →
+    // refuse creation instead of collecting money for a battle that could only void.
+    let turbo = false;
+    const probe = this.engines.deps.cc.probeAvailability;
+    if (probe) {
+      const fillable = (t: boolean) => probe(String(input.machineSlug), t).then(() => true).catch(() => false);
+      if (!(await fillable(false))) {
+        if (await fillable(true)) turbo = true;
+        else throw new Error("this machine is empty right now — try another pack or come back after restock");
+      }
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const nodeCrypto = require("node:crypto") as typeof import("node:crypto");
+    const now = Date.now();
+    const b: Battle = {
+      id: `b_${nodeCrypto.randomBytes(18).toString("hex")}`,
+      createdAt: now,
+      updatedAt: now,
+      expiresAt: now + Worker.BATTLE_FILL_TTL_MS,
+      creator,
+      machineSlug: String(input.machineSlug),
+      priceUsd,
+      depositUsdc,
+      feeBps: 0,
+      seatsTotal,
+      visibility: input.visibility === "private" ? "private" : "public",
+      turbo,
+      status: "open",
+      seats: [],
+      ripCursor: 0,
+    };
+    this.battles.set(b.id, b);
+    this.persistBattles();
+    this.log(`⚔️ BATTLE ${b.id} created by ${creator}: ${b.machineSlug} x${seatsTotal} (${b.visibility}${turbo ? " · TURBO" : ""}) · $${priceUsd}/seat`);
+    return b;
+  }
+
+  /** Claim a seat + arm its parked rip. The seat is pushed SYNCHRONOUSLY before any await —
+   *  two concurrent joins interleave at await points, and a late length-check would let a
+   *  5th player into a 4-seat battle. On startRip failure the placeholder is rolled back. */
+  async joinBattle(input: { battleId: string; wallet: string; sagaId: string }): Promise<{ seatIdx: number; depositUsdc: string; machineSlug: string }> {
+    this.loadBattles();
+    const b = this.battles.get(input.battleId);
+    if (!b) throw new Error("unknown battle");
+    if (b.status !== "open") throw new Error(`this battle is ${b.status} — no more seats`);
+    if (Date.now() > b.expiresAt) throw new Error("this battle expired before filling");
+    if (b.seats.length >= b.seatsTotal) throw new Error("battle is full");
+    const wallet = String(input.wallet);
+    if (b.seats.some((s) => s.wallet.toLowerCase() === wallet.toLowerCase())) throw new Error("you already have a seat in this battle");
+    const activeSeats = [...this.battles.values()].filter(
+      (x) => !["settled", "void", "expired", "cancelled"].includes(x.status) && x.seats.some((s) => s.wallet.toLowerCase() === wallet.toLowerCase())
+    ).length;
+    if (activeSeats >= 5) throw new Error("you already have 5 battles in flight — finish one first");
+    const sagaId = String(input.sagaId);
+    if (!/^0x[0-9a-f]{64}$/i.test(sagaId)) throw new Error("bad saga id");
+    if (await this.engines.ripStore.load(sagaId)) throw new Error("saga id already used");
+    // Re-validate after the await above — a concurrent join may have taken the last seat,
+    // and the SAME wallet may have raced a second join past the dup check. (Adversarial
+    // review: the original re-check tested status+count but not the wallet, so one wallet
+    // could occupy two seats by firing two joins concurrently.)
+    if (b.status !== "open" || b.seats.length >= b.seatsTotal) throw new Error("battle filled while you were joining");
+    if (b.seats.some((s) => s.wallet.toLowerCase() === wallet.toLowerCase())) throw new Error("you already have a seat in this battle");
+    const vaultRecipient = process.env.VAULT_ADDRESS;
+    if (!vaultRecipient) throw new Error("battles unavailable: VAULT_ADDRESS not configured");
+
+    const seat: BattleSeat = { wallet, sagaId, claimedAt: Date.now() };
+    b.seats.push(seat); // claim synchronously — rolled back below if the saga won't start
+    try {
+      await this.startRip({
+        id: sagaId,
+        user: { base: this.cfg.treasury as Hex }, // mirror mints to the TREASURY — custody is the card lock
+        machineSlug: b.machineSlug,
+        pricePaidUsdc: b.depositUsdc,
+        gachaCostUsdc: BigInt(Math.round(b.priceUsd * 1e6)).toString(),
+        vaultRecipient,
+        turbo: !!b.turbo, // TURBO battles: a Common cashes out at buyback — into the pot (user.base = treasury)
+        gift: true, // park at awaiting_open until the lobby fills — deposit stays refundable in Intake
+        giftPayer: wallet as Hex, // every refund leg routes to the actual payer, never the treasury
+        via: "battle",
+      });
+    } catch (e) {
+      b.seats.splice(b.seats.indexOf(seat), 1);
+      this.touchBattle(b);
+      throw e;
+    }
+    this.touchBattle(b);
+    this.log(`⚔️ BATTLE ${b.id}: seat ${b.seats.length}/${b.seatsTotal} claimed by ${wallet} (${sagaId.slice(0, 10)}…)`);
+    return { seatIdx: b.seats.length - 1, depositUsdc: b.depositUsdc, machineSlug: b.machineSlug };
+  }
+
+  /** Creator cancels an unfilled lobby. Paid seats are reclaimed by the tick (observe-then-act). */
+  cancelBattle(input: { battleId: string; wallet: string }): { ok: boolean; error?: string } {
+    this.loadBattles();
+    const b = this.battles.get(input.battleId);
+    if (!b) return { ok: false, error: "unknown battle" };
+    if (b.creator.toLowerCase() !== String(input.wallet).toLowerCase()) return { ok: false, error: "only the creator can cancel" };
+    if (b.status !== "open") return { ok: false, error: `battle is ${b.status} — too late to cancel` };
+    b.status = "cancelled";
+    this.touchBattle(b);
+    this.log(`⚔️ BATTLE ${b.id} cancelled by creator`);
+    return { ok: true };
+  }
+
+  /** Public lobby list — open + running battles, newest first, plus a few recent results. */
+  listBattles(): Array<Pick<Battle, "id" | "machineSlug" | "priceUsd" | "seatsTotal" | "status" | "createdAt" | "winnerWallet"> & { seatsClaimed: number; prizeUsd?: number; turbo?: boolean }> {
+    this.loadBattles();
+    const pub = [...this.battles.values()].filter((b) => b.visibility === "public");
+    const live = pub.filter((b) => ["open", "ripping", "settling"].includes(b.status)).sort((a, z) => z.createdAt - a.createdAt);
+    const done = pub.filter((b) => b.status === "settled").sort((a, z) => z.updatedAt - a.updatedAt).slice(0, 12);
+    return [...live, ...done].map((b) => ({
+      id: b.id,
+      machineSlug: b.machineSlug,
+      priceUsd: b.priceUsd,
+      seatsTotal: b.seatsTotal,
+      seatsClaimed: b.seats.length,
+      status: b.status,
+      createdAt: b.createdAt,
+      winnerWallet: b.winnerWallet,
+      turbo: !!b.turbo,
+      // the pot the winner took home — every card's insured value, summed. Only meaningful
+      // once cards landed (settled); undefined while the battle is still open/ripping.
+      prizeUsd:
+        b.status === "settled"
+          ? b.seats.reduce((s, x) => s + (x.card?.insuredUsd ?? 0), 0)
+          : undefined,
+    }));
+  }
+
+  /** Full battle state for the arena. Per-seat paid/ripping status is DERIVED from the saga
+   *  (never stored twice — the saga is the truth), same trick as giftStatusFrom. Knowing a
+   *  private battle's id grants view: the id is the bearer secret, like gift links. */
+  async battleView(id: string): Promise<Record<string, unknown> | null> {
+    this.loadBattles();
+    const b = this.battles.get(id);
+    if (!b) return null;
+    const seats = await Promise.all(
+      b.seats.map(async (s, i) => {
+        const st = await this.ripStatus(s.sagaId);
+        const state = st.found ? String(st.state) : "unknown";
+        return {
+          idx: i,
+          wallet: s.wallet,
+          paid: st.found && state !== "await_deposit",
+          ripState: state,
+          card: s.card,
+          refunded: s.refunded ?? state === "refunded",
+          settled: !!s.settleTx,
+        };
+      })
+    );
+    return {
+      id: b.id,
+      status: b.status,
+      machineSlug: b.machineSlug,
+      priceUsd: b.priceUsd,
+      depositUsdc: b.depositUsdc,
+      seatsTotal: b.seatsTotal,
+      creator: b.creator,
+      visibility: b.visibility,
+      turbo: !!b.turbo,
+      cashPotUsd: b.cashPotUsd,
+      createdAt: b.createdAt,
+      expiresAt: b.expiresAt,
+      rippingAt: b.rippingAt,
+      ripCursor: b.ripCursor,
+      seats,
+      winnerSeat: b.winnerSeat,
+      winnerWallet: b.winnerWallet,
+      tieBreak: b.tieBreak,
+      note: b.note,
+    };
+  }
+
+  /** Machine fillability for the battle-creation modal: can it serve a REGULAR rip, and if
+   *  not, does TURBO fill? Probed via CC's own dry-run and cached 60s per slug (the modal
+   *  polls on every pack selection — never hammer CC). Fails OPEN without a probe (mock env). */
+  private machineStockCache = new Map<string, { at: number; regular: boolean; turbo: boolean }>();
+  async machineStock(slug: string): Promise<{ regular: boolean; turbo: boolean }> {
+    const hit = this.machineStockCache.get(slug);
+    if (hit && Date.now() - hit.at < 60_000) return { regular: hit.regular, turbo: hit.turbo };
+    const probe = this.engines.deps.cc.probeAvailability;
+    let regular = true;
+    let turbo = true;
+    if (probe) {
+      regular = await probe(slug, false).then(() => true).catch(() => false);
+      // turbo is a strict superset of regular fills (it adds the Common cash-out escape
+      // hatch), so only probe it when regular refused.
+      turbo = regular ? true : await probe(slug, true).then(() => true).catch(() => false);
+    }
+    this.machineStockCache.set(slug, { at: Date.now(), regular, turbo });
+    return { regular, turbo };
+  }
+
+  /** The coordinator. Runs on a short interval; the latch makes overlapping ticks a no-op.
+   *  Every action is observe-state-then-act, so each is idempotent across crashes: a REDEEM
+   *  or GIFT_RECLAIM is only dispatched when the saga is OBSERVED parked, and a transfer is
+   *  only sent after an ownerOf check says the card is still ours to move. */
+  async battleTick(): Promise<void> {
+    if (this.battleBusy) return;
+    this.battleBusy = true;
+    try {
+      this.loadBattles();
+      for (const b of this.battles.values()) {
+        if (b.resolved) continue;
+        try {
+          await this.advanceBattle(b);
+        } catch (e) {
+          this.log(`⚔️ battle ${b.id} tick error (will retry): ${String(e).slice(0, 160)}`);
+        }
+      }
+    } finally {
+      this.battleBusy = false;
+    }
+  }
+
+  private async advanceBattle(b: Battle): Promise<void> {
+    const now = Date.now();
+
+    // A freed seat's late deposit can mine in ANY battle state — the claimant's tx confirms
+    // whenever it confirms. Sweep tombstones on EVERY pass, and never resolve a battle while
+    // one is outstanding. (Adversarial review: the original open/terminal-only sweep stranded
+    // a late deposit forever the moment the battle settled — resolved=true skips the battle,
+    // and battle sagas never enter the gifts store, so nothing else could reclaim it.)
+    await this.sweepDroppedSeats(b);
+    if (b.status === "settled") {
+      if (!b.resolved && !(b.droppedSeats ?? []).length) {
+        b.resolved = true;
+        this.touchBattle(b);
+      }
+      return;
+    }
+
+    if (b.status === "open") {
+      if (now > b.expiresAt) {
+        b.status = "expired";
+        b.note = "lobby didn't fill in time — every paid seat is refunded";
+        this.touchBattle(b);
+        return; // the terminal sweep below runs next tick
+      }
+      // Free stale unpaid claims so a squatter can't hold a seat hostage. The claim is kept
+      // as a tombstone: if their deposit lands late, the sweep still finds it parked and refunds.
+      const stale = b.seats.filter((s) => now - s.claimedAt > Worker.BATTLE_CLAIM_TTL_MS);
+      let changed = false;
+      for (const s of stale) {
+        const st = await this.ripStatus(s.sagaId);
+        if (!st.found || String(st.state) === "await_deposit") {
+          b.seats.splice(b.seats.indexOf(s), 1);
+          (b.droppedSeats ??= []).push({ wallet: s.wallet, sagaId: s.sagaId });
+          this.log(`⚔️ BATTLE ${b.id}: freed unpaid seat of ${s.wallet}`);
+          changed = true;
+        }
+      }
+      if (b.seats.length === b.seatsTotal) {
+        const states = await Promise.all(b.seats.map((s) => this.ripStatus(s.sagaId)));
+        // Re-check AFTER the await: a creator cancel can land while we were reading saga
+        // states, and flipping to "ripping" here would silently clobber a cancel the UI
+        // already reported as "refunded". (Adversarial review finding.)
+        if ((b.status as Battle["status"]) !== "open") {
+          if (changed) this.touchBattle(b);
+          return;
+        }
+        if (states.every((st) => st.found && String(st.state) === "awaiting_open")) {
+          b.status = "ripping";
+          b.ripCursor = 0;
+          b.rippingAt = now;
+          this.log(`⚔️ BATTLE ${b.id}: all ${b.seatsTotal} seats paid — ripping begins`);
+          changed = true;
+        }
+      }
+      if (changed) this.touchBattle(b);
+      return;
+    }
+
+    if (b.status === "ripping") {
+      const seat = b.seats[b.ripCursor];
+      if (!seat) {
+        b.status = "settling";
+        this.touchBattle(b);
+        return;
+      }
+      const st = await this.ripStatus(seat.sagaId);
+      if (!st.found) {
+        // We started this saga ourselves — absence means store damage. Void loudly.
+        b.status = "void";
+        b.note = `seat ${b.ripCursor}'s saga ${seat.sagaId.slice(0, 10)}… vanished from the store — void`;
+        this.touchBattle(b);
+        return;
+      }
+      const state = String(st.state);
+      if (seat.ripState !== state) {
+        seat.ripState = state;
+        this.touchBattle(b);
+      }
+      if (state === "awaiting_open") {
+        // Not yet redeemed (or a prior dispatch died before landing — re-observing heals it).
+        // Probe the battle's OWN mode: regular battles need regular stock; TURBO battles
+        // only need turbo to fill.
+        if (this.engines.deps.cc.probeAvailability) {
+          try {
+            await this.engines.deps.cc.probeAvailability(b.machineSlug, !!b.turbo);
+          } catch {
+            b.probeFailSince ??= now;
+            if (now - b.probeFailSince > Worker.BATTLE_PROBE_FAIL_TTL_MS) {
+              b.status = "void";
+              b.note = `machine ${b.machineSlug} went down mid-battle — ripped cards go to their own pullers, everyone else is refunded`;
+              this.log(`⚔️ BATTLE ${b.id}: VOID (machine down > 30min at seat ${b.ripCursor})`);
+            }
+            this.touchBattle(b);
+            return;
+          }
+        }
+        b.probeFailSince = undefined;
+        this.log(`⚔️ BATTLE ${b.id}: ripping seat ${b.ripCursor + 1}/${b.seatsTotal} (${seat.wallet})`);
+        await this.engines.rip.dispatch(seat.sagaId, { type: "REDEEM", recipient: this.cfg.treasury as Hex });
+        this.touchBattle(b);
+        return;
+      }
+      if (st.status === "running") return; // mid-flight (bridge/buy/mint) — wait
+      if (state === "completed") {
+        if (!st.card || !st.mirror) {
+          b.status = "void";
+          b.note = `seat ${b.ripCursor} completed without card/mirror data — manual look needed`;
+          this.touchBattle(b);
+          return;
+        }
+        seat.card = {
+          mint: st.card.mint,
+          name: st.card.name,
+          rarity: String(st.card.rarity ?? "Rare"),
+          insuredUsd: Number(st.card.insuredUsd) || 0,
+          image: st.card.image,
+          back: st.card.back,
+        };
+        seat.tokenId = st.mirror.tokenId;
+        b.ripCursor += 1;
+        if (b.ripCursor >= b.seats.length) b.status = "settling";
+        this.log(`⚔️ BATTLE ${b.id}: seat pulled ${seat.card.name} ($${seat.card.insuredUsd})${b.status === "settling" ? " — all packs ripped, settling" : ""}`);
+        this.touchBattle(b);
+        return;
+      }
+      if (state === "auto_sold" && b.turbo) {
+        // TURBO cash-out: the pull instantly sold back to CC; its buyback was credited to
+        // the TREASURY (battle sagas' user.base IS the treasury), so the money is already
+        // in the pot. The card still competes at its insured value — no mirror to hold.
+        const cashUsd = Number((st.card as { autoSoldUsd?: number } | undefined)?.autoSoldUsd) || 0;
+        if (!st.card || !(cashUsd > 0)) {
+          b.status = "void";
+          b.note = `seat ${b.ripCursor} auto-sold without card/amount data — manual look needed`;
+          this.touchBattle(b);
+          return;
+        }
+        seat.card = {
+          mint: st.card.mint,
+          name: st.card.name,
+          rarity: String(st.card.rarity ?? "Common"),
+          insuredUsd: Number(st.card.insuredUsd) || cashUsd,
+          image: st.card.image,
+          back: st.card.back,
+        };
+        seat.autoSoldUsd = cashUsd;
+        b.ripCursor += 1;
+        if (b.ripCursor >= b.seats.length) b.status = "settling";
+        this.log(`⚔️ BATTLE ${b.id}: seat pulled ${seat.card.name} — TURBO cash-out $${cashUsd} into the pot${b.status === "settling" ? " — all packs ripped, settling" : ""}`);
+        this.touchBattle(b);
+        return;
+      }
+      // refunded (probe-fail auto-refund inside FUND_RIP), manual_review, or anything else
+      // terminal-and-wrong: the battle can't complete fairly. Void it.
+      b.status = "void";
+      b.note = `seat ${b.ripCursor} rip ended ${state}${st.error ? ` (${String(st.error).slice(0, 120)})` : ""} — void: ripped cards to their pullers, the rest refunded`;
+      this.log(`⚔️ BATTLE ${b.id}: VOID (seat ${b.ripCursor} → ${state})`);
+      this.touchBattle(b);
+      return;
+    }
+
+    if (b.status === "settling") {
+      if (b.winnerSeat === undefined) {
+        const cards = b.seats.map((s) => s.card);
+        if (cards.some((c) => !c)) {
+          b.status = "void";
+          b.note = "settling with a missing card — void";
+          this.touchBattle(b);
+          return;
+        }
+        // FAIRNESS GUARD: CC occasionally returns no insured value for a just-won card (the
+        // pool listing may no longer contain it). A $0 card can't win, so settling would hand
+        // the pot to whoever's card HAPPENED to have data — the genuinely best card could
+        // lose to a data gap. Void instead: everyone keeps their own pull. (Review finding.)
+        if (cards.some((c) => !((c as { insuredUsd: number }).insuredUsd > 0))) {
+          b.status = "void";
+          b.note = "a pulled card came back from CC with no insured value — voided for fairness: everyone keeps their own pull";
+          this.log(`⚔️ BATTLE ${b.id}: VOID (zero/missing insured value on a pull — never settle on a data gap)`);
+          this.touchBattle(b);
+          return;
+        }
+        const r = pickBattleWinner(b.id, cards as { mint: string; insuredUsd: number }[]);
+        b.winnerSeat = r.winnerSeat;
+        b.winnerWallet = b.seats[r.winnerSeat]!.wallet;
+        b.tieBreak = r.tieBreak;
+        this.log(`🏆 BATTLE ${b.id}: winner seat ${r.winnerSeat} (${b.winnerWallet})${r.tieBreak ? ` — ${r.tieBreak}` : ""}`);
+        this.touchBattle(b);
+      }
+      const winner = b.winnerWallet!;
+      for (const [i, seat] of b.seats.entries()) {
+        if (seat.settleTx || !seat.tokenId) continue;
+        const owner = (await this.mirrorOwnerOf(seat.tokenId)).toLowerCase();
+        if (owner === winner.toLowerCase()) {
+          seat.settleTx = "(already delivered)"; // crash between transfer and persist — heal
+        } else if (owner === this.cfg.treasury.toLowerCase()) {
+          const r = await this.engines.deps.mirror.transferTo({ tokenId: BigInt(seat.tokenId), to: winner, idemKey: `battle:${b.id}:seat${i}` });
+          seat.settleTx = r.txHash;
+        } else {
+          // Neither ours nor the winner's — something external moved it. Loud + retried, never silent.
+          b.note = `mirror #${seat.tokenId} (seat ${i}) is held by ${owner} — cannot deliver, investigate`;
+          this.log(`🚨 BATTLE ${b.id}: ${b.note}`);
+        }
+        this.touchBattle(b);
+      }
+      // TURBO cash pot: every auto-sold buyback was credited to the treasury during the rips —
+      // pay the winner the whole pot in ONE transfer. The wallet journal keys on the battle id,
+      // so a crash between transfer and persist can never double-pay.
+      const potUsdc = b.seats.reduce((sum, s) => sum + BigInt(Math.round((s.autoSoldUsd ?? 0) * 1e6)), 0n);
+      if (potUsdc > 0n && !b.cashPayoutTx) {
+        const r = await this.engines.deps.wallet.sendUsdc({
+          chain: "base",
+          to: winner as Hex,
+          amount: potUsdc,
+          idemKey: `battle:${b.id}:cashpot`,
+        });
+        b.cashPayoutTx = r.txHash;
+        b.cashPotUsd = Number(potUsdc) / 1e6;
+        this.log(`⚔️ BATTLE ${b.id}: TURBO cash pot $${b.cashPotUsd} paid to ${winner} (${r.txHash})`);
+        this.touchBattle(b);
+      }
+      if (b.seats.every((s) => !s.tokenId || s.settleTx) && (potUsdc === 0n || b.cashPayoutTx)) {
+        b.status = "settled";
+        // Only fully resolved once no freed-seat tombstone is outstanding — a late deposit
+        // must still be findable after settlement (the top-of-tick sweep handles it).
+        b.resolved = !(b.droppedSeats ?? []).length;
+        const total = b.seats.reduce((sum, s) => sum + (s.card?.insuredUsd ?? 0), 0);
+        b.note = undefined;
+        this.log(`🏆 BATTLE ${b.id} SETTLED: ${winner} takes ${b.seats.length} cards ($${total} insured${b.cashPotUsd ? ` · $${b.cashPotUsd} cash pot` : ""})`);
+        this.touchBattle(b);
+      }
+      return;
+    }
+
+    // Terminal-with-cleanup states: void / expired / cancelled.
+    if (b.status === "void" || b.status === "expired" || b.status === "cancelled") {
+      let unresolved = 0;
+      for (const seat of b.seats) {
+        if (seat.settleTx || seat.refunded) continue;
+        // A ripped card in a void battle goes back to ITS OWN puller — nobody takes anyone's cards.
+        if (seat.tokenId) {
+          const owner = (await this.mirrorOwnerOf(seat.tokenId)).toLowerCase();
+          if (owner === seat.wallet.toLowerCase()) {
+            seat.settleTx = "(already returned)";
+          } else if (owner === this.cfg.treasury.toLowerCase()) {
+            const r = await this.engines.deps.mirror.transferTo({ tokenId: BigInt(seat.tokenId), to: seat.wallet, idemKey: `battle:${b.id}:return${seat.sagaId.slice(0, 10)}` });
+            seat.settleTx = r.txHash;
+            this.log(`⚔️ BATTLE ${b.id}: returned ${seat.card?.name ?? "card"} to its puller ${seat.wallet}`);
+          } else {
+            unresolved++;
+          }
+          this.touchBattle(b);
+          continue;
+        }
+        const st = await this.ripStatus(seat.sagaId);
+        const state = st.found ? String(st.state) : "unknown";
+        if (state === "refunded") {
+          seat.refunded = true;
+          this.touchBattle(b);
+        } else if (state === "awaiting_open") {
+          await this.engines.rip.dispatch(seat.sagaId, { type: "GIFT_RECLAIM" });
+          this.log(`⚔️ BATTLE ${b.id}: refunding parked seat of ${seat.wallet}`);
+          unresolved++;
+        } else if (!st.found || state === "await_deposit") {
+          // Never paid — nothing to give back TODAY. But their deposit tx may still mine
+          // later (join → wallet prompt → battle cancelled → tx confirms), so tombstone the
+          // claim: the sweep finds the saga parked then and refunds it. Marking refunded
+          // WITHOUT the tombstone stranded exactly that late deposit. (Adversarial review.)
+          seat.refunded = true;
+          (b.droppedSeats ??= []).push({ wallet: seat.wallet, sagaId: seat.sagaId });
+          this.touchBattle(b);
+        } else if (st.found && st.status === "manual") {
+          unresolved++; // a human owns that saga; the battle stays visible until it resolves
+        } else {
+          unresolved++; // refunding in flight etc. — re-observe next tick
+        }
+      }
+      await this.sweepDroppedSeats(b);
+      if (unresolved === 0 && !(b.droppedSeats ?? []).length) {
+        b.resolved = true;
+        this.touchBattle(b);
+      }
+      return;
+    }
+  }
+
+  /** A freed unpaid claim whose deposit landed late is real money parked in a saga no seat
+   *  references — refund it. Tombstones clear once their saga is refunded or never funded. */
+  private async sweepDroppedSeats(b: Battle): Promise<void> {
+    if (!(b.droppedSeats ?? []).length) return;
+    const keep: { wallet: string; sagaId: string }[] = [];
+    for (const d of b.droppedSeats!) {
+      const st = await this.ripStatus(d.sagaId);
+      const state = st.found ? String(st.state) : "unknown";
+      if (state === "awaiting_open") {
+        await this.engines.rip.dispatch(d.sagaId, { type: "GIFT_RECLAIM" });
+        this.log(`⚔️ BATTLE ${b.id}: late deposit on freed seat (${d.wallet}) — refunding`);
+        keep.push(d); // until observed refunded
+      } else if (state === "refunding" || (st.found && st.status === "running")) {
+        keep.push(d);
+      }
+      // refunded / never-paid / unknown → tombstone clears
+    }
+    if (keep.length !== b.droppedSeats!.length) {
+      b.droppedSeats = keep;
+      this.touchBattle(b);
+    }
   }
 
   // ---------------------------------------------------------------------------
