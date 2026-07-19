@@ -354,23 +354,9 @@ export type BattleLobbyRow = {
 };
 
 // ---- community battle chat ----
-export type ChatMsg = { wallet: string; text: string; at: number };
-/** Byte-match with server.ts /chat-auth. Sign once → 24h token → no more wallet popups. */
-export const chatAuthMessage = (ts: number) => `FLETCHER: chat ts ${ts}`;
-
-export async function postChatAuth(workerUrl: string, wallet: string, ts: number, sig: string): Promise<string | null> {
-  try {
-    const r = await fetch(`${workerUrl}/chat-auth`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ wallet, ts, sig }),
-    });
-    if (!r.ok) return null;
-    return ((await r.json()) as { token?: string }).token ?? null;
-  } catch {
-    return null;
-  }
-}
+// No signature by product decision: the connected wallet's claim is the identity. X-linked
+// wallets post under their @handle (the worker resolves it server-side).
+export type ChatMsg = { wallet: string; handle?: string; text: string; at: number };
 
 export async function fetchChat(workerUrl: string): Promise<ChatMsg[]> {
   try {
@@ -384,14 +370,14 @@ export async function fetchChat(workerUrl: string): Promise<ChatMsg[]> {
 
 export async function postChat(
   workerUrl: string,
-  token: string,
+  wallet: string,
   text: string
 ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
   try {
     const r = await fetch(`${workerUrl}/battle-chat`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ token, text }),
+      body: JSON.stringify({ wallet, text }),
     });
     if (r.ok) return { ok: true };
     const d = (await r.json().catch(() => ({}))) as { error?: string };

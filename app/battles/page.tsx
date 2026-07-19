@@ -9,6 +9,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useSignMessage } from "wagmi";
 import { useScalpers } from "@/components/providers";
+import HubParticles from "@/components/HubParticles";
 import { MACHINES, packArt, usd } from "@/lib/engine";
 import {
   ripLiveConfig,
@@ -16,10 +17,8 @@ import {
   fetchMachineStock,
   postBattleCreate,
   battleCreateMessage,
-  chatAuthMessage,
   fetchChat,
   postChat,
-  postChatAuth,
   type BattleLobbyRow,
   type ChatMsg,
 } from "@/lib/rip-live";
@@ -142,6 +141,9 @@ export default function BattlesPage() {
 
   return (
     <div className="bt-hub">
+      {/* floating green orbs over the city, behind everything interactive */}
+      <HubParticles />
+
       {/* LIVE DROPS — full-bleed ticker, edge to edge, right under the nav */}
       <LiveDrops />
 
@@ -150,13 +152,10 @@ export default function BattlesPage() {
         <ChatRail />
 
       <div className="bt-lobby-main">
-        <div className="sc-container" style={{ paddingTop: 28, paddingBottom: 60, maxWidth: 980 }}>
+        {/* full-width column: from the chat rail's edge to the right side of the screen */}
+        <div style={{ padding: "28px 28px 60px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 6, flexWrap: "wrap" }}>
             <h2 style={{ margin: 0 }}>Battles</h2>
-            <span style={{ flex: 1 }} />
-            <button className="sc-btn-primary" style={{ padding: "9px 18px" }} disabled={!walletConnected} onClick={() => setShowCreate(true)}>
-              Create battle
-            </button>
           </div>
           <p className="dim" style={{ fontSize: 13.5, lineHeight: 1.6, margin: "0 0 20px" }}>
             Everyone rips the same pack — the highest-value card takes them all. Real graded slabs, decided by
@@ -168,6 +167,48 @@ export default function BattlesPage() {
               Connect your wallet to create or join a battle. Anyone can watch.
             </div>
           )}
+
+          {/* QUICK BATTLE — preset launchers straight into the create modal */}
+          <div className="bt-quick-head">
+            <span className="bt-quick-kicker">Quick battle</span>
+            <button className="sc-btn-primary" style={{ padding: "8px 16px", fontSize: 12.5 }} disabled={!walletConnected} onClick={() => setShowCreate(true)}>
+              + Create battle
+            </button>
+          </div>
+          <div className="bt-quick-grid">
+            {(
+              [
+                { label: "1V1", sub: "Head-to-head", n: 2, packs: 2 },
+                { label: "3-WAY", sub: "Triple stake", n: 3, packs: 3 },
+                { label: "4-WAY", sub: "Full table", n: 4, packs: 4 },
+                { label: "GRAIL", sub: "High stakes", n: 2, packs: 1, slug: "pokemon_1000" },
+              ] as { label: string; sub: string; n: 2 | 3 | 4; packs: number; slug?: string }[]
+            ).map((q) => (
+              <button
+                key={q.label}
+                className="bt-quick-card"
+                onClick={() => {
+                  setSeats(q.n);
+                  if (q.slug) setSlug(q.slug);
+                  setShowCreate(true);
+                }}
+              >
+                <span className="bt-quick-icons">
+                  {Array.from({ length: q.packs }).map((_, i) => (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      key={i}
+                      src={q.slug ? packArt(q.slug).front : "/pack-starter-front.png"}
+                      alt=""
+                      style={{ transform: `rotate(${(i - (q.packs - 1) / 2) * 14}deg)` }}
+                    />
+                  ))}
+                </span>
+                <span className="bt-quick-title">{q.label}</span>
+                <span className="bt-quick-sub">{q.sub}</span>
+              </button>
+            ))}
+          </div>
 
           {/* the filter bar: scope group (all / ready to join / recent) + mode group */}
           <div className="bt-bar">
@@ -338,21 +379,36 @@ function LiveDrops() {
     };
   }, []);
   if (drops.length === 0) return null;
+  const ten = drops.slice(0, 10);
+  // PERFECT LOOP: each half must be WIDER than any screen or -50% leaves a gap — repeat
+  // the set until a half carries at least 24 chips (~5500px), always a whole number of
+  // sets so the seam lands chip-on-chip.
+  const seq = Array.from({ length: Math.max(1, Math.ceil(24 / ten.length)) }).flatMap(() => ten);
+  const half = (suffix: string) => (
+    <div className="bt-drops-half" key={suffix}>
+      {seq.map((d, i) => (
+        <div key={`${suffix}-${d.at}-${i}`} className="bt-drop">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {d.image && <img src={d.image} alt="" />}
+          <div className="bt-drop-info">
+            <div className="bt-drop-name">{d.name}</div>
+            <div className="bt-drop-ago">{ago(d.at)}</div>
+          </div>
+          <span className="bt-drop-usd">${Math.round(d.valueUsd)}</span>
+        </div>
+      ))}
+    </div>
+  );
   return (
     <div className="bt-drops">
       <span className="bt-drops-label">● Live drops</span>
+      {/* CAROUSEL: the track is the last 10 pulls duplicated once, sliding forever —
+          a seamless marquee (pause on hover to read/click) */}
       <div className="bt-drops-track">
-        {drops.map((d, i) => (
-          <div key={`${d.at}-${i}`} className="bt-drop">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            {d.image && <img src={d.image} alt="" />}
-            <div className="bt-drop-info">
-              <div className="bt-drop-name">{d.name}</div>
-              <div className="bt-drop-ago">{ago(d.at)}</div>
-            </div>
-            <span className="bt-drop-usd">${Math.round(d.valueUsd)}</span>
-          </div>
-        ))}
+        <div className="bt-drops-marquee">
+          {half("a")}
+          {half("b")}
+        </div>
       </div>
     </div>
   );
@@ -413,18 +469,23 @@ function BattleRow({ r }: { r: BattleLobbyRow }) {
   );
 }
 
-/** The community chat rail. Reading is public; posting signs ONCE (24h token) then chats
- *  freely — no wallet popup per message. */
+type PullEvt = { who?: string; name: string; image?: string; valueUsd: number; packUsd?: number; at: number };
+
+/** The community chat rail — a real FEED: wallet-gated messages interleaved with the
+ *  app's live PACK PULLS (special cards, sorted into the stream by time). Reading is
+ *  public; posting needs only a CONNECTED wallet (no signature, by product decision) —
+ *  X-linked wallets show as their @handle. */
 function ChatRail() {
   const { user, walletConnected } = useScalpers();
-  const { signMessageAsync } = useSignMessage();
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
+  const [pulls, setPulls] = useState<PullEvt[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true); // pinned to the bottom unless the user scrolled up
 
+  // polling is the FALLBACK — the WebSocket below delivers messages instantly
   useEffect(() => {
     const cfg = ripLiveConfig();
     if (!cfg) return;
@@ -434,17 +495,103 @@ function ChatRail() {
       if (!dead) setMsgs(m);
     };
     void loadMsgs();
-    const t = setInterval(() => void loadMsgs(), 4000);
+    const t = setInterval(() => void loadMsgs(), 10000);
     return () => {
       dead = true;
       clearInterval(t);
     };
   }, []);
 
+  // live PULLS into the feed — the whole app's rips (WS pushes them instantly; this poll
+  // backfills history + covers reconnect gaps)
+  useEffect(() => {
+    const cfg = ripLiveConfig();
+    if (!cfg) return;
+    let dead = false;
+    const loadPulls = async () => {
+      try {
+        const r = await fetch(`${cfg.workerUrl}/recent-openings`, { cache: "no-store" });
+        const d = (await r.json()) as { openings?: PullEvt[] };
+        if (!dead) setPulls((d.openings ?? []).filter((x) => x.name && x.valueUsd > 0).slice(0, 12));
+      } catch {
+        /* keep the last set */
+      }
+    };
+    void loadPulls();
+    const t = setInterval(() => void loadPulls(), 30000);
+    return () => {
+      dead = true;
+      clearInterval(t);
+    };
+  }, []);
+
+  // REALTIME: one WebSocket to the worker's /ws feed — chat + pulls land the instant they
+  // happen. Reconnects with backoff, gives up after a few tries (polling still covers us —
+  // e.g. the local demo worker has no WS at all).
+  useEffect(() => {
+    const cfg = ripLiveConfig();
+    if (!cfg) return;
+    let ws: WebSocket | null = null;
+    let dead = false;
+    let attempts = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const connect = () => {
+      if (dead || attempts > 5) return;
+      attempts += 1;
+      try {
+        ws = new WebSocket(`${cfg.workerUrl.replace(/^http/, "ws")}/ws`);
+      } catch {
+        return;
+      }
+      ws.onopen = () => {
+        attempts = 0;
+      };
+      ws.onmessage = (ev) => {
+        try {
+          const d = JSON.parse(String(ev.data)) as { type?: string; msg?: ChatMsg; pull?: PullEvt };
+          if (d.type === "chat" && d.msg) {
+            const m = d.msg;
+            setMsgs((cur) => (cur.some((x) => x.at === m.at && x.wallet === m.wallet && x.text === m.text) ? cur : [...cur, m].slice(-150)));
+          }
+          if (d.type === "pull" && d.pull?.name) {
+            const p = d.pull;
+            setPulls((cur) => (cur.some((x) => x.at === p.at && x.name === p.name) ? cur : [p, ...cur].slice(0, 12)));
+          }
+        } catch {
+          /* not our frame */
+        }
+      };
+      ws.onclose = () => {
+        if (!dead) timer = setTimeout(connect, Math.min(15000, 1000 * 2 ** attempts));
+      };
+      ws.onerror = () => {};
+    };
+    connect();
+    return () => {
+      dead = true;
+      if (timer) clearTimeout(timer);
+      try {
+        ws?.close();
+      } catch {
+        /* already gone */
+      }
+    };
+  }, []);
+
+  // ONE stream, time-ordered: plain messages + pack-pull cards
+  const feed = useMemo(() => {
+    const items: ({ kind: "msg"; at: number; m: ChatMsg } | { kind: "pull"; at: number; p: PullEvt })[] = [
+      ...msgs.map((m) => ({ kind: "msg" as const, at: m.at, m })),
+      ...pulls.map((p) => ({ kind: "pull" as const, at: p.at, p })),
+    ];
+    items.sort((a, b) => a.at - b.at);
+    return items.slice(-80);
+  }, [msgs, pulls]);
+
   useEffect(() => {
     const el = listRef.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [msgs]);
+  }, [feed]);
 
   const send = useCallback(async () => {
     const cfg = ripLiveConfig();
@@ -453,21 +600,8 @@ function ChatRail() {
     setBusy(true);
     setErr(null);
     try {
-      const auth = async () => {
-        const ts = Date.now();
-        const sig = await signMessageAsync({ message: chatAuthMessage(ts) });
-        const tok = await postChatAuth(cfg.workerUrl, user.address as string, ts, sig);
-        if (!tok) throw new Error("chat sign-in failed — try again");
-        sessionStorage.setItem("bt-chat-token", tok);
-        return tok;
-      };
-      let token = sessionStorage.getItem("bt-chat-token") ?? "";
-      if (!token) token = await auth();
-      let r = await postChat(cfg.workerUrl, token, t);
-      if (!r.ok && r.status === 401) {
-        token = await auth(); // token died (redeploy / expiry) — one silent re-sign
-        r = await postChat(cfg.workerUrl, token, t);
-      }
+      // connected wallet = identity (no signature, by product decision)
+      const r = await postChat(cfg.workerUrl, user.address, t);
       if (!r.ok) throw new Error(r.error);
       setText("");
       stick.current = true;
@@ -477,7 +611,7 @@ function ChatRail() {
     } finally {
       setBusy(false);
     }
-  }, [text, user.address, signMessageAsync]);
+  }, [text, user.address]);
 
   return (
     <aside className="bt-chat">
@@ -492,15 +626,36 @@ function ChatRail() {
           if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
         }}
       >
-        {msgs.length === 0 && <div className="dim" style={{ fontSize: 12, padding: "10px 2px" }}>Nothing yet — say gm.</div>}
-        {msgs.map((m, i) => (
-          <div key={`${m.at}-${i}`} className="bt-chat-msg">
-            <span className="bt-chat-who" style={{ color: `hsl(${walletHue(m.wallet)}, 80%, 66%)` }}>
-              {short(m.wallet)}
-            </span>
-            <span className="bt-chat-text">{m.text}</span>
-          </div>
-        ))}
+        {feed.length === 0 && <div className="dim" style={{ fontSize: 12, padding: "10px 2px" }}>Nothing yet — say gm.</div>}
+        {feed.map((item, i) =>
+          item.kind === "msg" ? (
+            <div key={`m-${item.at}-${i}`} className="bt-chat-msg">
+              <span className="bt-chat-who" style={{ color: `hsl(${walletHue(item.m.wallet)}, 80%, 66%)` }}>
+                {item.m.handle ? `@${item.m.handle}` : short(item.m.wallet)}
+              </span>
+              <span className="bt-chat-text">{item.m.text}</span>
+            </div>
+          ) : (
+            <div key={`p-${item.at}-${i}`} className="bt-chat-pull">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {item.p.image && <img src={item.p.image} alt="" />}
+              <div className="bt-chat-pull-body">
+                <div className="bt-chat-pull-kicker">◆ Pack pull</div>
+                <div className="bt-chat-pull-line">
+                  <b>{short(item.p.who)}</b> pulled {item.p.name}
+                </div>
+                <div className="bt-chat-pull-val">
+                  ${Math.round(item.p.valueUsd)}
+                  {item.p.packUsd ? (
+                    <span>
+                      {(item.p.valueUsd / item.p.packUsd).toFixed(1)}x · ${Math.round(item.p.packUsd)} pack
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          )
+        )}
       </div>
       {err && <div className="bt-chat-err">{err}</div>}
       <div className="bt-chat-input">

@@ -312,6 +312,16 @@ export default function BattleArenaPage() {
   );
   const art = packArt(battle?.machineSlug ?? "pokemon_1000");
 
+  // REPLAY a finished battle: rewind the reveal queue and let the whole theater play again
+  // from the real recorded data — packs back on the mat, each cinematic in order, winner.
+  const replay = useCallback(() => {
+    if (revealTimer.current) clearTimeout(revealTimer.current);
+    skipCinematics.current = false;
+    startedFor.current = -1;
+    setActiveReveal(null);
+    setRevealedUpTo(0);
+  }, []);
+
   const join = useCallback(async () => {
     if (!battle) return;
     setErr(null);
@@ -561,23 +571,50 @@ export default function BattleArenaPage() {
           {crowned && !activeReveal && (
             <div className="bt-win">
               <div className="bt-win-inner">
-                <div className="bt-win-title">WINNER</div>
-                {battle.winnerSeat !== undefined && battle.seats[battle.winnerSeat]?.card?.image && (
-                  <div className="bt-win-cardwrap">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img className="bt-win-card" src={cardImg(battle.seats[battle.winnerSeat]!.card!.image)} alt="" />
-                    <div className="bt-win-cardname">
-                      {battle.seats[battle.winnerSeat]!.card!.name}
-                      <span className="bt-win-cardval"> ${money(battle.seats[battle.winnerSeat]!.card!.insuredUsd)}</span>
+                <div className="bt-win-cols">
+                  {/* HERO: WINNER over the winning card, big, with its value */}
+                  <div className="bt-win-hero">
+                    <div className="bt-win-title">
+                      {user.address && battle.winnerWallet?.toLowerCase() === user.address.toLowerCase() ? "YOU WON" : "WINNER"}
+                    </div>
+                    {battle.winnerSeat !== undefined && battle.seats[battle.winnerSeat]?.card?.image && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img className="bt-win-card" src={cardImg(battle.seats[battle.winnerSeat]!.card!.image)} alt="" />
+                    )}
+                    <div className="bt-win-heroval">
+                      ${money(battle.seats[battle.winnerSeat ?? 0]?.card?.insuredUsd ?? 0)}
                     </div>
                   </div>
-                )}
-                <div className="bt-win-wallet">{short(battle.winnerWallet)}</div>
-                <div className="bt-win-pot">
-                  takes all {battle.seats.length} cards ·{" "}
-                  <strong>${money(battle.seats.reduce((s, x) => s + (x.card?.insuredUsd ?? 0), 0))}</strong> insured
+
+                  {/* THE HAUL as a priced list + the total */}
+                  <div className="bt-win-side">
+                    <div className="bt-win-wallet">{short(battle.winnerWallet)}</div>
+                    <div className="bt-win-takes">takes all {battle.seats.length} slabs</div>
+                    <div className="bt-win-list">
+                      {battle.seats
+                        .filter((s) => s.card)
+                        .map((s, i) => (
+                          <div key={i} className="bt-win-lrow">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={cardImg(s.card!.image)} alt="" />
+                            <div className="bt-win-lname">{s.card!.name}</div>
+                            <div className="bt-win-lval">${money(s.card!.insuredUsd)}</div>
+                          </div>
+                        ))}
+                    </div>
+                    <div className="bt-win-total">
+                      <span>Total won</span>
+                      <b>
+                        ${money(battle.seats.reduce((s, x) => s + (x.card?.insuredUsd ?? 0), 0))}
+                        {battle.cashPotUsd ? <em>+ ${money(battle.cashPotUsd)} cash in USDG</em> : null}
+                      </b>
+                    </div>
+                    <button className="sc-btn bt-win-replay" onClick={replay}>
+                      ↻ Watch replay
+                    </button>
+                    {battle.tieBreak && <div className="dim" style={{ fontSize: 10.5, marginTop: 8 }}>{battle.tieBreak}</div>}
+                  </div>
                 </div>
-                {battle.tieBreak && <div className="dim" style={{ fontSize: 11, marginTop: 8 }}>{battle.tieBreak}</div>}
               </div>
             </div>
           )}
