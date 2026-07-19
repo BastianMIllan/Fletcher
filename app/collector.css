@@ -3677,6 +3677,53 @@ a.cc-link-x {
 .bt-chat-text {
   color: #d6dae2;
 }
+/* a PACK PULL landing in the chat stream — the app's rips, live, as highlight cards */
+.bt-chat-pull {
+  display: flex;
+  gap: 10px;
+  padding: 9px 11px;
+  border: 1px solid rgba(154, 255, 0, 0.4);
+  border-radius: 10px;
+  background: rgba(154, 255, 0, 0.06);
+}
+.bt-chat-pull img {
+  width: 30px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 4px;
+  flex: none;
+}
+.bt-chat-pull-body { min-width: 0; }
+.bt-chat-pull-kicker {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #9aff00;
+}
+.bt-chat-pull-line {
+  font-size: 11.5px;
+  line-height: 1.4;
+  margin-top: 2px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.bt-chat-pull-val {
+  font-family: var(--font-tech, var(--font-mono, monospace));
+  font-weight: 900;
+  font-size: 13.5px;
+  color: #9aff00;
+  margin-top: 3px;
+}
+.bt-chat-pull-val span {
+  font-family: var(--font-mono, monospace);
+  font-weight: 700;
+  font-size: 10px;
+  color: var(--sc-text-dim, #868c97);
+  margin-left: 7px;
+}
 .bt-chat-err {
   padding: 6px 14px;
   font-size: 11.5px;
@@ -3726,14 +3773,28 @@ a.cc-link-x {
   color: #9aff00;
 }
 .bt-drops-track {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden; /* the marquee slides underneath */
+}
+/* CAROUSEL: two identical halves slide left forever; -50% lands exactly on the seam */
+.bt-drops-marquee {
+  display: flex;
+  width: max-content;
+  animation: btMarquee 40s linear infinite;
+}
+.bt-drops:hover .bt-drops-marquee {
+  animation-play-state: paused; /* stop to read */
+}
+.bt-drops-half {
   display: flex;
   align-items: center;
   gap: 10px;
-  overflow-x: auto;
-  scrollbar-width: none; /* the strip scrolls, the bar stays invisible */
-  min-width: 0;
+  padding-right: 10px; /* keeps the gap consistent across the loop seam */
 }
-.bt-drops-track::-webkit-scrollbar { display: none; }
+@keyframes btMarquee {
+  to { transform: translateX(-50%); }
+}
 .bt-drop {
   flex: none;
   display: flex;
@@ -4058,21 +4119,19 @@ a.cc-link-x {
   color: var(--sc-text-dim, #868c97);
   margin-top: 3px;
 }
+/* the pack floats free — no box around it */
 .bt-row-art {
   flex: none;
   width: 150px;
   height: 92px;
-  border-radius: 10px;
-  border: 1px solid var(--sc-border, rgba(255, 255, 255, 0.07));
-  background: rgba(0, 0, 0, 0.45);
   display: grid;
   place-items: center;
 }
 .bt-row-art img {
-  max-height: 78%;
-  max-width: 40%;
+  max-height: 100%;
+  max-width: 44%;
   object-fit: contain;
-  filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.5));
+  filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.6));
 }
 .bt-row-right {
   flex: none;

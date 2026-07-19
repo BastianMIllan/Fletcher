@@ -381,21 +381,32 @@ function LiveDrops() {
     };
   }, []);
   if (drops.length === 0) return null;
+  const ten = drops.slice(0, 10);
+  const half = (suffix: string) => (
+    <div className="bt-drops-half" key={suffix}>
+      {ten.map((d, i) => (
+        <div key={`${suffix}-${d.at}-${i}`} className="bt-drop">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {d.image && <img src={d.image} alt="" />}
+          <div className="bt-drop-info">
+            <div className="bt-drop-name">{d.name}</div>
+            <div className="bt-drop-ago">{ago(d.at)}</div>
+          </div>
+          <span className="bt-drop-usd">${Math.round(d.valueUsd)}</span>
+        </div>
+      ))}
+    </div>
+  );
   return (
     <div className="bt-drops">
       <span className="bt-drops-label">● Live drops</span>
+      {/* CAROUSEL: the track is the last 10 pulls duplicated once, sliding forever —
+          a seamless marquee (pause on hover to read/click) */}
       <div className="bt-drops-track">
-        {drops.map((d, i) => (
-          <div key={`${d.at}-${i}`} className="bt-drop">
-            {/* eslint-disable-next-line @next/next/no-img-element */}
-            {d.image && <img src={d.image} alt="" />}
-            <div className="bt-drop-info">
-              <div className="bt-drop-name">{d.name}</div>
-              <div className="bt-drop-ago">{ago(d.at)}</div>
-            </div>
-            <span className="bt-drop-usd">${Math.round(d.valueUsd)}</span>
-          </div>
-        ))}
+        <div className="bt-drops-marquee">
+          {half("a")}
+          {half("b")}
+        </div>
       </div>
     </div>
   );
@@ -456,12 +467,16 @@ function BattleRow({ r }: { r: BattleLobbyRow }) {
   );
 }
 
-/** The community chat rail. Reading is public; posting signs ONCE (24h token) then chats
- *  freely — no wallet popup per message. */
+type PullEvt = { who?: string; name: string; image?: string; valueUsd: number; packUsd?: number; at: number };
+
+/** The community chat rail — a real FEED: wallet-gated messages interleaved with the
+ *  app's live PACK PULLS (special cards, sorted into the stream by time). Reading is
+ *  public; posting signs ONCE (24h token) then chats freely — no popup per message. */
 function ChatRail() {
   const { user, walletConnected } = useScalpers();
   const { signMessageAsync } = useSignMessage();
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
+  const [pulls, setPulls] = useState<PullEvt[]>([]);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -484,10 +499,42 @@ function ChatRail() {
     };
   }, []);
 
+  // live PULLS into the feed — the whole app's rips, polled and merged by timestamp
+  useEffect(() => {
+    const cfg = ripLiveConfig();
+    if (!cfg) return;
+    let dead = false;
+    const loadPulls = async () => {
+      try {
+        const r = await fetch(`${cfg.workerUrl}/recent-openings`, { cache: "no-store" });
+        const d = (await r.json()) as { openings?: PullEvt[] };
+        if (!dead) setPulls((d.openings ?? []).filter((x) => x.name && x.valueUsd > 0).slice(0, 12));
+      } catch {
+        /* keep the last set */
+      }
+    };
+    void loadPulls();
+    const t = setInterval(() => void loadPulls(), 15000);
+    return () => {
+      dead = true;
+      clearInterval(t);
+    };
+  }, []);
+
+  // ONE stream, time-ordered: plain messages + pack-pull cards
+  const feed = useMemo(() => {
+    const items: ({ kind: "msg"; at: number; m: ChatMsg } | { kind: "pull"; at: number; p: PullEvt })[] = [
+      ...msgs.map((m) => ({ kind: "msg" as const, at: m.at, m })),
+      ...pulls.map((p) => ({ kind: "pull" as const, at: p.at, p })),
+    ];
+    items.sort((a, b) => a.at - b.at);
+    return items.slice(-80);
+  }, [msgs, pulls]);
+
   useEffect(() => {
     const el = listRef.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
-  }, [msgs]);
+  }, [feed]);
 
   const send = useCallback(async () => {
     const cfg = ripLiveConfig();
@@ -535,15 +582,36 @@ function ChatRail() {
           if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
         }}
       >
-        {msgs.length === 0 && <div className="dim" style={{ fontSize: 12, padding: "10px 2px" }}>Nothing yet — say gm.</div>}
-        {msgs.map((m, i) => (
-          <div key={`${m.at}-${i}`} className="bt-chat-msg">
-            <span className="bt-chat-who" style={{ color: `hsl(${walletHue(m.wallet)}, 80%, 66%)` }}>
-              {short(m.wallet)}
-            </span>
-            <span className="bt-chat-text">{m.text}</span>
-          </div>
-        ))}
+        {feed.length === 0 && <div className="dim" style={{ fontSize: 12, padding: "10px 2px" }}>Nothing yet — say gm.</div>}
+        {feed.map((item, i) =>
+          item.kind === "msg" ? (
+            <div key={`m-${item.at}-${i}`} className="bt-chat-msg">
+              <span className="bt-chat-who" style={{ color: `hsl(${walletHue(item.m.wallet)}, 80%, 66%)` }}>
+                {short(item.m.wallet)}
+              </span>
+              <span className="bt-chat-text">{item.m.text}</span>
+            </div>
+          ) : (
+            <div key={`p-${item.at}-${i}`} className="bt-chat-pull">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              {item.p.image && <img src={item.p.image} alt="" />}
+              <div className="bt-chat-pull-body">
+                <div className="bt-chat-pull-kicker">◆ Pack pull</div>
+                <div className="bt-chat-pull-line">
+                  <b>{short(item.p.who)}</b> pulled {item.p.name}
+                </div>
+                <div className="bt-chat-pull-val">
+                  ${Math.round(item.p.valueUsd)}
+                  {item.p.packUsd ? (
+                    <span>
+                      {(item.p.valueUsd / item.p.packUsd).toFixed(1)}x · ${Math.round(item.p.packUsd)} pack
+                    </span>
+                  ) : null}
+                </div>
+              </div>
+            </div>
+          )
+        )}
       </div>
       {err && <div className="bt-chat-err">{err}</div>}
       <div className="bt-chat-input">
