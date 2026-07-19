@@ -2338,11 +2338,38 @@ export class Worker {
       this.cfg.evm.signer
     ) as unknown as { nextId(): Promise<bigint>; ownerOf(id: number): Promise<string>; solanaMint(id: number): Promise<string> };
     const next = Number(await mc.nextId());
+    // Rip history is the RICH source for a mirror's card — every mint lands in some rip
+    // saga with full name/value/art, WHATEVER wallet that saga ran under (battle rips run
+    // under the TREASURY, so a battle-won mirror is in no player's own history). Index all
+    // records by tokenId, newest wins; the Solana metadata path stays as the fallback for
+    // mirrors this worker truly never minted — it can miss and used to yield "$0 Graded
+    // Card" placeholders for transferred battle winnings.
+    const cardByTokenId = new Map<string, { card: CardRef; at: number }>();
+    for (const i of this.engines.ripStore.list?.() ?? []) {
+      const tid = i.ctx.mirror?.tokenId?.toString();
+      const card = sanitizeCard(i.ctx.card);
+      if (!tid || !card) continue;
+      const at = i.ctx.startedAt ?? 0;
+      const prev = cardByTokenId.get(tid);
+      if (!prev || at >= prev.at) cardByTokenId.set(tid, { card, at });
+    }
     const out: Array<Exclude<RipStatus, { found: false }>> = [];
     for (let id = 1; id < Math.min(next, 500); id++) {
       try {
         const owner = await mc.ownerOf(id);
         if (owner.toLowerCase() !== base.toLowerCase()) continue;
+        const known = cardByTokenId.get(String(id));
+        if (known) {
+          out.push({
+            found: true,
+            id: `mirror-${id}`,
+            state: "completed",
+            status: "done",
+            card: known.card,
+            mirror: { tokenId: String(id), txHash: "" as Hex },
+          });
+          continue; // full data from the mint record — no Solana round-trip needed
+        }
         const b32 = await mc.solanaMint(id);
         const mint = bs58.encode(Buffer.from(b32.slice(2), "hex"));
         const sol = await this.solanaNftMeta(mint);
