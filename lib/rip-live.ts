@@ -81,7 +81,20 @@ export type RipStatus = {
   machineSlug?: string;
   at?: number; // epoch ms the rip started
   paidUsd?: number; // what the user paid for this rip, in USD
-  card?: { mint: string; name: string; rarity: string; insuredUsd: number; image?: string; back?: string; autoSoldUsd?: number };
+  card?: {
+    mint: string;
+    name: string;
+    rarity: string;
+    insuredUsd: number;
+    image?: string;
+    back?: string;
+    autoSoldUsd?: number;
+    // explicit grading from the asset's metadata attrs — the on-chain name is capped at
+    // 32 bytes and often truncates the grade away, so NEVER rely on parsing `name`
+    gradeCompany?: string;
+    grade?: string;
+    gradeNum?: string;
+  };
   mirror?: { tokenId: string; txHash: string };
   /** The user no longer owns this mirror ON-CHAIN (sold/transferred) — inventory drops it. */
   mirrorGone?: boolean;
@@ -439,7 +452,7 @@ export type BattleSeatView = {
   wallet: string;
   paid: boolean;
   ripState: string;
-  card?: { mint: string; name: string; rarity: string; insuredUsd: number; image?: string; back?: string };
+  card?: { mint: string; name: string; rarity: string; insuredUsd: number; image?: string; back?: string; gradeCompany?: string; grade?: string; gradeNum?: string };
   refunded: boolean;
   settled: boolean;
 };

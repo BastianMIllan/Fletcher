@@ -795,8 +795,20 @@ export default function BattleArenaPage() {
 /** Map a battle card onto the Card-ish shape revealStages expects. */
 function stagesFor(seat: BattleSeatView) {
   const c = seat.card!;
-  // forceAll: battles ALWAYS build up issued → graded → tier (fallbacks over skips)
-  return revealStages({ name: c.name, year: "", grade: "", rarity: (c.rarity as Rarity) ?? "Rare" } as Pick<Card, "name" | "year" | "grade" | "rarity">, true);
+  // forceAll: battles ALWAYS build up issued → graded → tier (fallbacks over skips).
+  // Explicit gradeCompany/gradeNum from the worker beat name-parsing — the on-chain
+  // name is 32-byte-capped and can lose the grade ("…Sword & Sh").
+  return revealStages(
+    {
+      name: c.name,
+      year: "",
+      grade: c.grade ?? "",
+      rarity: (c.rarity as Rarity) ?? "Rare",
+      gradeCompany: c.gradeCompany,
+      gradeNum: c.gradeNum,
+    },
+    true
+  );
 }
 
 /** DEMO-only control bar (NEXT_PUBLIC_DEMO=1). Drives the stateful demo worker's /demo/*
