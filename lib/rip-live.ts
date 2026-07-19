@@ -447,6 +447,45 @@ export async function fetchMachineStock(workerUrl: string, slug: string): Promis
   }
 }
 
+// ---- holders + public profiles (slabs only — never token balances) ----
+
+export type HolderRow = { wallet: string; handle?: string; slabs: number; valueUsd: number };
+
+export type ProfileSlab = {
+  tokenId: string;
+  mint: string;
+  name: string;
+  insuredUsd: number;
+  image?: string;
+  rarity?: string;
+  gradeCompany?: string;
+  grade?: string;
+  gradeNum?: string;
+};
+
+export type ProfileView = { wallet: string; handle?: string; slabs: ProfileSlab[]; valueUsd: number };
+
+export async function fetchHolders(workerUrl: string): Promise<HolderRow[]> {
+  try {
+    const r = await fetch(`${workerUrl}/holders`, { cache: "no-store" });
+    if (!r.ok) return [];
+    return ((await r.json()) as { holders?: HolderRow[] }).holders ?? [];
+  } catch {
+    return [];
+  }
+}
+
+/** Look a profile up by 0x wallet or @handle. Null = not found (unknown/hidden handle). */
+export async function fetchProfile(workerUrl: string, query: string): Promise<ProfileView | null> {
+  try {
+    const r = await fetch(`${workerUrl}/profile/${encodeURIComponent(query.trim())}`, { cache: "no-store" });
+    if (!r.ok) return null;
+    return ((await r.json()) as { profile?: ProfileView }).profile ?? null;
+  } catch {
+    return null;
+  }
+}
+
 export type BattleSeatView = {
   idx: number;
   wallet: string;
