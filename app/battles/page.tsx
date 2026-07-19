@@ -17,10 +17,8 @@ import {
   fetchMachineStock,
   postBattleCreate,
   battleCreateMessage,
-  chatAuthMessage,
   fetchChat,
   postChat,
-  postChatAuth,
   type BattleLobbyRow,
   type ChatMsg,
 } from "@/lib/rip-live";
@@ -475,10 +473,10 @@ type PullEvt = { who?: string; name: string; image?: string; valueUsd: number; p
 
 /** The community chat rail — a real FEED: wallet-gated messages interleaved with the
  *  app's live PACK PULLS (special cards, sorted into the stream by time). Reading is
- *  public; posting signs ONCE (24h token) then chats freely — no popup per message. */
+ *  public; posting needs only a CONNECTED wallet (no signature, by product decision) —
+ *  X-linked wallets show as their @handle. */
 function ChatRail() {
   const { user, walletConnected } = useScalpers();
-  const { signMessageAsync } = useSignMessage();
   const [msgs, setMsgs] = useState<ChatMsg[]>([]);
   const [pulls, setPulls] = useState<PullEvt[]>([]);
   const [text, setText] = useState("");
@@ -602,25 +600,8 @@ function ChatRail() {
     setBusy(true);
     setErr(null);
     try {
-      // ONE signature per device (localStorage, 30-day token) — proof the chat handle is
-      // really this wallet. Without it, anyone could post AS any address.
-      const auth = async () => {
-        const ts = Date.now();
-        const sig = await signMessageAsync({ message: chatAuthMessage(ts) });
-        const tok = await postChatAuth(cfg.workerUrl, user.address as string, ts, sig);
-        if (!tok) throw new Error("chat sign-in failed — try again");
-        localStorage.setItem("bt-chat-token", tok);
-        return tok;
-      };
-      let token = localStorage.getItem("bt-chat-token") ?? "";
-      // a stored token for a DIFFERENT wallet must not leak this one's identity
-      if (token && !token.toLowerCase().startsWith(user.address.toLowerCase())) token = "";
-      if (!token) token = await auth();
-      let r = await postChat(cfg.workerUrl, token, t);
-      if (!r.ok && r.status === 401) {
-        token = await auth(); // token died (redeploy / expiry) — one silent re-sign
-        r = await postChat(cfg.workerUrl, token, t);
-      }
+      // connected wallet = identity (no signature, by product decision)
+      const r = await postChat(cfg.workerUrl, user.address, t);
       if (!r.ok) throw new Error(r.error);
       setText("");
       stick.current = true;
@@ -630,7 +611,7 @@ function ChatRail() {
     } finally {
       setBusy(false);
     }
-  }, [text, user.address, signMessageAsync]);
+  }, [text, user.address]);
 
   return (
     <aside className="bt-chat">
@@ -650,7 +631,7 @@ function ChatRail() {
           item.kind === "msg" ? (
             <div key={`m-${item.at}-${i}`} className="bt-chat-msg">
               <span className="bt-chat-who" style={{ color: `hsl(${walletHue(item.m.wallet)}, 80%, 66%)` }}>
-                {short(item.m.wallet)}
+                {item.m.handle ? `@${item.m.handle}` : short(item.m.wallet)}
               </span>
               <span className="bt-chat-text">{item.m.text}</span>
             </div>
