@@ -717,9 +717,6 @@ export default function BattleArenaPage() {
               <button className="sc-btn-primary" style={{ width: "100%", padding: "12px 0" }} disabled={!walletConnected || joinBusy} onClick={() => void join()}>
                 {joinPhase === "approving" ? "Approve in wallet…" : joinPhase === "depositing" ? "Confirm payment…" : `Join battle · $${depositUsd.toFixed(2)}`}
               </button>
-              <p className="dim" style={{ fontSize: 11, margin: "8px 0 0", textAlign: "center" }}>
-                = {usd(battle.priceUsd)} pack + bridge buffer, in USDG
-              </p>
               {battle.turbo && (
                 <p style={{ fontSize: 11.5, fontWeight: 700, color: "#9aff00", margin: "8px 0 0", textAlign: "center" }}>
                   ⚡ TURBO battle — winner takes the pot in USDG
