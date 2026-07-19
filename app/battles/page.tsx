@@ -9,6 +9,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useSignMessage } from "wagmi";
 import { useScalpers } from "@/components/providers";
+import HubParticles from "@/components/HubParticles";
 import { MACHINES, packArt, usd } from "@/lib/engine";
 import {
   ripLiveConfig,
@@ -142,6 +143,9 @@ export default function BattlesPage() {
 
   return (
     <div className="bt-hub">
+      {/* floating green orbs over the city, behind everything interactive */}
+      <HubParticles />
+
       {/* LIVE DROPS — full-bleed ticker, edge to edge, right under the nav */}
       <LiveDrops />
 

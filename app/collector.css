@@ -3602,10 +3602,16 @@ a.cc-link-x {
    and the panel is FLUSH to the right edge, top to bottom — no float, no gaps. */
 /* ---------- BATTLES HUB — drops ticker on top, chat rail LEFT, battle ROWS centre ---------- */
 .bt-hub {
+  position: relative; /* hosts the particle canvas behind the content */
   /* the FLETCHER city — dark gradient bands keep the ticker, header and list readable */
   background:
     linear-gradient(to bottom, rgba(2, 5, 3, 0.86) 0%, rgba(2, 5, 3, 0.55) 32%, rgba(2, 5, 3, 0.6) 68%, rgba(2, 5, 3, 0.94) 100%),
     url("/battles-bg.jpg") center 62% / cover no-repeat;
+}
+.bt-hub > .bt-drops,
+.bt-hub > .bt-lobby {
+  position: relative;
+  z-index: 1; /* everything interactive rides above the particle canvas */
 }
 .bt-lobby {
   display: flex;
@@ -3788,7 +3794,16 @@ a.cc-link-x {
   gap: 12px;
   margin: 0 0 16px;
 }
+/* the electric outline: a bright spark ORBITING each card's border (conic gradient spun
+   by an @property angle, masked to the 2px border ring; a blurred twin makes the glow).
+   Browsers without @property just show the static border — graceful. */
+@property --bt-arc {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
 .bt-quick-card {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3799,12 +3814,49 @@ a.cc-link-x {
   border: 1px solid var(--sc-border-hi, #283150);
   background: linear-gradient(160deg, rgba(154, 255, 0, 0.07), rgba(6, 10, 7, 0.7) 55%);
   cursor: pointer;
-  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: transform 0.15s ease, box-shadow 0.15s ease;
+}
+.bt-quick-card::before,
+.bt-quick-card::after {
+  content: "";
+  position: absolute;
+  inset: -2px;
+  border-radius: 16px;
+  padding: 2px;
+  background: conic-gradient(
+    from var(--bt-arc),
+    transparent 0deg 128deg,
+    rgba(154, 255, 0, 0.35) 158deg,
+    rgba(234, 255, 208, 0.9) 176deg,
+    transparent 180deg,
+    transparent 308deg,
+    rgba(154, 255, 0, 0.5) 338deg,
+    #eaffd0 355deg,
+    #9aff00 358deg,
+    transparent 360deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  animation: btArcSpin 3.4s linear infinite;
+}
+.bt-quick-card::after {
+  filter: blur(5px); /* the same sparks, blurred — their glow trail */
+  opacity: 0.85;
+}
+/* desync the four cards so the sparks never travel in formation */
+.bt-quick-card:nth-child(1)::before, .bt-quick-card:nth-child(1)::after { animation-duration: 3.1s; }
+.bt-quick-card:nth-child(2)::before, .bt-quick-card:nth-child(2)::after { animation-delay: -1.2s; }
+.bt-quick-card:nth-child(3)::before, .bt-quick-card:nth-child(3)::after { animation-duration: 3.8s; animation-delay: -2.1s; }
+.bt-quick-card:nth-child(4)::before, .bt-quick-card:nth-child(4)::after { animation-duration: 2.9s; animation-delay: -0.6s; }
+@keyframes btArcSpin {
+  to { --bt-arc: 360deg; }
 }
 .bt-quick-card:hover {
   transform: translateY(-3px);
-  border-color: rgba(154, 255, 0, 0.55);
-  box-shadow: 0 14px 28px -16px rgba(0, 0, 0, 0.8);
+  box-shadow: 0 14px 28px -16px rgba(0, 0, 0, 0.8), 0 0 22px rgba(154, 255, 0, 0.18);
 }
 .bt-quick-icons {
   display: flex;
