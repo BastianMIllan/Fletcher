@@ -154,10 +154,6 @@ export default function BattlesPage() {
         <div style={{ padding: "28px 28px 60px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 6, flexWrap: "wrap" }}>
             <h2 style={{ margin: 0 }}>Battles</h2>
-            <span style={{ flex: 1 }} />
-            <button className="sc-btn-primary" style={{ padding: "9px 18px" }} disabled={!walletConnected} onClick={() => setShowCreate(true)}>
-              Create battle
-            </button>
           </div>
           <p className="dim" style={{ fontSize: 13.5, lineHeight: 1.6, margin: "0 0 20px" }}>
             Everyone rips the same pack — the highest-value card takes them all. Real graded slabs, decided by
@@ -169,6 +165,48 @@ export default function BattlesPage() {
               Connect your wallet to create or join a battle. Anyone can watch.
             </div>
           )}
+
+          {/* QUICK BATTLE — preset launchers straight into the create modal */}
+          <div className="bt-quick-head">
+            <span className="bt-quick-kicker">Quick battle</span>
+            <button className="sc-btn-primary" style={{ padding: "8px 16px", fontSize: 12.5 }} disabled={!walletConnected} onClick={() => setShowCreate(true)}>
+              + Create battle
+            </button>
+          </div>
+          <div className="bt-quick-grid">
+            {(
+              [
+                { label: "1V1", sub: "Head-to-head", n: 2, packs: 2 },
+                { label: "3-WAY", sub: "Triple stake", n: 3, packs: 3 },
+                { label: "4-WAY", sub: "Full table", n: 4, packs: 4 },
+                { label: "GRAIL", sub: "High stakes", n: 2, packs: 1, slug: "pokemon_1000" },
+              ] as { label: string; sub: string; n: 2 | 3 | 4; packs: number; slug?: string }[]
+            ).map((q) => (
+              <button
+                key={q.label}
+                className="bt-quick-card"
+                onClick={() => {
+                  setSeats(q.n);
+                  if (q.slug) setSlug(q.slug);
+                  setShowCreate(true);
+                }}
+              >
+                <span className="bt-quick-icons">
+                  {Array.from({ length: q.packs }).map((_, i) => (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      key={i}
+                      src={q.slug ? packArt(q.slug).front : "/pack-starter-front.png"}
+                      alt=""
+                      style={{ transform: `rotate(${(i - (q.packs - 1) / 2) * 14}deg)` }}
+                    />
+                  ))}
+                </span>
+                <span className="bt-quick-title">{q.label}</span>
+                <span className="bt-quick-sub">{q.sub}</span>
+              </button>
+            ))}
+          </div>
 
           {/* the filter bar: scope group (all / ready to join / recent) + mode group */}
           <div className="bt-bar">

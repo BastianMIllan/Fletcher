@@ -3768,6 +3768,73 @@ a.cc-link-x {
   color: #9aff00;
 }
 
+/* QUICK BATTLE — preset launcher cards over the filter bar */
+.bt-quick-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 2px 10px;
+}
+.bt-quick-kicker {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--sc-text-dim, #868c97);
+}
+.bt-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0 0 16px;
+}
+.bt-quick-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 16px 10px 13px;
+  border-radius: 14px;
+  border: 1px solid var(--sc-border-hi, #283150);
+  background: linear-gradient(160deg, rgba(154, 255, 0, 0.07), rgba(6, 10, 7, 0.7) 55%);
+  cursor: pointer;
+  transition: transform 0.15s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.bt-quick-card:hover {
+  transform: translateY(-3px);
+  border-color: rgba(154, 255, 0, 0.55);
+  box-shadow: 0 14px 28px -16px rgba(0, 0, 0, 0.8);
+}
+.bt-quick-icons {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 44px;
+  margin-bottom: 6px;
+}
+.bt-quick-icons img {
+  width: 24px;
+  height: 40px;
+  object-fit: contain;
+  margin: 0 -4px; /* fanned overlap */
+  filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.55));
+}
+.bt-quick-title {
+  font-family: var(--font-tech, var(--font-mono, monospace));
+  font-weight: 900;
+  font-size: 13.5px;
+  letter-spacing: 0.06em;
+  color: #9aff00;
+}
+.bt-quick-sub {
+  font-size: 10.5px;
+  color: var(--sc-text-dim, #868c97);
+}
+@media (max-width: 640px) {
+  .bt-quick-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 /* the FILTER BAR — scope group + mode group in one toolbar row */
 .bt-bar {
   display: flex;
