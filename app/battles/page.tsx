@@ -382,9 +382,13 @@ function LiveDrops() {
   }, []);
   if (drops.length === 0) return null;
   const ten = drops.slice(0, 10);
+  // PERFECT LOOP: each half must be WIDER than any screen or -50% leaves a gap — repeat
+  // the set until a half carries at least 24 chips (~5500px), always a whole number of
+  // sets so the seam lands chip-on-chip.
+  const seq = Array.from({ length: Math.max(1, Math.ceil(24 / ten.length)) }).flatMap(() => ten);
   const half = (suffix: string) => (
     <div className="bt-drops-half" key={suffix}>
-      {ten.map((d, i) => (
+      {seq.map((d, i) => (
         <div key={`${suffix}-${d.at}-${i}`} className="bt-drop">
           {/* eslint-disable-next-line @next/next/no-img-element */}
           {d.image && <img src={d.image} alt="" />}
