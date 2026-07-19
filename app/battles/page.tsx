@@ -602,15 +602,19 @@ function ChatRail() {
     setBusy(true);
     setErr(null);
     try {
+      // ONE signature per device (localStorage, 30-day token) — proof the chat handle is
+      // really this wallet. Without it, anyone could post AS any address.
       const auth = async () => {
         const ts = Date.now();
         const sig = await signMessageAsync({ message: chatAuthMessage(ts) });
         const tok = await postChatAuth(cfg.workerUrl, user.address as string, ts, sig);
         if (!tok) throw new Error("chat sign-in failed — try again");
-        sessionStorage.setItem("bt-chat-token", tok);
+        localStorage.setItem("bt-chat-token", tok);
         return tok;
       };
-      let token = sessionStorage.getItem("bt-chat-token") ?? "";
+      let token = localStorage.getItem("bt-chat-token") ?? "";
+      // a stored token for a DIFFERENT wallet must not leak this one's identity
+      if (token && !token.toLowerCase().startsWith(user.address.toLowerCase())) token = "";
       if (!token) token = await auth();
       let r = await postChat(cfg.workerUrl, token, t);
       if (!r.ok && r.status === 401) {
