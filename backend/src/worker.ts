@@ -1396,7 +1396,7 @@ export class Worker {
     const w = String(input.wallet ?? "").toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(w)) return { ok: false, error: "connect your wallet to chat" };
     // control chars out, whitespace collapsed, hard cap — the frontend escapes on render
-    const text = String(input.text ?? "").replace(/[ -]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+    const text = String(input.text ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
     if (!text) return { ok: false, error: "empty message" };
     const msg: { wallet: string; handle?: string; text: string; at: number } = { wallet: w, text, at: Date.now() };
     if (input.handle) msg.handle = String(input.handle).slice(0, 30);
@@ -1426,6 +1426,44 @@ export class Worker {
     const from = Number(afterAt) || 0;
     const out = from ? this.chatMsgs.filter((m) => m.at > from) : this.chatMsgs;
     return out.slice(-100);
+  }
+
+  // ---- PER-BATTLE CHAT ----
+  // One room per battle: only SEATED players may post, anyone may read (spectators watch),
+  // and the room CLOSES when the battle reaches a terminal state. In-memory by design —
+  // this is live table-talk, not an archive; the community wall is the persistent one.
+  private battleChats = new Map<string, { wallet: string; handle?: string; text: string; at: number }[]>();
+  /** Realtime push: the WS host fans battle-chat messages out tagged with their battleId. */
+  readonly battleChatListeners = new Set<(battleId: string, m: { wallet: string; handle?: string; text: string; at: number }) => void>();
+
+  battleChatPost(input: { battleId: string; wallet: string; text: string; handle?: string }): { ok: true } | { ok: false; error: string } {
+    this.loadBattles();
+    const b = this.battles.get(String(input.battleId ?? ""));
+    if (!b) return { ok: false, error: "unknown battle" };
+    if (["settled", "void", "expired", "cancelled"].includes(b.status)) return { ok: false, error: "battle is over — chat closed" };
+    const w = String(input.wallet ?? "").toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(w)) return { ok: false, error: "connect your wallet to chat" };
+    if (!b.seats.some((s) => s.wallet.toLowerCase() === w)) return { ok: false, error: "only players in this battle can chat" };
+    const text = String(input.text ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+    if (!text) return { ok: false, error: "empty message" };
+    const msg: { wallet: string; handle?: string; text: string; at: number } = { wallet: w, text, at: Date.now() };
+    if (input.handle) msg.handle = String(input.handle).slice(0, 30);
+    const room = this.battleChats.get(b.id) ?? [];
+    room.push(msg);
+    if (room.length > 200) room.splice(0, room.length - 200);
+    this.battleChats.set(b.id, room);
+    for (const fn of this.battleChatListeners) {
+      try {
+        fn(b.id, msg);
+      } catch {
+        /* listener's problem */
+      }
+    }
+    return { ok: true };
+  }
+
+  battleChatList(battleId: string): { wallet: string; handle?: string; text: string; at: number }[] {
+    return (this.battleChats.get(String(battleId ?? "")) ?? []).slice(-100);
   }
 
   private loadBattles(): void {

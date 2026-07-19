@@ -291,6 +291,25 @@ export async function route(
   if (method === "GET" && path === "/battle-chat") {
     return { status: 200, body: { messages: worker.chatList() }, headers: { "cache-control": "no-store" } };
   }
+  if (method === "GET" && path.startsWith("/battle-chat/")) {
+    // one battle's table-talk — anyone may read (spectators watch the trash talk)
+    const bcId = path.slice("/battle-chat/".length);
+    if (!bcId) return { status: 400, body: { error: "missing battle id" } };
+    return { status: 200, body: { messages: worker.battleChatList(bcId) }, headers: { "cache-control": "no-store" } };
+  }
+  if (method === "POST" && path.startsWith("/battle-chat/")) {
+    // players-only, and the room closes when the battle ends (checked in the worker)
+    const bcId = path.slice("/battle-chat/".length);
+    const bBP = (body ?? {}) as { wallet?: string; text?: string };
+    const bLink = bBP.wallet ? xlinks?.byWallet(bBP.wallet) : undefined;
+    const rBP = worker.battleChatPost({
+      battleId: bcId,
+      wallet: String(bBP.wallet ?? ""),
+      text: String(bBP.text ?? ""),
+      handle: bLink && !bLink.hidden ? bLink.handle : undefined,
+    });
+    return rBP.ok ? { status: 200, body: { ok: true } } : { status: 400, body: { error: rBP.error } };
+  }
   if (method === "GET" && path.startsWith("/machine-stock/")) {
     // Battle-creation modal: can this machine serve a REGULAR rip, or only TURBO (cash-out)?
     // Worker-cached 60s per slug; slug sanitized to CC's own shape.
@@ -1009,6 +1028,8 @@ export async function startServer(opts: ServeOpts): Promise<{ server: Server; st
   wsHeartbeat.unref();
   // chat: pushed the instant the worker accepts a post
   opts.worker.chatListeners.add((m) => broadcast({ type: "chat", msg: m }));
+  // per-battle chat: tagged with its battleId — arena pages filter for their own room
+  opts.worker.battleChatListeners.add((battleId, m) => broadcast({ type: "bchat", battleId, msg: m }));
   // pulls: watch our own store (cheap, no HTTP) and push anything newer than boot
   let lastPullAt = Date.now();
   const pullWatch = setInterval(() => {

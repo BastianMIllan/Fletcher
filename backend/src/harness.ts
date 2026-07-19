@@ -742,6 +742,19 @@ async function main(): Promise<void> {
       "chat: empty message -> 400");
     const chList = await route(chatWorker, "GET", "/battle-chat", undefined);
     ok(chList.status === 200 && (chList.body as { messages: unknown[] }).messages.length === 1, "chat: GET returns the wall");
+
+    // PER-BATTLE CHAT — players-only rooms that close with the battle
+    const bChatWorker = {
+      ...chatWorker,
+      battleChatPost: (i: { battleId: string; wallet: string; text: string }) =>
+        i.battleId === "b_live" ? { ok: true } : { ok: false, error: "battle is over — chat closed" },
+      battleChatList: (id: string) => (id === "b_live" ? [{ wallet: "0xabc", text: "gl", at: 2 }] : []),
+    } as unknown as Worker;
+    ok((await route(bChatWorker, "GET", "/battle-chat/b_live", undefined)).status === 200, "battle chat: GET room readable by anyone");
+    ok((await route(bChatWorker, "POST", "/battle-chat/b_live", { wallet: player.address, text: "gl" })).status === 200,
+      "battle chat: seated wallet posts");
+    ok((await route(bChatWorker, "POST", "/battle-chat/b_done", { wallet: player.address, text: "gl" })).status === 400,
+      "battle chat: closed room rejects posts");
   }
 
   console.log(`\n${pass} passed, ${fail} failed\n`);
