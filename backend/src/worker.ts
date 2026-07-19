@@ -1370,31 +1370,15 @@ export class Worker {
   private static readonly BATTLE_PROBE_FAIL_TTL_MS = 30 * 60 * 1000; // machine-down patience before void
 
   // ---- COMMUNITY BATTLE CHAT ----
-  // One wall for the battles hub. Auth is sign-ONCE: /chat-auth verifies a wallet signature
-  // and mints a 24h HMAC token, so chatting never pops the wallet again — and nobody can
-  // post as a wallet they don't control. Messages are a persisted ring buffer (a lobby
-  // wall, not an archive). Tokens are per-boot: a redeploy just makes clients re-sign.
-  private chatMsgs: { wallet: string; text: string; at: number }[] = [];
+  // One wall for the battles hub. Auth is the CONNECTED WALLET's claim — no signature, by
+  // explicit product decision (2026-07-18): connected = you. X-linked wallets post under
+  // their @handle (resolved by the route at post time). Messages are a persisted ring
+  // buffer (a lobby wall, not an archive).
+  private chatMsgs: { wallet: string; handle?: string; text: string; at: number }[] = [];
   private chatPath = "";
   private chatLastAt = new Map<string, number>();
-  private chatSecret = "";
   /** Realtime push: the WS host subscribes here and fans accepted messages out instantly. */
-  readonly chatListeners = new Set<(m: { wallet: string; text: string; at: number }) => void>();
-
-  private chatHmac(payload: string): string {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const nodeCrypto = require("node:crypto") as typeof import("node:crypto");
-    if (!this.chatSecret) this.chatSecret = nodeCrypto.randomBytes(32).toString("hex");
-    return nodeCrypto.createHmac("sha256", this.chatSecret).update(payload).digest("hex");
-  }
-
-  chatAuth(wallet: string): { token: string; exp: number } {
-    const w = wallet.toLowerCase();
-    // 30 days: sign once per device, effectively forever. (A worker redeploy rotates the
-    // per-boot secret anyway — clients just silently re-sign on their next message.)
-    const exp = Date.now() + 30 * 24 * 3600_000;
-    return { token: `${w}.${exp}.${this.chatHmac(`${w}.${exp}`)}`, exp };
-  }
+  readonly chatListeners = new Set<(m: { wallet: string; handle?: string; text: string; at: number }) => void>();
 
   private loadChat(): void {
     if (this.chatPath) return;
@@ -1408,21 +1392,18 @@ export class Worker {
     }
   }
 
-  chatPost(input: { token: string; text: string }): { ok: true } | { ok: false; error: string } {
+  chatPost(input: { wallet: string; text: string; handle?: string }): { ok: true } | { ok: false; error: string } {
     this.loadChat();
-    const parts = String(input.token ?? "").split(".");
-    if (parts.length !== 3) return { ok: false, error: "sign in to chat first" };
-    const [w, expS, mac] = parts as [string, string, string];
-    const exp = Number(expS);
-    if (!exp || Date.now() > exp) return { ok: false, error: "chat session expired — sign in again" };
-    if (mac !== this.chatHmac(`${w}.${exp}`)) return { ok: false, error: "sign in to chat first" };
+    const w = String(input.wallet ?? "").toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(w)) return { ok: false, error: "connect your wallet to chat" };
     const last = this.chatLastAt.get(w) ?? 0;
     if (Date.now() - last < 5000) return { ok: false, error: "slow down — one message every 5 seconds" };
     // control chars out, whitespace collapsed, hard cap — the frontend escapes on render
-    const text = String(input.text ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+    const text = String(input.text ?? "").replace(/[ -]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
     if (!text) return { ok: false, error: "empty message" };
     this.chatLastAt.set(w, Date.now());
-    const msg = { wallet: w, text, at: Date.now() };
+    const msg: { wallet: string; handle?: string; text: string; at: number } = { wallet: w, text, at: Date.now() };
+    if (input.handle) msg.handle = String(input.handle).slice(0, 30);
     this.chatMsgs.push(msg);
     if (this.chatMsgs.length > 300) this.chatMsgs.splice(0, this.chatMsgs.length - 300);
     for (const fn of this.chatListeners) {
