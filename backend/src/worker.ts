@@ -171,7 +171,7 @@ export type BattleSeat = {
   sagaId: string;
   claimedAt: number;
   ripState?: string; // last observed saga state — feeds the arena UI
-  card?: { mint: string; name: string; rarity: string; insuredUsd: number; image?: string; back?: string };
+  card?: { mint: string; name: string; rarity: string; insuredUsd: number; image?: string; back?: string; gradeCompany?: string; grade?: string; gradeNum?: string };
   tokenId?: string; // the minted mirror, held by the treasury until settle
   autoSoldUsd?: number; // TURBO: the pull cashed out at CC buyback — this much USDG joined the pot
   settleTx?: string; // transfer to the winner (settled) or back to this payer (void)
@@ -1884,6 +1884,9 @@ export class Worker {
           insuredUsd: Number(st.card.insuredUsd) || 0,
           image: st.card.image,
           back: st.card.back,
+          gradeCompany: st.card.gradeCompany,
+          grade: st.card.grade,
+          gradeNum: st.card.gradeNum,
         };
         seat.tokenId = st.mirror.tokenId;
         b.ripCursor += 1;
@@ -1910,6 +1913,9 @@ export class Worker {
           insuredUsd: Number(st.card.insuredUsd) || cashUsd,
           image: st.card.image,
           back: st.card.back,
+          gradeCompany: st.card.gradeCompany,
+          grade: st.card.grade,
+          gradeNum: st.card.gradeNum,
         };
         seat.autoSoldUsd = cashUsd;
         b.ripCursor += 1;
@@ -2373,6 +2379,10 @@ export class Worker {
         const b32 = await mc.solanaMint(id);
         const mint = bs58.encode(Buffer.from(b32.slice(2), "hex"));
         const sol = await this.solanaNftMeta(mint);
+        const solAttrs: Record<string, string> = {};
+        for (const a of (Array.isArray(sol.attributes) ? sol.attributes : []) as { trait_type?: unknown; value?: unknown }[]) {
+          if (a && a.trait_type != null) solAttrs[String(a.trait_type)] = String(a.value);
+        }
         out.push({
           found: true,
           id: `mirror-${id}`,
@@ -2385,6 +2395,9 @@ export class Worker {
             insuredUsd: sol.insuredUsd ?? 0,
             image: sol.image,
             back: sol.back,
+            gradeCompany: solAttrs["Grading Company"] || undefined,
+            grade: solAttrs["The Grade"] || undefined,
+            gradeNum: solAttrs["GradeNum"] || undefined,
           },
           mirror: { tokenId: String(id), txHash: "" as Hex },
         });
