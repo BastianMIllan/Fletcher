@@ -320,6 +320,8 @@ a.cc-link-x {
   letter-spacing: 0.04em;
   text-transform: uppercase;
   transition: 0.18s;
+  white-space: nowrap; /* the address pill must never wrap into two smushed lines */
+  flex: none; /* and the nav's flex row must never squeeze it */
 }
 .cc-signin:hover {
   transform: translateY(-1px);
@@ -3603,11 +3605,16 @@ a.cc-link-x {
 /* ---------- BATTLES HUB — drops ticker on top, chat rail LEFT, battle ROWS centre ---------- */
 /* APP FRAME: nav + drops ticker + (chat | list) all fit the viewport — the page never
    needs scrolling to reach the chat input; the battle list scrolls INSIDE its column. */
+/* battles surfaces are APP FRAMES — the site footer would force a pointless scroll */
+body:has(.bt-hub) .sc-footer,
+body:has(.bt-page) .sc-footer {
+  display: none;
+}
 .bt-hub {
   position: relative; /* hosts the particle canvas behind the content */
   display: flex;
   flex-direction: column;
-  height: calc(100dvh - 63px); /* everything under the sticky nav */
+  height: calc(100dvh - 63px - var(--sc-banner-h, 0px)); /* everything under the sticky nav + beta bar */
   overflow: hidden;
   /* the FLETCHER city — dark gradient bands keep the ticker, header and list readable */
   background:
@@ -3712,14 +3719,15 @@ a.cc-link-x {
   text-decoration: underline;
   filter: brightness(1.25);
 }
-/* a PACK PULL landing in the chat stream — the app's rips, live, as highlight cards */
+/* a PACK PULL landing in the chat stream — the app's rips, live, as highlight cards.
+   Same skin as the Quick Battle cards: dark glass, faint green wash, subtle border. */
 .bt-chat-pull {
   display: flex;
   gap: 10px;
-  padding: 9px 11px;
-  border: 1px solid rgba(154, 255, 0, 0.4);
-  border-radius: 10px;
-  background: rgba(154, 255, 0, 0.06);
+  padding: 10px 11px;
+  border: 1px solid var(--sc-border-hi, #283150);
+  border-radius: 14px;
+  background: linear-gradient(160deg, rgba(154, 255, 0, 0.07), rgba(6, 10, 7, 0.7) 55%);
 }
 .bt-chat-pull img {
   width: 30px;
@@ -3730,8 +3738,9 @@ a.cc-link-x {
 }
 .bt-chat-pull-body { min-width: 0; }
 .bt-chat-pull-kicker {
+  font-family: var(--font-tech, var(--font-mono, monospace));
   font-size: 9px;
-  font-weight: 800;
+  font-weight: 900;
   letter-spacing: 0.09em;
   text-transform: uppercase;
   color: #9aff00;
@@ -4104,6 +4113,16 @@ a.cc-link-x {
 .bt-row-status.is-wait { color: #9aff00; }
 .bt-row-status.is-live { color: #38e0ff; }
 .bt-row-status.is-fin { color: var(--sc-text-dim, #868c97); }
+/* who opened the lobby — wallet, or their X @handle as a profile link */
+.bt-row-by {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--sc-text-dim, #868c97);
+}
+.bt-row-by-x {
+  color: #9aff00;
+}
 .bt-row-status.is-wait::before,
 .bt-row-status.is-live::before {
   content: "";
@@ -4275,7 +4294,7 @@ a.cc-link-x {
 .bt-page {
   display: flex;
   align-items: stretch;
-  min-height: calc(100dvh - 68px); /* fill the viewport under the in-flow nav */
+  min-height: calc(100dvh - 68px - var(--sc-banner-h, 0px)); /* fill the viewport under the in-flow nav + beta bar */
   width: 100%;
 }
 .bt-page-main {

@@ -8,7 +8,7 @@
   width: 100vw;
   left: 50%;
   transform: translateX(-50%);
-  height: calc(100dvh - 76px); /* viewport minus the nav */
+  height: calc(100dvh - 76px - var(--sc-banner-h, 0px)); /* viewport minus the nav + beta bar */
   min-height: 620px;
   overflow: hidden;
   background: #030304; /* paints the frame while the WebGL context boots */

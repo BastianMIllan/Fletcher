@@ -4,7 +4,7 @@
 .gh-wrap {
   position: relative;
   display: block;
-  height: calc(100vh - 58px); /* under the sticky nav */
+  height: calc(100vh - 58px - var(--sc-banner-h, 0px)); /* under the sticky nav + beta bar */
   min-height: 560px;
   overflow: hidden;
 }

@@ -16,7 +16,7 @@
 /* Desktop: the page IS the viewport — no document scroll, the board scrolls inside. */
 @media (min-width: 941px) {
   .pts-page {
-    height: calc(100vh - 62px); /* nav is 62px */
+    height: calc(100vh - 62px - var(--sc-banner-h, 0px)); /* nav is 62px, plus the beta bar */
     overflow: hidden;
   }
   body:has(.pts-page) {

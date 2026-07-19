@@ -435,6 +435,45 @@ function BattleRow({ r }: { r: BattleLobbyRow }) {
             ) : (
               <span className="bt-row-status is-live">LIVE</span>
             )}
+            {(r.creatorHandle || r.creator) && (
+              <span className="bt-row-by">
+                by{" "}
+                {r.creatorHandle ? (
+                  // NOT an <a>: the whole row is already a Link, and anchors can't nest.
+                  // A role="link" span opens the profile and stops the row navigation.
+                  <span
+                    className="bt-chat-xlink bt-row-by-x"
+                    role="link"
+                    tabIndex={0}
+                    title={`@${r.creatorHandle} on X`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      window.open(`https://x.com/${r.creatorHandle}`, "_blank", "noopener,noreferrer");
+                    }}
+                    onAuxClick={(e) => {
+                      // middle-click fires auxclick, not click — without this it would
+                      // fall through to the row's Link and open the BATTLE instead
+                      if (e.button !== 1) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      window.open(`https://x.com/${r.creatorHandle}`, "_blank", "noopener,noreferrer");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        window.open(`https://x.com/${r.creatorHandle}`, "_blank", "noopener,noreferrer");
+                      }
+                    }}
+                  >
+                    @{r.creatorHandle}
+                  </span>
+                ) : (
+                  short(r.creator)
+                )}
+              </span>
+            )}
           </div>
           <div className="bt-row-seats">
             {Array.from({ length: r.seatsTotal }).map((_, i) => (

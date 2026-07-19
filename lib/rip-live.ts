@@ -351,6 +351,8 @@ export type BattleLobbyRow = {
   winnerWallet?: string;
   prizeUsd?: number; // total insured value the winner took — only set once settled
   turbo?: boolean; // TURBO battle — winner takes the pot in USDG
+  creator?: string; // wallet that opened the lobby
+  creatorHandle?: string; // their X @handle when linked (and not hidden) — render as a profile link
 };
 
 // ---- community battle chat ----

@@ -13,6 +13,10 @@
 }
 
 :root {
+  /* the permanent beta bar's height — a close static guess so viewport-frame pages
+     (battles, points, games, scratch/hyper/grail) lay out right on FIRST paint;
+     MaintenanceBanner measures the real height post-hydration and overwrites this */
+  --sc-banner-h: 38px;
   /* surfaces */
   --sc-bg: #06070d;
   --sc-bg-2: #080a12;
@@ -1401,7 +1405,9 @@ a, button, [role="button"], input, select, textarea {
   }
 
   /* ---------- top nav: compact, notch-safe ---------- */
-  .sc-nav { padding-top: env(safe-area-inset-top); }
+  /* the permanent beta bar sits ABOVE the nav now, so IT absorbs the notch inset */
+  .sc-beta-bar { padding-top: calc(9px + env(safe-area-inset-top)) !important; }
+  .sc-nav { padding-top: 0; }
   .sc-nav-in { height: 54px; gap: 10px; }
   /* logo mark only — the wordmark text is dropped so balance + Link + connect fit */
   .sc-nav .sc-logo { font-size: 0; gap: 0; }
