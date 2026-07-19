@@ -1,8 +1,11 @@
 "use client";
 
-// Shows a calm "we're updating" bar whenever the worker is unreachable (a deploy/restart window).
-// During that window ripping is gated in useRipLive too, so no deposit can land in the gap — and
-// even if one did, the worker's boot catch-up recovers it. This is the reassuring message users see.
+// The permanent BETA notice bar — always visible. Users are told up front that the
+// webapp is still under development, rips can pause briefly, in-flight deposits are
+// safe, and Support is the place for issues. It still watches worker health: during a
+// real deploy window the copy sharpens to "updating right now". The bar publishes its
+// measured height as --sc-banner-h so app-frame pages (battles hub/arena) can subtract
+// it from their viewport math instead of overflowing by one banner.
 
 import { useEffect, useRef, useState } from "react";
 import { ripLiveConfig, workerHealth } from "@/lib/rip-live";
@@ -12,10 +15,11 @@ const ACCENT = "#9aff00";
 export default function MaintenanceBanner() {
   const [down, setDown] = useState(false);
   const fails = useRef(0);
+  const barRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const cfg = ripLiveConfig();
-    if (!cfg) return; // not live yet — nothing to watch
+    if (!cfg) return; // not live yet — show the beta notice, skip the health watch
     let alive = true;
     const check = async () => {
       const ok = await workerHealth(cfg.workerUrl);
@@ -41,9 +45,24 @@ export default function MaintenanceBanner() {
     };
   }, []);
 
-  if (!down) return null;
+  // publish the bar's real height (it wraps on narrow screens) for viewport-frame pages
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el) return;
+    const sync = () => document.documentElement.style.setProperty("--sc-banner-h", `${el.offsetHeight}px`);
+    sync();
+    const ro = new ResizeObserver(sync);
+    ro.observe(el);
+    return () => {
+      ro.disconnect();
+      document.documentElement.style.setProperty("--sc-banner-h", "0px");
+    };
+  }, []);
+
   return (
     <div
+      ref={barRef}
+      className="sc-beta-bar"
       role="status"
       aria-live="polite"
       style={{
@@ -63,7 +82,18 @@ export default function MaintenanceBanner() {
       <style>{`@keyframes mbpulse{0%,100%{opacity:.4}50%{opacity:1}}`}</style>
       <span style={{ width: 8, height: 8, borderRadius: 999, background: ACCENT, boxShadow: `0 0 8px ${ACCENT}`, flexShrink: 0, animation: "mbpulse 1.4s ease-in-out infinite" }} />
       <span>
-        <b style={{ color: ACCENT, fontWeight: 700 }}>Updating FLETCHER</b> — ripping is paused for a minute or two. Any deposit already in flight is safe and completes automatically.
+        {down ? (
+          <>
+            <b style={{ color: ACCENT, fontWeight: 700 }}>Updating FLETCHER</b> — rips are paused for a minute or
+            two. Any deposit already in flight is safe and completes automatically.
+          </>
+        ) : (
+          <>
+            <b style={{ color: ACCENT, fontWeight: 700 }}>FLETCHER is still under development</b> — you&apos;re part
+            of the beta. Rips might pause for a minute or two; any deposit already in flight is safe and completes
+            automatically. Having an issue? Head to the <b style={{ color: ACCENT, fontWeight: 700 }}>Support</b> tab.
+          </>
+        )}
       </span>
     </div>
   );

@@ -435,6 +435,45 @@ function BattleRow({ r }: { r: BattleLobbyRow }) {
             ) : (
               <span className="bt-row-status is-live">LIVE</span>
             )}
+            {(r.creatorHandle || r.creator) && (
+              <span className="bt-row-by">
+                by{" "}
+                {r.creatorHandle ? (
+                  // NOT an <a>: the whole row is already a Link, and anchors can't nest.
+                  // A role="link" span opens the profile and stops the row navigation.
+                  <span
+                    className="bt-chat-xlink bt-row-by-x"
+                    role="link"
+                    tabIndex={0}
+                    title={`@${r.creatorHandle} on X`}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      window.open(`https://x.com/${r.creatorHandle}`, "_blank", "noopener,noreferrer");
+                    }}
+                    onAuxClick={(e) => {
+                      // middle-click fires auxclick, not click — without this it would
+                      // fall through to the row's Link and open the BATTLE instead
+                      if (e.button !== 1) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      window.open(`https://x.com/${r.creatorHandle}`, "_blank", "noopener,noreferrer");
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        window.open(`https://x.com/${r.creatorHandle}`, "_blank", "noopener,noreferrer");
+                      }
+                    }}
+                  >
+                    @{r.creatorHandle}
+                  </span>
+                ) : (
+                  short(r.creator)
+                )}
+              </span>
+            )}
           </div>
           <div className="bt-row-seats">
             {Array.from({ length: r.seatsTotal }).map((_, i) => (
@@ -630,9 +669,21 @@ function ChatRail() {
         {feed.map((item, i) =>
           item.kind === "msg" ? (
             <div key={`m-${item.at}-${i}`} className="bt-chat-msg">
-              <span className="bt-chat-who" style={{ color: `hsl(${walletHue(item.m.wallet)}, 80%, 66%)` }}>
-                {item.m.handle ? `@${item.m.handle}` : short(item.m.wallet)}
-              </span>
+              {item.m.handle ? (
+                <a
+                  className="bt-chat-who bt-chat-xlink"
+                  href={`https://x.com/${item.m.handle}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: `hsl(${walletHue(item.m.wallet)}, 80%, 66%)` }}
+                >
+                  @{item.m.handle}
+                </a>
+              ) : (
+                <span className="bt-chat-who" style={{ color: `hsl(${walletHue(item.m.wallet)}, 80%, 66%)` }}>
+                  {short(item.m.wallet)}
+                </span>
+              )}
               <span className="bt-chat-text">{item.m.text}</span>
             </div>
           ) : (

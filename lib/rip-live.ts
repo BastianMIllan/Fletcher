@@ -351,6 +351,8 @@ export type BattleLobbyRow = {
   winnerWallet?: string;
   prizeUsd?: number; // total insured value the winner took — only set once settled
   turbo?: boolean; // TURBO battle — winner takes the pot in USDG
+  creator?: string; // wallet that opened the lobby
+  creatorHandle?: string; // their X @handle when linked (and not hidden) — render as a profile link
 };
 
 // ---- community battle chat ----
@@ -384,6 +386,37 @@ export async function postChat(
     return { ok: false, status: r.status, error: d.error ?? `chat error ${r.status}` };
   } catch {
     return { ok: false, status: 0, error: "network error — try again" };
+  }
+}
+
+// per-battle table-talk: players-only posts, closes when the battle ends
+export async function fetchBattleChat(workerUrl: string, battleId: string): Promise<ChatMsg[]> {
+  try {
+    const r = await fetch(`${workerUrl}/battle-chat/${encodeURIComponent(battleId)}`, { cache: "no-store" });
+    if (!r.ok) return [];
+    return ((await r.json()) as { messages?: ChatMsg[] }).messages ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function postBattleChat(
+  workerUrl: string,
+  battleId: string,
+  wallet: string,
+  text: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const r = await fetch(`${workerUrl}/battle-chat/${encodeURIComponent(battleId)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ wallet, text }),
+    });
+    if (r.ok) return { ok: true };
+    const d = (await r.json().catch(() => ({}))) as { error?: string };
+    return { ok: false, error: d.error ?? `chat error ${r.status}` };
+  } catch {
+    return { ok: false, error: "network error — try again" };
   }
 }
 

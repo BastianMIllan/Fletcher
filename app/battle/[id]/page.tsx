@@ -26,10 +26,13 @@ import RevealStages from "@/components/RevealStages";
 import {
   ripLiveConfig,
   fetchBattle,
+  fetchBattleChat,
+  postBattleChat,
   postBattleCancel,
   battleCancelMessage,
   type BattleView,
   type BattleSeatView,
+  type ChatMsg,
 } from "@/lib/rip-live";
 
 const PackOpen3D = dynamic(() => import("@/components/PackOpen3D"), { ssr: false });
@@ -101,6 +104,12 @@ function packDefault(seatsTotal: number, i: number, zones: { x: number; y: numbe
 
 const short = (a?: string) => (a && a.length > 9 ? `${a.slice(0, 4)}…${a.slice(-4)}` : a ?? "—");
 const money = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 0 });
+/** Deterministic handle colour per wallet — same wallet, same colour, every visit. */
+const walletHue = (w: string) => {
+  let h = 0;
+  for (let i = 2; i < w.length; i++) h = (h * 31 + w.charCodeAt(i)) % 360;
+  return h;
+};
 /** Same proxying PackOpen3D's SRC helper does — preloading the RAW url would warm the wrong
  *  cache entry and the 3D card face would still fetch cold at reveal time. */
 const proxied = (u?: string) => (u && !u.startsWith("/") ? `/api/img?u=${encodeURIComponent(u)}` : u);
@@ -702,6 +711,9 @@ export default function BattleArenaPage() {
             })}
           </div>
 
+          {/* per-battle table-talk — fixed size, players-only, closes with the battle */}
+          <BattleChat battleId={battle.id} battle={battle} />
+
           {/* actions */}
           {battle.status === "open" && !mySeat && seatsOpen > 0 && (
             <div className="bt-side-cta">
@@ -816,6 +828,168 @@ function DemoControls({ battle }: { battle: BattleView }) {
       <button className="sc-btn" style={{ padding: "6px 12px", fontSize: 12 }} onClick={() => hit("/demo/reset")}>
         Reset
       </button>
+    </div>
+  );
+}
+
+/** PER-BATTLE table-talk — a fixed-size panel under the seats. Only SEATED players may
+ *  post; anyone may read. Realtime over the worker's /ws feed (bchat frames filtered by
+ *  battleId) with a poll fallback. The room CLOSES when the battle ends. */
+function BattleChat({ battleId, battle }: { battleId: string; battle: BattleView }) {
+  const { user, walletConnected } = useScalpers();
+  const [msgs, setMsgs] = useState<ChatMsg[]>([]);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+
+  const over = ["settled", "void", "expired", "cancelled"].includes(battle.status);
+  const seated = !!user.address && battle.seats.some((s) => s.wallet.toLowerCase() === user.address!.toLowerCase());
+
+  // poll fallback (the WS below is the fast path)
+  useEffect(() => {
+    const cfg = ripLiveConfig();
+    if (!cfg) return;
+    let dead = false;
+    const loadMsgs = async () => {
+      const m = await fetchBattleChat(cfg.workerUrl, battleId);
+      if (!dead) setMsgs(m);
+    };
+    void loadMsgs();
+    const t = setInterval(() => void loadMsgs(), 8000);
+    return () => {
+      dead = true;
+      clearInterval(t);
+    };
+  }, [battleId]);
+
+  // realtime: bchat frames for THIS battle only
+  useEffect(() => {
+    const cfg = ripLiveConfig();
+    if (!cfg) return;
+    let ws: WebSocket | null = null;
+    let dead = false;
+    let attempts = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const connect = () => {
+      if (dead || attempts > 5) return;
+      attempts += 1;
+      try {
+        ws = new WebSocket(`${cfg.workerUrl.replace(/^http/, "ws")}/ws`);
+      } catch {
+        return;
+      }
+      ws.onopen = () => {
+        attempts = 0;
+      };
+      ws.onmessage = (ev) => {
+        try {
+          const d = JSON.parse(String(ev.data)) as { type?: string; battleId?: string; msg?: ChatMsg };
+          if (d.type === "bchat" && d.battleId === battleId && d.msg) {
+            const m = d.msg;
+            setMsgs((cur) => (cur.some((x) => x.at === m.at && x.wallet === m.wallet && x.text === m.text) ? cur : [...cur, m].slice(-150)));
+          }
+        } catch {
+          /* not our frame */
+        }
+      };
+      ws.onclose = () => {
+        if (!dead) timer = setTimeout(connect, Math.min(15000, 1000 * 2 ** attempts));
+      };
+      ws.onerror = () => {};
+    };
+    connect();
+    return () => {
+      dead = true;
+      if (timer) clearTimeout(timer);
+      try {
+        ws?.close();
+      } catch {
+        /* gone */
+      }
+    };
+  }, [battleId]);
+
+  useEffect(() => {
+    const el = listRef.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  }, [msgs]);
+
+  const send = useCallback(async () => {
+    const cfg = ripLiveConfig();
+    const t = text.trim();
+    if (!cfg || !t || !user.address) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await postBattleChat(cfg.workerUrl, battleId, user.address, t);
+      if (!r.ok) throw new Error(r.error);
+      setText("");
+      stick.current = true;
+      setMsgs(await fetchBattleChat(cfg.workerUrl, battleId));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }, [battleId, text, user.address]);
+
+  const placeholder = over
+    ? "Battle over — chat closed"
+    : !walletConnected
+      ? "Connect your wallet"
+      : !seated
+        ? "Players only"
+        : "Talk to your table…";
+
+  return (
+    <div className="bt-bchat">
+      <div className="bt-bchat-head">Battle chat</div>
+      <div
+        className="bt-bchat-list"
+        ref={listRef}
+        onScroll={() => {
+          const el = listRef.current;
+          if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 50;
+        }}
+      >
+        {msgs.length === 0 && <div className="dim" style={{ fontSize: 11, padding: "6px 2px" }}>{over ? "No table talk this battle." : "Say gl hf."}</div>}
+        {msgs.map((m, i) => (
+          <div key={`${m.at}-${i}`} className="bt-bchat-msg">
+            {m.handle ? (
+              <a
+                className="bt-chat-xlink"
+                href={`https://x.com/${m.handle}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ color: `hsl(${walletHue(m.wallet)}, 80%, 66%)` }}
+              >
+                @{m.handle}
+              </a>
+            ) : (
+              <span className="bt-bchat-who" style={{ color: `hsl(${walletHue(m.wallet)}, 80%, 66%)` }}>{short(m.wallet)}</span>
+            )}
+            <span className="bt-bchat-text">{m.text}</span>
+          </div>
+        ))}
+      </div>
+      {err && <div className="bt-bchat-err">{err}</div>}
+      <div className="bt-bchat-input">
+        <input
+          value={text}
+          maxLength={240}
+          placeholder={placeholder}
+          disabled={over || !seated || busy}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") void send();
+          }}
+        />
+        <button className="sc-btn-primary" style={{ padding: "0 12px", fontSize: 11.5 }} disabled={over || !seated || busy || !text.trim()} onClick={() => void send()}>
+          Send
+        </button>
+      </div>
     </div>
   );
 }
