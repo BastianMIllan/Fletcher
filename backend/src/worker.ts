@@ -1390,7 +1390,9 @@ export class Worker {
 
   chatAuth(wallet: string): { token: string; exp: number } {
     const w = wallet.toLowerCase();
-    const exp = Date.now() + 24 * 3600_000;
+    // 30 days: sign once per device, effectively forever. (A worker redeploy rotates the
+    // per-boot secret anyway — clients just silently re-sign on their next message.)
+    const exp = Date.now() + 30 * 24 * 3600_000;
     return { token: `${w}.${exp}.${this.chatHmac(`${w}.${exp}`)}`, exp };
   }
 
