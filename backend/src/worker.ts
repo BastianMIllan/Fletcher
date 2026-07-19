@@ -1378,6 +1378,8 @@ export class Worker {
   private chatPath = "";
   private chatLastAt = new Map<string, number>();
   private chatSecret = "";
+  /** Realtime push: the WS host subscribes here and fans accepted messages out instantly. */
+  readonly chatListeners = new Set<(m: { wallet: string; text: string; at: number }) => void>();
 
   private chatHmac(payload: string): string {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -1418,8 +1420,16 @@ export class Worker {
     const text = String(input.text ?? "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
     if (!text) return { ok: false, error: "empty message" };
     this.chatLastAt.set(w, Date.now());
-    this.chatMsgs.push({ wallet: w, text, at: Date.now() });
+    const msg = { wallet: w, text, at: Date.now() };
+    this.chatMsgs.push(msg);
     if (this.chatMsgs.length > 300) this.chatMsgs.splice(0, this.chatMsgs.length - 300);
+    for (const fn of this.chatListeners) {
+      try {
+        fn(msg); // realtime fan-out — a broken listener never blocks the post
+      } catch {
+        /* listener's problem */
+      }
+    }
     try {
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const fs = require("node:fs") as typeof import("node:fs");
