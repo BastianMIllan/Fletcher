@@ -215,6 +215,31 @@ async function main() {
     ok(rh.ok === true && w.chatList().at(-1)?.handle === "fletcher_fan", "X handle stamped on the message");
   }
 
+  console.log("\nSIM 9 — per-battle chat: players only, closes when the battle ends");
+  {
+    const { w, sim } = buildWorker("bchat");
+    const b = await w.createBattle({ creator: W1, machineSlug: "pokemon_25", seatsTotal: 2, visibility: "public" });
+    await w.joinBattle({ battleId: b.id, wallet: W1, sagaId: saga("7") });
+    await w.joinBattle({ battleId: b.id, wallet: W2, sagaId: saga("8") });
+    const frames = [];
+    w.battleChatListeners.add((id, m) => frames.push({ id, m }));
+    ok(w.battleChatPost({ battleId: b.id, wallet: W1, text: "gl hf" }).ok === true, "seated player posts");
+    ok(w.battleChatPost({ battleId: b.id, wallet: W3, text: "hi" }).ok === false, "non-player CANNOT post");
+    ok(w.battleChatPost({ battleId: "b_nope", wallet: W1, text: "x" }).ok === false, "unknown battle rejected");
+    ok(frames.length === 1 && frames[0].id === b.id, "WS frame tagged with the battleId");
+    ok(w.battleChatList(b.id).length === 1, "room readable");
+    // finish the battle -> the room closes
+    sim.states.set(saga("7"), paid("awaiting_open"));
+    sim.states.set(saga("8"), paid("awaiting_open"));
+    await w.battleTick(); await w.battleTick();
+    sim.states.set(saga("7"), completedRip({ mint: "M7", name: "A", rarity: "Rare", insuredUsd: 10 }, "911"));
+    await w.battleTick(); await w.battleTick();
+    sim.states.set(saga("8"), completedRip({ mint: "M8", name: "B", rarity: "Rare", insuredUsd: 20 }, "912"));
+    await w.battleTick(); await w.battleTick();
+    ok((await w.battleView(b.id)).status === "settled", "battle settles");
+    ok(/over/.test((w.battleChatPost({ battleId: b.id, wallet: W1, text: "gg" })).error ?? ""), "settled battle -> chat CLOSED");
+  }
+
   console.log("\nSIM 8 — machine-stock caching (one probe per slug per minute)");
   {
     const { w, sim } = buildWorker("stock");
