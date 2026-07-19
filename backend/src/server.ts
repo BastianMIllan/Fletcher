@@ -272,6 +272,55 @@ export async function route(
     const r = worker.cancelBattle({ battleId: bBX.battleId, wallet: bBX.wallet });
     return r.ok ? { status: 200, body: { cancelled: true } } : { status: 409, body: { error: r.error } };
   }
+  if (method === "GET" && path === "/holders") {
+    // The holders feed: every wallet holding a SLAB (mirror) on the app, biggest bags
+    // first. X-linked wallets show their @handle (unless hidden). Slabs only — never
+    // token balances. Backed by the worker's 5-minute mirror-scan cache.
+    const byOwner = await worker.holdersByOwner();
+    const holders = [...byOwner.entries()]
+      .map(([wallet, slabs]) => {
+        const link = xlinks?.byWallet(wallet);
+        return {
+          wallet,
+          handle: link && !link.hidden ? link.handle : undefined,
+          slabs: slabs.length,
+          valueUsd: slabs.reduce((s, x) => s + (x.insuredUsd || 0), 0),
+        };
+      })
+      .sort((a, z) => z.valueUsd - a.valueUsd);
+    return { status: 200, body: { holders }, headers: { "cache-control": "public, max-age=60" } };
+  }
+  if (method === "GET" && path.startsWith("/profile/")) {
+    // A public profile: the slabs a wallet holds. Query by 0x address or @handle.
+    // Every wallet HAS a profile (empty is a valid answer); only an unknown/hidden
+    // @handle is a 404 — hidden links must not be findable by handle.
+    const q = decodeURIComponent(path.slice("/profile/".length)).trim();
+    let pWallet: string | undefined;
+    if (/^0x[0-9a-fA-F]{40}$/.test(q)) pWallet = q.toLowerCase();
+    else if (/^@?[A-Za-z0-9_]{1,30}$/.test(q)) {
+      const h = q.replace(/^@/, "").toLowerCase();
+      pWallet = xlinks
+        ?.list()
+        .find((l) => l.handle.toLowerCase() === h && !l.hidden)
+        ?.wallet.toLowerCase();
+    }
+    if (!pWallet) return { status: 404, body: { error: "profile not found" } };
+    const byOwner = await worker.holdersByOwner();
+    const slabs = byOwner.get(pWallet) ?? [];
+    const pLink = xlinks?.byWallet(pWallet);
+    return {
+      status: 200,
+      body: {
+        profile: {
+          wallet: pWallet,
+          handle: pLink && !pLink.hidden ? pLink.handle : undefined,
+          slabs,
+          valueUsd: slabs.reduce((s, x) => s + (x.insuredUsd || 0), 0),
+        },
+      },
+      headers: { "cache-control": "public, max-age=30" },
+    };
+  }
   if (method === "GET" && path === "/battles") {
     // Public lobby — open/running battles + recent results. Private battles never appear here.
     // Each row carries its creator; X-linked creators get their @handle too (unless hidden),

@@ -767,6 +767,36 @@ async function main(): Promise<void> {
       "battle chat: seated wallet posts");
     ok((await route(bChatWorker, "POST", "/battle-chat/b_done", { wallet: player.address, text: "gl" })).status === 400,
       "battle chat: closed room rejects posts");
+
+    // HOLDERS + PROFILES — slabs only, treasury excluded upstream, hidden links unsearchable
+    const wA = "0x000000000000000000000000000000000000a11c";
+    const wB = "0x000000000000000000000000000000000000b0bb";
+    const holdersWorker = {
+      ...fakeBattleWorker,
+      holdersByOwner: async () =>
+        new Map([
+          [wA, [{ tokenId: "1", mint: "M1", name: "Card One PSA 10", insuredUsd: 100 }, { tokenId: "2", mint: "M2", name: "Card Two", insuredUsd: 40 }]],
+          [wB, [{ tokenId: "3", mint: "M3", name: "Card Three CGC 9", insuredUsd: 900 }]],
+        ]),
+    } as unknown as Worker;
+    const holdersX = { byWallet: (w: string) => (w === wB ? { handle: "whale_bob", hidden: false } : undefined), list: () => [{ wallet: wB, handle: "whale_bob", hidden: false }, { wallet: wA, handle: "shy_alice", hidden: true }] } as unknown as XLinksArg;
+    const hl = await route(holdersWorker, "GET", "/holders", undefined, undefined, undefined, undefined, undefined, holdersX);
+    const hRows = (hl.body as { holders: { wallet: string; handle?: string; slabs: number; valueUsd: number }[] }).holders;
+    ok(hl.status === 200 && hRows.length === 2 && hRows[0]?.wallet === wB && hRows[0]?.valueUsd === 900 && hRows[0]?.handle === "whale_bob",
+      "holders: feed sorts by slab value and carries @handles");
+    ok(hRows[1]?.slabs === 2 && hRows[1]?.valueUsd === 140 && hRows[1]?.handle === undefined,
+      "holders: hidden X link shows the wallet, not the handle");
+    const pByWallet = await route(holdersWorker, "GET", `/profile/${wA}`, undefined, undefined, undefined, undefined, undefined, holdersX);
+    ok(pByWallet.status === 200 && (pByWallet.body as { profile: { slabs: unknown[]; valueUsd: number } }).profile.slabs.length === 2,
+      "profile: lookup by wallet lists the held slabs");
+    const pByHandle = await route(holdersWorker, "GET", "/profile/@whale_bob", undefined, undefined, undefined, undefined, undefined, holdersX);
+    ok(pByHandle.status === 200 && (pByHandle.body as { profile: { wallet: string } }).profile.wallet === wB,
+      "profile: lookup by @handle resolves to the wallet");
+    ok((await route(holdersWorker, "GET", "/profile/@shy_alice", undefined, undefined, undefined, undefined, undefined, holdersX)).status === 404,
+      "profile: a HIDDEN X link is not findable by handle");
+    const pEmpty = await route(holdersWorker, "GET", "/profile/0x000000000000000000000000000000000000dead", undefined, undefined, undefined, undefined, undefined, holdersX);
+    ok(pEmpty.status === 200 && (pEmpty.body as { profile: { slabs: unknown[] } }).profile.slabs.length === 0,
+      "profile: every wallet has a profile — zero slabs is a valid answer");
   }
 
   console.log(`\n${pass} passed, ${fail} failed\n`);
