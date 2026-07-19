@@ -28,6 +28,30 @@ export function parseGradedName(name: string): {
   };
 }
 
+/** Grading fields for a live card: the worker's EXPLICIT metadata attributes win, the
+ *  name-parse is the fallback. The on-chain Metaplex name is capped at 32 bytes and can
+ *  truncate the grade clean off ("2020 Pokemon Japanese Sword & Sh"), so a card CAN carry
+ *  a full grade the name no longer shows. Companies outside our logo set (SGC, TAG, …)
+ *  still get their grade text; only the typed logo field stays undefined. */
+export function gradedFields(
+  name: string,
+  explicit?: { gradeCompany?: string; grade?: string; gradeNum?: string }
+): ReturnType<typeof parseGradedName> {
+  const g = parseGradedName(name);
+  const xcRaw = explicit?.gradeCompany?.trim().toUpperCase();
+  if (!xcRaw) return g;
+  const xc = xcRaw === "BECKETT" ? "BGS" : xcRaw;
+  const known = xc === "PSA" || xc === "CGC" || xc === "BGS" ? (xc as Card["gradeCompany"]) : undefined;
+  const num = parseFloat(explicit?.gradeNum ?? "");
+  return {
+    gradeCompany: known ?? g.gradeCompany,
+    gradeNum: Number.isFinite(num) && num > 0 ? num : g.gradeNum,
+    grade: `${xc} ${explicit?.gradeNum || explicit?.grade || ""}`.trim(),
+    year: g.year,
+    num: g.num,
+  };
+}
+
 // Stylized art gradients (mock visuals; the live build pulls CC image URLs).
 // Card values are aligned to CC's real tierRanges:
 //   common $30–60 · uncommon $60–110 · rare $110–250 · epic $250–5000

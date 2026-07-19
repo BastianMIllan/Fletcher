@@ -11,7 +11,7 @@ import React, {
 import type { Card, Machine, PackResult, Rarity, UserState, WinnerEntry } from "@/lib/types";
 import { RARITIES } from "@/lib/types";
 import { getMachine, openPack, seededWinners, usd } from "@/lib/engine";
-import { parseGradedName } from "@/lib/cards";
+import { parseGradedName, gradedFields } from "@/lib/cards";
 import { revealStages, revealAtMs } from "@/lib/reveal-stages";
 import { useWalletUsdc } from "@/lib/useWalletUsdc";
 import { useSignMessage } from "wagmi";
@@ -228,7 +228,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
           .filter((r) => !have.has(r.card!.mint) && !soldMints.has(r.card!.mint))
           .map((r) => {
             const lc = r.card!;
-            const g = parseGradedName(lc.name); // real grade/year/num from the name (shared parser)
+            const g = gradedFields(lc.name, lc); // explicit worker attrs first, name-parse fallback
             const rarity: Rarity =
               CC_RARITY[String(lc.rarity ?? "").toLowerCase()] ??
               ((RARITIES as readonly string[]).includes(lc.rarity) ? (lc.rarity as Rarity) : "Common");
@@ -332,10 +332,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
             // HARD string guard: CC's raw nftWon is an OBJECT — rendering one as the name
             // crashed a real reveal once. Never trust the wire blindly.
             const realName = (typeof lc.name === "string" && lc.name) || base.card.name;
-            // Grade/year/num come from the REAL pulled card's name — NOT inherited from the
-            // random mock `base.card` (that bug showed a PSA 10 as "PSA 8 · Base Set Unlimited
-            // · #4"). set/cert aren't in the name, so blank them rather than show mock values.
-            const g = parseGradedName(realName);
+            // Grade/year/num come from the REAL pulled card — the worker's explicit grading
+            // attrs first (the 32-byte on-chain name can truncate the grade off), the name
+            // as fallback. NEVER inherited from the random mock `base.card` (that bug showed
+            // a PSA 10 as "PSA 8 · Base Set Unlimited · #4").
+            const g = gradedFields(realName, lc);
             const card: Card = {
               ...base.card,
               mint: lc.mint,
@@ -493,7 +494,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
             ((RARITIES as readonly string[]).includes(lc.rarity) ? (lc.rarity as Rarity) : base.card.rarity);
           const autoSoldUsd = lc.autoSoldUsd && lc.autoSoldUsd > 0 ? lc.autoSoldUsd : undefined;
           const realName = (typeof lc.name === "string" && lc.name) || base.card.name;
-          const g = parseGradedName(realName);
+          const g = gradedFields(realName, lc);
           const card: Card = {
             ...base.card,
             mint: lc.mint,
