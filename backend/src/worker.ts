@@ -1376,7 +1376,6 @@ export class Worker {
   // buffer (a lobby wall, not an archive).
   private chatMsgs: { wallet: string; handle?: string; text: string; at: number }[] = [];
   private chatPath = "";
-  private chatLastAt = new Map<string, number>();
   /** Realtime push: the WS host subscribes here and fans accepted messages out instantly. */
   readonly chatListeners = new Set<(m: { wallet: string; handle?: string; text: string; at: number }) => void>();
 
@@ -1396,12 +1395,9 @@ export class Worker {
     this.loadChat();
     const w = String(input.wallet ?? "").toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(w)) return { ok: false, error: "connect your wallet to chat" };
-    const last = this.chatLastAt.get(w) ?? 0;
-    if (Date.now() - last < 5000) return { ok: false, error: "slow down — one message every 5 seconds" };
     // control chars out, whitespace collapsed, hard cap — the frontend escapes on render
     const text = String(input.text ?? "").replace(/[ -]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
     if (!text) return { ok: false, error: "empty message" };
-    this.chatLastAt.set(w, Date.now());
     const msg: { wallet: string; handle?: string; text: string; at: number } = { wallet: w, text, at: Date.now() };
     if (input.handle) msg.handle = String(input.handle).slice(0, 30);
     this.chatMsgs.push(msg);

@@ -209,7 +209,7 @@ async function main() {
     ok(r1.ok === true, "connected wallet posts with no signature");
     ok(w.chatList().at(-1)?.text === "gm battles", "control chars stripped, whitespace collapsed");
     ok(seen.length === 1 && seen[0].wallet === W1.toLowerCase(), "WS listener fired instantly");
-    ok(w.chatPost({ wallet: W1, text: "again" }).ok === false, "5s cooldown blocks rapid-fire");
+    ok(w.chatPost({ wallet: W1, text: "again" }).ok === true, "no cooldown — rapid messages allowed (product decision)");
     ok(w.chatPost({ wallet: "nope", text: "x" }).ok === false, "malformed wallet rejected");
     const rh = w.chatPost({ wallet: W2, text: "with handle", handle: "fletcher_fan" });
     ok(rh.ok === true && w.chatList().at(-1)?.handle === "fletcher_fan", "X handle stamped on the message");
