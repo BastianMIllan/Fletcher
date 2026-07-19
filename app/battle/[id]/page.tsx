@@ -711,9 +711,6 @@ export default function BattleArenaPage() {
             })}
           </div>
 
-          {/* per-battle table-talk — fixed size, players-only, closes with the battle */}
-          <BattleChat battleId={battle.id} battle={battle} />
-
           {/* actions */}
           {battle.status === "open" && !mySeat && seatsOpen > 0 && (
             <div className="bt-side-cta">
@@ -767,6 +764,10 @@ export default function BattleArenaPage() {
               </div>
             </div>
           )}
+
+          {/* per-battle table-talk — under the actions, stretching down to the rules.
+              Fills the panel's free space (never grows with messages; the list scrolls). */}
+          <BattleChat battleId={battle.id} battle={battle} />
 
           {/* pinned to the panel's bottom — the rules, always visible, never floating */}
           <p className="dim" style={{ fontSize: 11, lineHeight: 1.55, margin: "auto 2px 0", paddingTop: 14 }}>
