@@ -10,6 +10,7 @@
 // The pure `route()` is unit-tested; `createHandler`/`startServer` are the thin I/O shell.
 
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
+import { WebSocketServer, WebSocket } from "ws";
 import { POINTS_PER_GRAIL_HIT, POINTS_PER_USD_HYPER, POINTS_PER_USD_SLABZ, type RedemptionShip, type Worker } from "./worker";
 import { quoteRedemption } from "./domain/shipping";
 import type { RipInput } from "./orchestrator/rip";
@@ -285,22 +286,17 @@ export async function route(
     // Public lobby — open/running battles + recent results. Private battles never appear here.
     return { status: 200, body: { battles: worker.listBattles() }, headers: { "cache-control": "public, max-age=3" } };
   }
-  if (method === "POST" && path === "/chat-auth") {
-    // Sign ONCE to chat: a wallet signature mints a 24h token, so posting never pops the
-    // wallet again — and nobody can post under a wallet they don't control.
-    const bCA = (body ?? {}) as { wallet?: string; ts?: number; sig?: string };
-    if (!bCA.wallet) return { status: 400, body: { error: "missing wallet" } };
-    const authCA = await verifySig(bCA.wallet, `FLETCHER: chat ts ${bCA.ts}`, bCA.ts, bCA.sig);
-    if (authCA) return { status: 401, body: { error: authCA } };
-    return { status: 200, body: worker.chatAuth(bCA.wallet) };
-  }
   if (method === "POST" && path === "/battle-chat") {
-    const bCP = (body ?? {}) as { token?: string; text?: string };
-    const rCP = worker.chatPost({ token: String(bCP.token ?? ""), text: String(bCP.text ?? "") });
-    if (rCP.ok) return { status: 200, body: { ok: true } };
-    // 401 tells the client its token died (re-sign); anything else is just shown
-    const dead = /sign in|expired/i.test(rCP.error);
-    return { status: dead ? 401 : 400, body: { error: rCP.error } };
+    // No signature by product decision: the connected wallet's claim IS the identity.
+    // X-linked wallets post under their @handle (unless they've hidden the tag).
+    const bCP = (body ?? {}) as { wallet?: string; text?: string };
+    const link = bCP.wallet ? xlinks?.byWallet(bCP.wallet) : undefined;
+    const rCP = worker.chatPost({
+      wallet: String(bCP.wallet ?? ""),
+      text: String(bCP.text ?? ""),
+      handle: link && !link.hidden ? link.handle : undefined,
+    });
+    return rCP.ok ? { status: 200, body: { ok: true } } : { status: 400, body: { error: rCP.error } };
   }
   if (method === "GET" && path === "/battle-chat") {
     return { status: 200, body: { messages: worker.chatList() }, headers: { "cache-control": "no-store" } };
@@ -984,6 +980,62 @@ export async function startServer(opts: ServeOpts): Promise<{ server: Server; st
   const server = createServer(createHandler(opts.worker, log, opts.offers, opts.grail, opts.hyper, opts.slabz, opts.xlinks, opts.giveaway, opts.acp));
   await new Promise<void>((resolve) => server.listen(opts.port, resolve));
   log(`worker host listening on :${opts.port}`);
+
+  // ---- REALTIME FEED (/ws): push chat messages + new pack pulls the instant they land.
+  // Read-only fan-out — clients never send anything we act on. Polling stays as fallback.
+  type LiveSocket = WebSocket & { isAlive?: boolean };
+  const wss = new WebSocketServer({ server, path: "/ws", maxPayload: 1024 });
+  const broadcast = (obj: unknown) => {
+    const s = JSON.stringify(obj);
+    for (const c of wss.clients) if (c.readyState === WebSocket.OPEN) c.send(s);
+  };
+  wss.on("connection", (sock: LiveSocket) => {
+    if (wss.clients.size > 500) {
+      sock.close(); // abuse cap — the site never needs this many from real users
+      return;
+    }
+    sock.isAlive = true;
+    sock.on("pong", () => {
+      sock.isAlive = true;
+    });
+    sock.on("error", () => {});
+  });
+  wss.on("error", (e) => log(`ws feed error: ${String(e).slice(0, 100)}`));
+  const wsHeartbeat = setInterval(() => {
+    for (const c of wss.clients) {
+      const s = c as LiveSocket;
+      if (s.isAlive === false) {
+        s.terminate(); // missed a ping — reap the dead connection
+        continue;
+      }
+      s.isAlive = false;
+      try {
+        s.ping();
+      } catch {
+        /* dying socket */
+      }
+    }
+  }, 30_000);
+  wsHeartbeat.unref();
+  // chat: pushed the instant the worker accepts a post
+  opts.worker.chatListeners.add((m) => broadcast({ type: "chat", msg: m }));
+  // pulls: watch our own store (cheap, no HTTP) and push anything newer than boot
+  let lastPullAt = Date.now();
+  const pullWatch = setInterval(() => {
+    void opts.worker
+      .recentOpenings(6)
+      .then((os) => {
+        const fresh = (os as { at?: number }[]).filter((o) => (o.at ?? 0) > lastPullAt).sort((a, b) => (a.at ?? 0) - (b.at ?? 0));
+        for (const o of fresh) {
+          lastPullAt = Math.max(lastPullAt, o.at ?? 0);
+          broadcast({ type: "pull", pull: o });
+        }
+      })
+      .catch(() => {});
+  }, 5_000);
+  pullWatch.unref();
+  log("realtime feed up on /ws (chat + pulls)");
+
   await opts.worker.start(opts.fromBlock ?? 0);
   const stopTicker = opts.manager ? startTicker(opts.manager, opts.tickMs ?? 30_000, log) : () => {};
   opts.offers?.start?.();
@@ -992,6 +1044,9 @@ export async function startServer(opts: ServeOpts): Promise<{ server: Server; st
     stopTicker();
     opts.offers?.stop?.();
     opts.worker.stop();
+    clearInterval(wsHeartbeat);
+    clearInterval(pullWatch);
+    wss.close();
     await new Promise<void>((resolve) => server.close(() => resolve()));
     log("worker host stopped");
   };
