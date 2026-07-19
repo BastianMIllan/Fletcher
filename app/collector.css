@@ -4950,11 +4950,12 @@ body:has(.bt-page) .sc-footer {
   color: var(--sc-red);
 }
 
-/* ── per-battle table-talk: FIXED size (never grows), scrolls inside, players-only ── */
+/* ── per-battle table-talk: fills the panel's free space down to the rules text —
+   never grows WITH MESSAGES (the list scrolls inside), players-only ── */
 .bt-bchat {
   margin-top: 12px;
-  height: 208px;
-  flex: none;
+  flex: 1 1 auto;
+  min-height: 208px;
   display: flex;
   flex-direction: column;
   border: 1px solid rgba(154, 255, 0, 0.22);

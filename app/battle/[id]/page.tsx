@@ -711,18 +711,12 @@ export default function BattleArenaPage() {
             })}
           </div>
 
-          {/* per-battle table-talk — fixed size, players-only, closes with the battle */}
-          <BattleChat battleId={battle.id} battle={battle} />
-
           {/* actions */}
           {battle.status === "open" && !mySeat && seatsOpen > 0 && (
             <div className="bt-side-cta">
               <button className="sc-btn-primary" style={{ width: "100%", padding: "12px 0" }} disabled={!walletConnected || joinBusy} onClick={() => void join()}>
                 {joinPhase === "approving" ? "Approve in wallet…" : joinPhase === "depositing" ? "Confirm payment…" : `Join battle · $${depositUsd.toFixed(2)}`}
               </button>
-              <p className="dim" style={{ fontSize: 11, margin: "8px 0 0", textAlign: "center" }}>
-                = {usd(battle.priceUsd)} pack + bridge buffer, in USDG
-              </p>
               {battle.turbo && (
                 <p style={{ fontSize: 11.5, fontWeight: 700, color: "#9aff00", margin: "8px 0 0", textAlign: "center" }}>
                   ⚡ TURBO battle — winner takes the pot in USDG
@@ -767,6 +761,10 @@ export default function BattleArenaPage() {
               </div>
             </div>
           )}
+
+          {/* per-battle table-talk — under the actions, stretching down to the rules.
+              Fills the panel's free space (never grows with messages; the list scrolls). */}
+          <BattleChat battleId={battle.id} battle={battle} />
 
           {/* pinned to the panel's bottom — the rules, always visible, never floating */}
           <p className="dim" style={{ fontSize: 11, lineHeight: 1.55, margin: "auto 2px 0", paddingTop: 14 }}>
