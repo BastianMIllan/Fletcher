@@ -167,26 +167,78 @@ type CcNft = { nft_address?: string; name?: string; image?: string; insured_valu
 // just-won card, so enrich() can miss).
 type DasNft = {
   content?: {
+    json_uri?: string;
     files?: { uri?: string; cc_cdn?: string; cdn_uri?: string }[];
     links?: { image?: string };
     metadata?: { name?: string; attributes?: { trait_type?: string; value?: unknown }[] };
   };
 };
 
-export function parseWon(nftWon: unknown): { name?: string; image?: string; back?: string; insuredUsd?: number } {
+export type WonCard = {
+  name?: string;
+  image?: string;
+  back?: string;
+  insuredUsd?: number;
+  gradeCompany?: string;
+  grade?: string;
+  gradeNum?: string;
+  jsonUri?: string;
+};
+
+/** CC attribute rows -> the explicit grading fields. Shared by the DAS payload and the
+ *  hosted-JSON fallback — both carry the same trait_type names. */
+function gradingFromAttrs(attributes?: { trait_type?: string; value?: unknown }[]): Pick<WonCard, "gradeCompany" | "grade" | "gradeNum" | "insuredUsd"> {
+  const attrs = new Map((attributes ?? []).map((a) => [String(a?.trait_type), a?.value]));
+  const str = (k: string) => {
+    const v = attrs.get(k);
+    return typeof v === "string" && v.trim() ? v.trim() : typeof v === "number" ? String(v) : undefined;
+  };
+  const insured = Number(attrs.get("Insured Value"));
+  return {
+    gradeCompany: str("Grading Company"),
+    grade: str("The Grade"),
+    gradeNum: str("GradeNum"),
+    insuredUsd: Number.isFinite(insured) && insured > 0 ? insured : undefined,
+  };
+}
+
+export function parseWon(nftWon: unknown): WonCard {
   if (typeof nftWon === "string") return { name: nftWon || undefined };
   if (!nftWon || typeof nftWon !== "object") return {};
   const das = nftWon as DasNft;
   const meta = das.content?.metadata;
-  const attrs = new Map((meta?.attributes ?? []).map((a) => [String(a?.trait_type), a?.value]));
-  const insured = Number(attrs.get("Insured Value"));
   const img = (f?: { uri?: string; cc_cdn?: string; cdn_uri?: string }) => f?.cc_cdn || f?.cdn_uri || f?.uri;
   return {
     name: meta?.name || undefined,
     image: img(das.content?.files?.[0]) || das.content?.links?.image,
     back: img(das.content?.files?.[1]), // CC convention: files[1] = the card's back
-    insuredUsd: Number.isFinite(insured) && insured > 0 ? insured : undefined,
+    ...gradingFromAttrs(meta?.attributes),
+    jsonUri: das.content?.json_uri || undefined,
   };
+}
+
+/** The on-chain Metaplex name is capped at 32 BYTES — CC names routinely truncate the
+ *  grade clean off ("2020 Pokemon Japanese Sword & Sh"). When the DAS payload looks
+ *  truncated or lacks grading attrs, the hosted JSON is the authority: full name + the
+ *  same attribute rows. Best-effort with a hard timeout — cosmetic, never stalls a rip. */
+async function enrichFromJsonUri(won: WonCard): Promise<Partial<WonCard>> {
+  const suspicious = !won.name || Buffer.byteLength(won.name, "utf8") >= 30 || !won.gradeCompany;
+  if (!won.jsonUri || !suspicious) return {};
+  try {
+    const res = await fetch(won.jsonUri, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return {};
+    const j = (await res.json()) as { name?: string; attributes?: { trait_type?: string; value?: unknown }[] };
+    const g = gradingFromAttrs(j.attributes);
+    return {
+      name: typeof j.name === "string" && j.name.trim() ? j.name.trim() : undefined,
+      gradeCompany: g.gradeCompany,
+      grade: g.grade,
+      gradeNum: g.gradeNum,
+      insuredUsd: g.insuredUsd,
+    };
+  } catch {
+    return {}; // metadata host down — the DAS fields still carry the rip
+  }
 }
 
 /** Look the won card up in CC's getNfts pool (by machine + rarity, matched on nft_address)
@@ -292,19 +344,24 @@ export function liveCc(cfg: CcLiveConfig): CcAdapter {
       // There is nothing to custody/mirror — the buyback USDC lands in our Solana treasury
       // and is owed to the user. Surface it as an auto-sold result (autoSoldUsd set); the
       // saga credits the user instead of minting a mirror.
-      // PRIMARY metadata = the won asset itself (openPack's nftWon DAS object). The pool
-      // listing (enrich) often no longer contains a just-won card, so it's only a fallback.
+      // PRIMARY metadata = the won asset itself (openPack's nftWon DAS object). The hosted
+      // JSON supplies the FULL name + grading attrs when DAS looks truncated; the pool
+      // listing (enrich) often no longer contains a just-won card, so it's the last resort.
       const won = parseWon(open.nftWon);
+      const full = await enrichFromJsonUri(won);
       const extra = won.name && won.insuredUsd ? undefined : await enrich(base, machineSlug, open.rarity, open.nft_address);
 
       if (open.code === "TURBO_MODE_BUYBACK") {
         const autoSoldUsd = Number(open.buybackAmount ?? 0) / 1e6;
         const card: CardRef = {
           mint: open.nft_address,
-          name: won.name || extra?.name || "Common card",
+          name: full.name || won.name || extra?.name || "Common card",
           rarity: open.rarity || "Common",
-          insuredUsd: won.insuredUsd ?? extra?.insuredUsd ?? autoSoldUsd,
+          insuredUsd: won.insuredUsd ?? full.insuredUsd ?? extra?.insuredUsd ?? autoSoldUsd,
           image: won.image ?? extra?.image,
+          gradeCompany: won.gradeCompany ?? full.gradeCompany,
+          grade: won.grade ?? full.grade,
+          gradeNum: won.gradeNum ?? full.gradeNum,
           autoSold: true, // authoritative — set even if the amount is 0/malformed
           autoSoldUsd,
         };
@@ -314,11 +371,14 @@ export function liveCc(cfg: CcLiveConfig): CcAdapter {
 
       const card: CardRef = {
         mint: open.nft_address,
-        name: won.name || extra?.name || "Graded Card",
+        name: full.name || won.name || extra?.name || "Graded Card",
         rarity: open.rarity,
-        insuredUsd: won.insuredUsd ?? extra?.insuredUsd ?? 0,
+        insuredUsd: won.insuredUsd ?? full.insuredUsd ?? extra?.insuredUsd ?? 0,
         image: won.image ?? extra?.image,
         back: won.back,
+        gradeCompany: won.gradeCompany ?? full.gradeCompany,
+        grade: won.grade ?? full.grade,
+        gradeNum: won.gradeNum ?? full.gradeNum,
       };
       pulls.merge(idemKey, { result: card }); // crash after this point replays for free
       return card;

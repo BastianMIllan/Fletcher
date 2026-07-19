@@ -45,6 +45,13 @@ export type CardRef = {
   insuredUsd: number;
   image?: string; // front art
   back?: string; // back art (CC convention: asset files[1])
+  // EXPLICIT grading data from the asset's metadata attributes ("Grading Company" /
+  // "The Grade" / "GradeNum"). The on-chain Metaplex name is capped at 32 bytes and
+  // routinely truncates the grade away ("…Sword & Sh"), so the reveal/inventory must
+  // never depend on parsing it back out of `name`.
+  gradeCompany?: string; // "PSA" | "CGC" | "BGS" | …
+  grade?: string; // "EX-MT 6", "GEM MT 10" — the company's full label
+  gradeNum?: string; // "6", "9.5"
   // Set when CC's turbo mode auto-sold a Common win for USDC: there is NO card to
   // custody/mirror; the buyback (in dollars) is owed to the user and credited on Base.
   // `autoSold` is the authoritative flag (always true on a turbo buyback, even if the amount
