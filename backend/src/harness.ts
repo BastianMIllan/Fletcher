@@ -678,7 +678,7 @@ async function main(): Promise<void> {
       },
       cancelBattle: (i: { wallet: string }) =>
         i.wallet === player.address ? { ok: true } : { ok: false, error: "only the creator can cancel" },
-      listBattles: () => [{ id: "b_test1", status: "open", seatsClaimed: 1, seatsTotal: 2 }],
+      listBattles: () => [{ id: "b_test1", status: "open", seatsClaimed: 1, seatsTotal: 2, creator: "0x00000000000000000000000000000000000c4ea7" }],
       battleView: async (id: string) => (id === "b_test1" ? { id, status: "open", seats: [] } : null),
       machineStock: async (slug: string) => ({ regular: slug !== "espider_25", turbo: true }),
     } as unknown as Worker;
@@ -709,7 +709,19 @@ async function main(): Promise<void> {
     ok((await route(fakeBattleWorker, "POST", "/battle/cancel", { battleId: "b_test1", wallet: attacker.address, ts, sig: xSig })).status === 409,
       "battle: cancel by a non-creator -> 409");
 
-    ok((await route(fakeBattleWorker, "GET", "/battles", undefined)).status === 200, "battle: GET /battles serves the public lobby");
+    const lobbyPlain = await route(fakeBattleWorker, "GET", "/battles", undefined);
+    ok(lobbyPlain.status === 200 && (lobbyPlain.body as { battles: { creator?: string }[] }).battles[0]?.creator === "0x00000000000000000000000000000000000c4ea7",
+      "battle: GET /battles serves the public lobby with each row's creator");
+    // an X-linked creator resolves to their @handle on the row; a hidden link never leaks it
+    type XLinksArg = Parameters<typeof route>[8];
+    const linkedX = { byWallet: (w: string) => (w.endsWith("c4ea7") ? { handle: "fletch_maker", hidden: false } : undefined) } as unknown as XLinksArg;
+    const lobbyX = await route(fakeBattleWorker, "GET", "/battles", undefined, undefined, undefined, undefined, undefined, linkedX);
+    ok((lobbyX.body as { battles: { creatorHandle?: string }[] }).battles[0]?.creatorHandle === "fletch_maker",
+      "battle: X-linked creator carries @handle on the lobby row");
+    const hiddenX = { byWallet: () => ({ handle: "shy", hidden: true }) } as unknown as XLinksArg;
+    const lobbyH = await route(fakeBattleWorker, "GET", "/battles", undefined, undefined, undefined, undefined, undefined, hiddenX);
+    ok((lobbyH.body as { battles: { creatorHandle?: string }[] }).battles[0]?.creatorHandle === undefined,
+      "battle: hidden X link never exposes the handle on the lobby");
     ok((await route(fakeBattleWorker, "GET", "/battle/b_test1", undefined)).status === 200, "battle: GET /battle/:id serves the arena view");
     ok((await route(fakeBattleWorker, "GET", "/battle/b_nope", undefined)).status === 404, "battle: unknown battle -> 404");
 

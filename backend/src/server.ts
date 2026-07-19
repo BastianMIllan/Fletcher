@@ -274,7 +274,13 @@ export async function route(
   }
   if (method === "GET" && path === "/battles") {
     // Public lobby — open/running battles + recent results. Private battles never appear here.
-    return { status: 200, body: { battles: worker.listBattles() }, headers: { "cache-control": "public, max-age=3" } };
+    // Each row carries its creator; X-linked creators get their @handle too (unless hidden),
+    // so the hub can render "by @handle" as a link to their profile.
+    const lobbyRows = worker.listBattles().map((r) => {
+      const link = r.creator ? xlinks?.byWallet(r.creator) : undefined;
+      return link && !link.hidden ? { ...r, creatorHandle: link.handle } : r;
+    });
+    return { status: 200, body: { battles: lobbyRows }, headers: { "cache-control": "public, max-age=3" } };
   }
   if (method === "POST" && path === "/battle-chat") {
     // No signature by product decision: the connected wallet's claim IS the identity.

@@ -1655,7 +1655,7 @@ export class Worker {
   }
 
   /** Public lobby list — open + running battles, newest first, plus a few recent results. */
-  listBattles(): Array<Pick<Battle, "id" | "machineSlug" | "priceUsd" | "seatsTotal" | "status" | "createdAt" | "winnerWallet"> & { seatsClaimed: number; prizeUsd?: number; turbo?: boolean }> {
+  listBattles(): Array<Pick<Battle, "id" | "machineSlug" | "priceUsd" | "seatsTotal" | "status" | "createdAt" | "winnerWallet" | "creator"> & { seatsClaimed: number; prizeUsd?: number; turbo?: boolean }> {
     this.loadBattles();
     const pub = [...this.battles.values()].filter((b) => b.visibility === "public");
     const live = pub.filter((b) => ["open", "ripping", "settling"].includes(b.status)).sort((a, z) => z.createdAt - a.createdAt);
@@ -1669,6 +1669,7 @@ export class Worker {
       status: b.status,
       createdAt: b.createdAt,
       winnerWallet: b.winnerWallet,
+      creator: b.creator,
       turbo: !!b.turbo,
       // the pot the winner took home — every card's insured value, summed. Only meaningful
       // once cards landed (settled); undefined while the battle is still open/ripping.
