@@ -564,35 +564,44 @@ export default function BattleArenaPage() {
                 <div className="bt-win-title">
                   {user.address && battle.winnerWallet?.toLowerCase() === user.address.toLowerCase() ? "YOU WON" : "WINNER"}
                 </div>
-                {battle.winnerSeat !== undefined && battle.seats[battle.winnerSeat]?.card?.image && (
-                  <div className="bt-win-cardwrap">
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img className="bt-win-card" src={cardImg(battle.seats[battle.winnerSeat]!.card!.image)} alt="" />
+                <div className="bt-win-cols">
+                  {/* HERO: the winning card, big, with its value */}
+                  <div className="bt-win-hero">
+                    {battle.winnerSeat !== undefined && battle.seats[battle.winnerSeat]?.card?.image && (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img className="bt-win-card" src={cardImg(battle.seats[battle.winnerSeat]!.card!.image)} alt="" />
+                    )}
+                    <div className="bt-win-heroval">
+                      ${money(battle.seats[battle.winnerSeat ?? 0]?.card?.insuredUsd ?? 0)}
+                    </div>
                   </div>
-                )}
-                <div className="bt-win-wallet">{short(battle.winnerWallet)}</div>
 
-                {/* THE HAUL — every slab won, each with its insured value */}
-                <div className="bt-win-haul">
-                  {battle.seats
-                    .filter((s) => s.card)
-                    .map((s, i) => (
-                      <div key={i} className="bt-win-slab">
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img src={cardImg(s.card!.image)} alt="" />
-                        <div className="bt-win-slab-name">{s.card!.name}</div>
-                        <div className="bt-win-slab-val">${money(s.card!.insuredUsd)}</div>
-                      </div>
-                    ))}
+                  {/* THE HAUL as a priced list + the total */}
+                  <div className="bt-win-side">
+                    <div className="bt-win-wallet">{short(battle.winnerWallet)}</div>
+                    <div className="bt-win-takes">takes all {battle.seats.length} slabs</div>
+                    <div className="bt-win-list">
+                      {battle.seats
+                        .filter((s) => s.card)
+                        .map((s, i) => (
+                          <div key={i} className="bt-win-lrow">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img src={cardImg(s.card!.image)} alt="" />
+                            <div className="bt-win-lname">{s.card!.name}</div>
+                            <div className="bt-win-lval">${money(s.card!.insuredUsd)}</div>
+                          </div>
+                        ))}
+                    </div>
+                    <div className="bt-win-total">
+                      <span>Total won</span>
+                      <b>
+                        ${money(battle.seats.reduce((s, x) => s + (x.card?.insuredUsd ?? 0), 0))}
+                        {battle.cashPotUsd ? <em>+ ${money(battle.cashPotUsd)} cash in USDG</em> : null}
+                      </b>
+                    </div>
+                    {battle.tieBreak && <div className="dim" style={{ fontSize: 10.5, marginTop: 8 }}>{battle.tieBreak}</div>}
+                  </div>
                 </div>
-
-                {/* the number that matters */}
-                <div className="bt-win-total">
-                  <span>Total won</span>
-                  ${money(battle.seats.reduce((s, x) => s + (x.card?.insuredUsd ?? 0), 0))}
-                  {battle.cashPotUsd ? <em>+ ${money(battle.cashPotUsd)} cash in USDG</em> : null}
-                </div>
-                {battle.tieBreak && <div className="dim" style={{ fontSize: 11, marginTop: 8 }}>{battle.tieBreak}</div>}
               </div>
             </div>
           )}
