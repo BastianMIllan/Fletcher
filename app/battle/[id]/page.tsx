@@ -561,21 +561,36 @@ export default function BattleArenaPage() {
           {crowned && !activeReveal && (
             <div className="bt-win">
               <div className="bt-win-inner">
-                <div className="bt-win-title">WINNER</div>
+                <div className="bt-win-title">
+                  {user.address && battle.winnerWallet?.toLowerCase() === user.address.toLowerCase() ? "YOU WON" : "WINNER"}
+                </div>
                 {battle.winnerSeat !== undefined && battle.seats[battle.winnerSeat]?.card?.image && (
                   <div className="bt-win-cardwrap">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img className="bt-win-card" src={cardImg(battle.seats[battle.winnerSeat]!.card!.image)} alt="" />
-                    <div className="bt-win-cardname">
-                      {battle.seats[battle.winnerSeat]!.card!.name}
-                      <span className="bt-win-cardval"> ${money(battle.seats[battle.winnerSeat]!.card!.insuredUsd)}</span>
-                    </div>
                   </div>
                 )}
                 <div className="bt-win-wallet">{short(battle.winnerWallet)}</div>
-                <div className="bt-win-pot">
-                  takes all {battle.seats.length} cards ·{" "}
-                  <strong>${money(battle.seats.reduce((s, x) => s + (x.card?.insuredUsd ?? 0), 0))}</strong> insured
+
+                {/* THE HAUL — every slab won, each with its insured value */}
+                <div className="bt-win-haul">
+                  {battle.seats
+                    .filter((s) => s.card)
+                    .map((s, i) => (
+                      <div key={i} className="bt-win-slab">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img src={cardImg(s.card!.image)} alt="" />
+                        <div className="bt-win-slab-name">{s.card!.name}</div>
+                        <div className="bt-win-slab-val">${money(s.card!.insuredUsd)}</div>
+                      </div>
+                    ))}
+                </div>
+
+                {/* the number that matters */}
+                <div className="bt-win-total">
+                  <span>Total won</span>
+                  ${money(battle.seats.reduce((s, x) => s + (x.card?.insuredUsd ?? 0), 0))}
+                  {battle.cashPotUsd ? <em>+ ${money(battle.cashPotUsd)} cash in USDG</em> : null}
                 </div>
                 {battle.tieBreak && <div className="dim" style={{ fontSize: 11, marginTop: 8 }}>{battle.tieBreak}</div>}
               </div>

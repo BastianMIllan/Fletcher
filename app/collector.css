@@ -3807,7 +3807,7 @@ a.cc-link-x {
 .bt-drops-marquee {
   display: flex;
   width: max-content;
-  animation: btMarquee 40s linear infinite;
+  animation: btMarquee 65s linear infinite;
 }
 .bt-drops:hover .bt-drops-marquee {
   animation-play-state: paused; /* stop to read */
@@ -4643,6 +4643,64 @@ a.cc-link-x {
 @keyframes btWinPop {
   from { transform: scale(0.82); opacity: 0; }
   to { transform: scale(1); opacity: 1; }
+}
+/* THE HAUL — every slab the winner takes, thumb + name + value */
+.bt-win-haul {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+.bt-win-slab {
+  width: 84px;
+}
+.bt-win-slab img {
+  width: 46px;
+  height: 64px;
+  object-fit: cover;
+  border-radius: 6px;
+  box-shadow: 0 6px 14px rgba(0, 0, 0, 0.6);
+}
+.bt-win-slab-name {
+  font-size: 9px;
+  color: var(--sc-text-dim, #868c97);
+  line-height: 1.3;
+  margin-top: 4px;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.bt-win-slab-val {
+  font-family: var(--font-tech, var(--font-mono, monospace));
+  font-weight: 900;
+  font-size: 12px;
+  color: #9aff00;
+  margin-top: 2px;
+}
+/* the number that matters — big Orbitron total */
+.bt-win-total {
+  margin-top: 14px;
+  font-family: var(--font-tech, var(--font-mono, monospace));
+  font-weight: 900;
+  font-size: 30px;
+  color: #9aff00;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.9), 0 6px 16px rgba(0, 0, 0, 0.8);
+}
+.bt-win-total span {
+  display: block;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--sc-text-dim, #868c97);
+  margin-bottom: 3px;
+}
+.bt-win-total em {
+  display: block;
+  font-style: normal;
+  font-size: 13px;
+  margin-top: 3px;
 }
 .bt-win-title {
   font-family: var(--font-tech, var(--font-display)); /* Orbitron — same face as the price */
