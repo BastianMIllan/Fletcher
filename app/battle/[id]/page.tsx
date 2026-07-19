@@ -561,12 +561,12 @@ export default function BattleArenaPage() {
           {crowned && !activeReveal && (
             <div className="bt-win">
               <div className="bt-win-inner">
-                <div className="bt-win-title">
-                  {user.address && battle.winnerWallet?.toLowerCase() === user.address.toLowerCase() ? "YOU WON" : "WINNER"}
-                </div>
                 <div className="bt-win-cols">
-                  {/* HERO: the winning card, big, with its value */}
+                  {/* HERO: WINNER over the winning card, big, with its value */}
                   <div className="bt-win-hero">
+                    <div className="bt-win-title">
+                      {user.address && battle.winnerWallet?.toLowerCase() === user.address.toLowerCase() ? "YOU WON" : "WINNER"}
+                    </div>
                     {battle.winnerSeat !== undefined && battle.seats[battle.winnerSeat]?.card?.image && (
                       // eslint-disable-next-line @next/next/no-img-element
                       <img className="bt-win-card" src={cardImg(battle.seats[battle.winnerSeat]!.card!.image)} alt="" />

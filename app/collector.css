@@ -4648,14 +4648,15 @@ a.cc-link-x {
   from { transform: scale(0.86); opacity: 0; }
   to { transform: scale(1); opacity: 1; }
 }
+/* lives INSIDE the hero column — WINNER sits directly over the winning card */
 .bt-win-title {
   font-family: var(--font-tech, var(--font-display)); /* Orbitron — same face as the price */
   font-weight: 900;
-  font-size: clamp(28px, 6cqh, 40px);
-  letter-spacing: 0.16em;
+  font-size: clamp(24px, 5cqh, 34px);
+  letter-spacing: 0.14em;
   color: var(--sc-red);
   text-shadow: 0 0 34px rgba(154, 255, 0, 0.65);
-  margin-bottom: 18px;
+  margin-bottom: 14px;
   animation: btWinGlow 1.8s ease-in-out infinite;
 }
 @keyframes btWinGlow {
