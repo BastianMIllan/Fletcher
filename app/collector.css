@@ -4771,6 +4771,14 @@ a.cc-link-x {
   color: #9aff00;
   margin-top: 2px;
 }
+/* the overlay is pointer-events:none — the replay button opts back in */
+.bt-win-replay {
+  pointer-events: auto;
+  margin-top: 14px;
+  width: 100%;
+  padding: 9px 0;
+  font-size: 12.5px;
+}
 
 /* ---- demo control bar (NEXT_PUBLIC_DEMO only) ---- */
 /* DEMO controls — a strip at the bottom of the participants panel (nothing floats

@@ -312,6 +312,16 @@ export default function BattleArenaPage() {
   );
   const art = packArt(battle?.machineSlug ?? "pokemon_1000");
 
+  // REPLAY a finished battle: rewind the reveal queue and let the whole theater play again
+  // from the real recorded data — packs back on the mat, each cinematic in order, winner.
+  const replay = useCallback(() => {
+    if (revealTimer.current) clearTimeout(revealTimer.current);
+    skipCinematics.current = false;
+    startedFor.current = -1;
+    setActiveReveal(null);
+    setRevealedUpTo(0);
+  }, []);
+
   const join = useCallback(async () => {
     if (!battle) return;
     setErr(null);
@@ -599,6 +609,9 @@ export default function BattleArenaPage() {
                         {battle.cashPotUsd ? <em>+ ${money(battle.cashPotUsd)} cash in USDG</em> : null}
                       </b>
                     </div>
+                    <button className="sc-btn bt-win-replay" onClick={replay}>
+                      ↻ Watch replay
+                    </button>
                     {battle.tieBreak && <div className="dim" style={{ fontSize: 10.5, marginTop: 8 }}>{battle.tieBreak}</div>}
                   </div>
                 </div>
