@@ -487,6 +487,7 @@ function ChatRail() {
   const listRef = useRef<HTMLDivElement>(null);
   const stick = useRef(true); // pinned to the bottom unless the user scrolled up
 
+  // polling is the FALLBACK — the WebSocket below delivers messages instantly
   useEffect(() => {
     const cfg = ripLiveConfig();
     if (!cfg) return;
@@ -496,14 +497,15 @@ function ChatRail() {
       if (!dead) setMsgs(m);
     };
     void loadMsgs();
-    const t = setInterval(() => void loadMsgs(), 4000);
+    const t = setInterval(() => void loadMsgs(), 10000);
     return () => {
       dead = true;
       clearInterval(t);
     };
   }, []);
 
-  // live PULLS into the feed — the whole app's rips, polled and merged by timestamp
+  // live PULLS into the feed — the whole app's rips (WS pushes them instantly; this poll
+  // backfills history + covers reconnect gaps)
   useEffect(() => {
     const cfg = ripLiveConfig();
     if (!cfg) return;
@@ -518,10 +520,63 @@ function ChatRail() {
       }
     };
     void loadPulls();
-    const t = setInterval(() => void loadPulls(), 15000);
+    const t = setInterval(() => void loadPulls(), 30000);
     return () => {
       dead = true;
       clearInterval(t);
+    };
+  }, []);
+
+  // REALTIME: one WebSocket to the worker's /ws feed — chat + pulls land the instant they
+  // happen. Reconnects with backoff, gives up after a few tries (polling still covers us —
+  // e.g. the local demo worker has no WS at all).
+  useEffect(() => {
+    const cfg = ripLiveConfig();
+    if (!cfg) return;
+    let ws: WebSocket | null = null;
+    let dead = false;
+    let attempts = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const connect = () => {
+      if (dead || attempts > 5) return;
+      attempts += 1;
+      try {
+        ws = new WebSocket(`${cfg.workerUrl.replace(/^http/, "ws")}/ws`);
+      } catch {
+        return;
+      }
+      ws.onopen = () => {
+        attempts = 0;
+      };
+      ws.onmessage = (ev) => {
+        try {
+          const d = JSON.parse(String(ev.data)) as { type?: string; msg?: ChatMsg; pull?: PullEvt };
+          if (d.type === "chat" && d.msg) {
+            const m = d.msg;
+            setMsgs((cur) => (cur.some((x) => x.at === m.at && x.wallet === m.wallet && x.text === m.text) ? cur : [...cur, m].slice(-150)));
+          }
+          if (d.type === "pull" && d.pull?.name) {
+            const p = d.pull;
+            setPulls((cur) => (cur.some((x) => x.at === p.at && x.name === p.name) ? cur : [p, ...cur].slice(0, 12)));
+          }
+        } catch {
+          /* not our frame */
+        }
+      };
+      ws.onclose = () => {
+        if (!dead) timer = setTimeout(connect, Math.min(15000, 1000 * 2 ** attempts));
+      };
+      ws.onerror = () => {};
+    };
+    connect();
+    return () => {
+      dead = true;
+      if (timer) clearTimeout(timer);
+      try {
+        ws?.close();
+      } catch {
+        /* already gone */
+      }
     };
   }, []);
 
