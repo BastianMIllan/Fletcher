@@ -387,6 +387,37 @@ export async function postChat(
   }
 }
 
+// per-battle table-talk: players-only posts, closes when the battle ends
+export async function fetchBattleChat(workerUrl: string, battleId: string): Promise<ChatMsg[]> {
+  try {
+    const r = await fetch(`${workerUrl}/battle-chat/${encodeURIComponent(battleId)}`, { cache: "no-store" });
+    if (!r.ok) return [];
+    return ((await r.json()) as { messages?: ChatMsg[] }).messages ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function postBattleChat(
+  workerUrl: string,
+  battleId: string,
+  wallet: string,
+  text: string
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    const r = await fetch(`${workerUrl}/battle-chat/${encodeURIComponent(battleId)}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ wallet, text }),
+    });
+    if (r.ok) return { ok: true };
+    const d = (await r.json().catch(() => ({}))) as { error?: string };
+    return { ok: false, error: d.error ?? `chat error ${r.status}` };
+  } catch {
+    return { ok: false, error: "network error — try again" };
+  }
+}
+
 /** Can this machine serve a REGULAR rip right now, and if not, does TURBO fill?
  *  Drives the battle-creation modal's turbo notice / empty gate. Fails OPEN (both true)
  *  on a network blip — the worker re-checks at creation anyway. */

@@ -630,9 +630,21 @@ function ChatRail() {
         {feed.map((item, i) =>
           item.kind === "msg" ? (
             <div key={`m-${item.at}-${i}`} className="bt-chat-msg">
-              <span className="bt-chat-who" style={{ color: `hsl(${walletHue(item.m.wallet)}, 80%, 66%)` }}>
-                {item.m.handle ? `@${item.m.handle}` : short(item.m.wallet)}
-              </span>
+              {item.m.handle ? (
+                <a
+                  className="bt-chat-who bt-chat-xlink"
+                  href={`https://x.com/${item.m.handle}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ color: `hsl(${walletHue(item.m.wallet)}, 80%, 66%)` }}
+                >
+                  @{item.m.handle}
+                </a>
+              ) : (
+                <span className="bt-chat-who" style={{ color: `hsl(${walletHue(item.m.wallet)}, 80%, 66%)` }}>
+                  {short(item.m.wallet)}
+                </span>
+              )}
               <span className="bt-chat-text">{item.m.text}</span>
             </div>
           ) : (
