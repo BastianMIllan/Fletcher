@@ -4179,7 +4179,7 @@ a.pf-name:hover { text-decoration: underline; }
   display: flex;
   gap: 32px;
   flex: none;
-  margin-left: auto; /* the X edit-button zone, repurposed for the stats */
+  margin-left: 8px; /* right beside the profile picture */
   padding-bottom: 10px;
 }
 .pf-total {
