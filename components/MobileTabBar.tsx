@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { useScalpers } from "./providers";
 
 /* Bottom tab bar — the phone-app navigation. Desktop never sees this (display
    is gated in globals.css at <=720px, exactly where .sc-nav-links disappear). */
@@ -25,12 +26,11 @@ function MarketIcon() {
     </svg>
   );
 }
-function GamesIcon() {
+function ProfileIcon() {
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M6.5 7h11a4.5 4.5 0 0 1 4.4 5.4l-.8 4a3 3 0 0 1-5.2 1.4L14 16h-4l-1.9 1.8a3 3 0 0 1-5.2-1.4l-.8-4A4.5 4.5 0 0 1 6.5 7z" />
-      <path d="M8 10.2v3.2M6.4 11.8h3.2" />
-      <path d="M16.4 10.6h.01M18.2 12.8h.01" />
+      <rect x="8" y="4" width="8" height="8" rx="2.4" />
+      <path d="M4.5 20.5c1.3-3.4 4-5 7.5-5s6.2 1.6 7.5 5" />
     </svg>
   );
 }
@@ -53,26 +53,27 @@ function VaultIcon() {
   );
 }
 
-const TABS: { href: string; label: string; Icon: () => React.JSX.Element }[] = [
-  { href: "/gacha", label: "Gacha", Icon: PackIcon },
-  { href: "/market", label: "Market", Icon: MarketIcon },
-  { href: "/games", label: "Games", Icon: GamesIcon },
-  { href: "/pulls", label: "Pulls", Icon: PullsIcon },
-  { href: "/inventory", label: "Vault", Icon: VaultIcon },
-];
-
-/* The Games tab stays lit on its sub-games too (battles ride under Games on mobile —
-   a sixth bottom tab would crowd the bar). */
-const GAME_ROUTES = ["/games", "/grail", "/hyper", "/scratch", "/battles", "/battle"];
-
 export default function MobileTabBar() {
   const path = usePathname();
+  const { user, mounted, walletConnected } = useScalpers();
+  // Profile replaced Games on the bar (profile > games). No wallet yet -> the holders
+  // feed, where connect + search live.
+  const profileHref = mounted && walletConnected && user.address ? `/profile/${user.address}` : "/holders";
+  const TABS: { href: string; label: string; Icon: () => React.JSX.Element }[] = [
+    { href: "/gacha", label: "Gacha", Icon: PackIcon },
+    { href: "/market", label: "Market", Icon: MarketIcon },
+    { href: profileHref, label: "Profile", Icon: ProfileIcon },
+    { href: "/pulls", label: "Pulls", Icon: PullsIcon },
+    { href: "/inventory", label: "Vault", Icon: VaultIcon },
+  ];
   const isActive = (href: string) =>
-    href === "/games" ? GAME_ROUTES.some((r) => path === r || path.startsWith(r + "/")) : path === href || path.startsWith(href + "/");
+    href === profileHref
+      ? path.startsWith("/profile") || path.startsWith("/holders")
+      : path === href || path.startsWith(href + "/");
   return (
     <nav className="sc-tabbar" aria-label="Primary">
       {TABS.map(({ href, label, Icon }) => (
-        <Link key={href} href={href} className={`sc-tab${isActive(href) ? " is-active" : ""}`}>
+        <Link key={label} href={href} className={`sc-tab${isActive(href) ? " is-active" : ""}`}>
           <Icon />
           <span>{label}</span>
         </Link>
