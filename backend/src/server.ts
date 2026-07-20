@@ -363,6 +363,8 @@ export async function route(
     const slabs = byOwner.get(pWallet) ?? [];
     const pLink = xlinks?.byWallet(pWallet);
     const pMedia = profiles?.get(pWallet);
+    // $FLETCHER position — best-effort (an RPC/price blip never breaks the profile)
+    const pFletcher = await worker.fletcherHoldings(pWallet).catch(() => undefined);
     return {
       status: 200,
       body: {
@@ -373,6 +375,7 @@ export async function route(
           bio: pMedia?.bio,
           banner: pMedia?.banner,
           avatar: pMedia?.avatar,
+          fletcher: pFletcher,
           slabs,
           valueUsd: slabs.reduce((s, x) => s + (x.insuredUsd || 0), 0),
         },

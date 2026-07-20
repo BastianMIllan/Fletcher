@@ -2548,6 +2548,50 @@ export class Worker {
     return this.holdersScanInflight;
   }
 
+  // ---- $FLETCHER holdings (profile stat + the gold verified badge) ----
+  private fletcherPxCache: { at: number; px: number } | null = null;
+
+  /** DexScreener price for $FLETCHER, cached 5 min — profiles must never hammer the API.
+   *  A miss returns 0 (tokens still display; the USD figure just reads $0 until it heals). */
+  private async fletcherPriceUsd(): Promise<number> {
+    if (this.fletcherPxCache && Date.now() - this.fletcherPxCache.at < 5 * 60_000) return this.fletcherPxCache.px;
+    const token = process.env.FLETCHER_TOKEN || "0x5f18b02b8320ef1c5b7d7a5a8bad482a767f4716";
+    try {
+      const r = await fetch(`https://api.dexscreener.com/latest/dex/tokens/${token}`, {
+        headers: { accept: "application/json" },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (r.ok) {
+        const pairs = ((await r.json()) as { pairs?: { baseToken?: { address?: string }; priceUsd?: string; liquidity?: { usd?: number } }[] }).pairs ?? [];
+        const mine = pairs
+          .filter((p) => String(p?.baseToken?.address ?? "").toLowerCase() === token.toLowerCase() && Number(p?.priceUsd) > 0)
+          .sort((a, b) => Number(b?.liquidity?.usd ?? 0) - Number(a?.liquidity?.usd ?? 0));
+        const px = Number(mine[0]?.priceUsd);
+        if (Number.isFinite(px) && px > 0) {
+          this.fletcherPxCache = { at: Date.now(), px };
+          return px;
+        }
+      }
+    } catch {
+      /* price feed blip — fall through */
+    }
+    return this.fletcherPxCache?.px ?? 0;
+  }
+
+  /** A wallet's $FLETCHER position: whole tokens + USD value. The profile shows it as the
+   *  HODL stat, and >= $50 earns the gold verified badge (same floor as giveaway eligibility). */
+  async fletcherHoldings(wallet: string): Promise<{ tokens: number; usd: number }> {
+    const token = process.env.FLETCHER_TOKEN || "0x5f18b02b8320ef1c5b7d7a5a8bad482a767f4716";
+    const { Contract, formatUnits } = await import("ethers");
+    const erc = new Contract(token, ["function balanceOf(address) view returns (uint256)"], this.cfg.evm.signer) as unknown as {
+      balanceOf(a: string): Promise<bigint>;
+    };
+    const bal = await erc.balanceOf(wallet);
+    const tokens = Number(formatUnits(bal, 18));
+    const px = await this.fletcherPriceUsd();
+    return { tokens, usd: tokens * px };
+  }
+
   /** Read the real card's Metaplex metadata (raw RPC, no DAS dependency) + its hosted JSON. */
   private async solanaNftMeta(
     mint: string

@@ -793,6 +793,7 @@ async function main(): Promise<void> {
     const wB = "0x000000000000000000000000000000000000b0bb";
     const holdersWorker = {
       ...fakeBattleWorker,
+      fletcherHoldings: async () => ({ tokens: 1_400_000, usd: 500 }),
       holdersByOwner: async () =>
         new Map([
           [wA, [{ tokenId: "1", mint: "M1", name: "Card One PSA 10", insuredUsd: 100 }, { tokenId: "2", mint: "M2", name: "Card Two", insuredUsd: 40 }]],
@@ -817,6 +818,9 @@ async function main(): Promise<void> {
     const pEmpty = await route(holdersWorker, "GET", "/profile/0x000000000000000000000000000000000000dead", undefined, undefined, undefined, undefined, undefined, holdersX);
     ok(pEmpty.status === 200 && (pEmpty.body as { profile: { slabs: unknown[] } }).profile.slabs.length === 0,
       "profile: every wallet has a profile — zero slabs is a valid answer");
+    const pFl = (pEmpty.body as { profile: { fletcher?: { tokens: number; usd: number } } }).profile.fletcher;
+    ok(pFl?.tokens === 1_400_000 && pFl?.usd === 500,
+      "profile: $FLETCHER holdings (tokens + usd) ride the profile");
 
     // PROFILE MEDIA — owner-signed banner/avatar; the store's URLs ride the public reads
     const pmStore = new Map<string, { banner?: string; avatar?: string }>();
