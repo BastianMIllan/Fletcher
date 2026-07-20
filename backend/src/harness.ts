@@ -817,6 +817,32 @@ async function main(): Promise<void> {
     const pEmpty = await route(holdersWorker, "GET", "/profile/0x000000000000000000000000000000000000dead", undefined, undefined, undefined, undefined, undefined, holdersX);
     ok(pEmpty.status === 200 && (pEmpty.body as { profile: { slabs: unknown[] } }).profile.slabs.length === 0,
       "profile: every wallet has a profile — zero slabs is a valid answer");
+
+    // PROFILE MEDIA — owner-signed banner/avatar; the store's URLs ride the public reads
+    const pmStore = new Map<string, { banner?: string; avatar?: string }>();
+    const fakeProfiles = {
+      get: (w: string) => pmStore.get(w.toLowerCase()),
+      set: (w: string, patch: Record<string, string>) => pmStore.set(w.toLowerCase(), { ...pmStore.get(w.toLowerCase()), ...patch }),
+    } as unknown as Parameters<typeof route>[11];
+    const pmTs = Date.now();
+    ok((await route(holdersWorker, "POST", "/profile-media", { wallet: player.address, kind: "banner", data: "aGk=", mime: "image/png", ts: pmTs, sig: "0xbad" }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakeProfiles)).status === 401,
+      "profile media: a forged signature is rejected");
+    ok((await route(holdersWorker, "POST", "/profile-media", { wallet: player.address, kind: "poster", data: "aGk=", mime: "image/png" }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakeProfiles)).status === 400,
+      "profile media: unknown kind is rejected");
+    // signed but Pinata unconfigured in tests -> a clean 400 from the pin helper, never a crash
+    const pmSig = await player.signMessage(`FLETCHER: profile-media avatar ts ${pmTs}`);
+    const pmRes = await route(holdersWorker, "POST", "/profile-media", { wallet: player.address, kind: "avatar", data: "aGk=", mime: "image/png", ts: pmTs, sig: pmSig }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakeProfiles);
+    ok(pmRes.status === 400 && /PINATA_JWT|image/i.test(String((pmRes.body as { error?: string }).error)),
+      "profile media: signed upload without Pinata config fails clean (or on content), no store write");
+    // stored media rides the public profile read
+    pmStore.set(wA, { banner: "https://gw/ipfs/b1", avatar: "https://gw/ipfs/a1" });
+    const pMedia = await route(holdersWorker, "GET", `/profile/${wA}`, undefined, undefined, undefined, undefined, undefined, holdersX, undefined, undefined, fakeProfiles);
+    const pmProf = (pMedia.body as { profile: { banner?: string; avatar?: string } }).profile;
+    ok(pMedia.status === 200 && pmProf.banner === "https://gw/ipfs/b1" && pmProf.avatar === "https://gw/ipfs/a1",
+      "profile media: banner + avatar ride the public profile");
+    const hMedia = await route(holdersWorker, "GET", "/holders", undefined, undefined, undefined, undefined, undefined, holdersX, undefined, undefined, fakeProfiles);
+    ok((hMedia.body as { holders: { wallet: string; avatar?: string }[] }).holders.find((h) => h.wallet === wA)?.avatar === "https://gw/ipfs/a1",
+      "profile media: custom avatar rides the holders feed");
   }
 
   console.log(`\n${pass} passed, ${fail} failed\n`);

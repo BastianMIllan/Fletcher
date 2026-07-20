@@ -19,6 +19,7 @@ import type { MemberBuyInput } from "./orchestrator/member-buy";
 import type { SellInput } from "./orchestrator/sell";
 import { xLinkMessage, xUnlinkMessage, xTagVisibilityMessage, type XLinkStore } from "./xbot";
 import { maintenanceUntil, setMaintenance } from "./maintenance";
+import { pinProfileImage, type ProfileStore } from "./profiles";
 import { createReferral, resolveReferral, referralByWallet } from "./referral";
 
 export type RouteResult = { status: number; body: unknown; headers?: Record<string, string> };
@@ -79,7 +80,8 @@ export async function route(
   slabz?: SlabzProvider,
   xlinks?: XLinkStore,
   giveaway?: GiveawayProvider,
-  acp?: AcpProvider
+  acp?: AcpProvider,
+  profiles?: ProfileStore
 ): Promise<RouteResult> {
   // Indexers/wallets often probe with HEAD before GET (notably for /meta tokenURIs); a 404 on
   // HEAD makes them mark the URI dead. Node strips the body for HEAD responses automatically.
@@ -291,6 +293,25 @@ export async function route(
     const r = worker.cancelBattle({ battleId: bBX.battleId, wallet: bBX.wallet });
     return r.ok ? { status: 200, body: { cancelled: true } } : { status: 409, body: { error: r.error } };
   }
+  if (method === "POST" && path === "/profile-media") {
+    // OWNER-SIGNED banner/avatar upload. The image rides as base64 (hard caps + magic-number
+    // sniff in profiles.ts), pins to Pinata server-side (the key never reaches a browser),
+    // and only the gateway URL is stored. The signature proves wallet ownership.
+    const bPM = (body ?? {}) as { wallet?: string; kind?: string; data?: string; mime?: string; ts?: number; sig?: string };
+    const pmKind = bPM.kind === "banner" || bPM.kind === "avatar" ? bPM.kind : undefined;
+    if (!pmKind || !bPM.data || !bPM.mime) return { status: 400, body: { error: "need kind (banner|avatar), data (base64) and mime" } };
+    if (!bPM.wallet || !/^0x[0-9a-fA-F]{40}$/.test(bPM.wallet)) return { status: 400, body: { error: "need a valid 0x wallet" } };
+    if (!profiles) return { status: 400, body: { error: "profiles not configured on this worker" } };
+    const authPM = await verifySig(bPM.wallet, `FLETCHER: profile-media ${pmKind} ts ${bPM.ts}`, bPM.ts, bPM.sig);
+    if (authPM) return { status: 401, body: { error: authPM } };
+    try {
+      const { url } = await pinProfileImage({ wallet: bPM.wallet, kind: pmKind, data: bPM.data, mime: bPM.mime });
+      profiles.set(bPM.wallet, { [pmKind]: url });
+      return { status: 200, body: { url } };
+    } catch (e) {
+      return { status: 400, body: { error: String((e as { message?: string })?.message ?? e).slice(0, 200) } };
+    }
+  }
   if (method === "GET" && path === "/holders") {
     // The holders feed: every wallet holding a SLAB (mirror) on the app, biggest bags
     // first. X-linked wallets show their @handle (unless hidden). Slabs only — never
@@ -302,6 +323,7 @@ export async function route(
         return {
           wallet,
           handle: link && !link.hidden ? link.handle : undefined,
+          avatar: profiles?.get(wallet)?.avatar, // custom pfp beats the X fallback
           slabs: slabs.length,
           valueUsd: slabs.reduce((s, x) => s + (x.insuredUsd || 0), 0),
         };
@@ -327,12 +349,15 @@ export async function route(
     const byOwner = await worker.holdersByOwner();
     const slabs = byOwner.get(pWallet) ?? [];
     const pLink = xlinks?.byWallet(pWallet);
+    const pMedia = profiles?.get(pWallet);
     return {
       status: 200,
       body: {
         profile: {
           wallet: pWallet,
           handle: pLink && !pLink.hidden ? pLink.handle : undefined,
+          banner: pMedia?.banner,
+          avatar: pMedia?.avatar,
           slabs,
           valueUsd: slabs.reduce((s, x) => s + (x.insuredUsd || 0), 0),
         },
@@ -964,7 +989,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   return JSON.parse(raw);
 }
 
-export function createHandler(worker: Worker, log: (m: string) => void = () => {}, offers?: OffersProvider, grail?: GrailProvider, hyper?: HyperProvider, slabz?: SlabzProvider, xlinks?: XLinkStore, giveaway?: GiveawayProvider, acp?: AcpProvider) {
+export function createHandler(worker: Worker, log: (m: string) => void = () => {}, offers?: OffersProvider, grail?: GrailProvider, hyper?: HyperProvider, slabz?: SlabzProvider, xlinks?: XLinkStore, giveaway?: GiveawayProvider, acp?: AcpProvider, profiles?: ProfileStore) {
   // CORS: a request Origin is allowed if it's in the explicit CORS_ORIGIN list ("*" or a
   // comma-separated list) OR it matches a built-in pattern — any FLETCHER domain/subdomain,
   // any *.onrender.com preview, or localhost. This means NEW custom domains "just work" with
@@ -996,7 +1021,7 @@ export function createHandler(worker: Worker, log: (m: string) => void = () => {
       let result: RouteResult;
       try {
         const body = await readJsonBody(req);
-        result = await route(worker, req.method ?? "GET", path, body, offers, grail, hyper, slabz, xlinks, giveaway, acp);
+        result = await route(worker, req.method ?? "GET", path, body, offers, grail, hyper, slabz, xlinks, giveaway, acp, profiles);
       } catch (e) {
         log(`request error ${req.method} ${path}: ${String(e)}`);
         result = { status: e instanceof SyntaxError ? 400 : 500, body: { error: String(e) } };
@@ -1047,6 +1072,7 @@ export type ServeOpts = {
   giveaway?: GiveawayProvider;
   /** ACP (Virtuals) rip fulfillment — POST /acp/fulfill + /acp/status (token-gated). */
   acp?: AcpProvider;
+  profiles?: ProfileStore;
   tickMs?: number;
   fromBlock?: number;
   log?: (m: string) => void;
@@ -1060,7 +1086,7 @@ export async function startServer(opts: ServeOpts): Promise<{ server: Server; st
   // legitimately block for minutes (e.g. waiting on a bridge fill). If that ran before listen(),
   // the host never bound its port and Render's port scan killed the deploy (seen live 2026-07-11).
   // Handlers only read stores, so serving during resume is safe.
-  const server = createServer(createHandler(opts.worker, log, opts.offers, opts.grail, opts.hyper, opts.slabz, opts.xlinks, opts.giveaway, opts.acp));
+  const server = createServer(createHandler(opts.worker, log, opts.offers, opts.grail, opts.hyper, opts.slabz, opts.xlinks, opts.giveaway, opts.acp, opts.profiles));
   await new Promise<void>((resolve) => server.listen(opts.port, resolve));
   log(`worker host listening on :${opts.port}`);
 
