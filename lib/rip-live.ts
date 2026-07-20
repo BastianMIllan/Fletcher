@@ -449,7 +449,7 @@ export async function fetchMachineStock(workerUrl: string, slug: string): Promis
 
 // ---- holders + public profiles (slabs only — never token balances) ----
 
-export type HolderRow = { wallet: string; handle?: string; slabs: number; valueUsd: number };
+export type HolderRow = { wallet: string; handle?: string; avatar?: string; slabs: number; valueUsd: number };
 
 export type ProfileSlab = {
   tokenId: string;
@@ -463,7 +463,28 @@ export type ProfileSlab = {
   gradeNum?: string;
 };
 
-export type ProfileView = { wallet: string; handle?: string; slabs: ProfileSlab[]; valueUsd: number };
+export type ProfileView = { wallet: string; handle?: string; banner?: string; avatar?: string; slabs: ProfileSlab[]; valueUsd: number };
+
+/** Byte-matched on the worker — the owner-signed banner/avatar upload. */
+export const profileMediaMessage = (kind: "banner" | "avatar", ts: number) => `FLETCHER: profile-media ${kind} ts ${ts}`;
+
+export async function postProfileMedia(
+  workerUrl: string,
+  input: { wallet: string; kind: "banner" | "avatar"; data: string; mime: string; ts: number; sig: string }
+): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
+  try {
+    const r = await fetch(`${workerUrl}/profile-media`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const d = (await r.json().catch(() => ({}))) as { url?: string; error?: string };
+    if (r.ok && d.url) return { ok: true, url: d.url };
+    return { ok: false, error: d.error ?? `upload failed (${r.status})` };
+  } catch {
+    return { ok: false, error: "network error — try again" };
+  }
+}
 
 export async function fetchHolders(workerUrl: string): Promise<HolderRow[]> {
   try {

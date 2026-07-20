@@ -88,10 +88,10 @@ export default function HoldersPage() {
           {rows.map((r, i) => (
             <button key={r.wallet} className="hd-row" onClick={() => router.push(`/profile/${r.handle ?? r.wallet}`)}>
               <span className="hd-rank">#{i + 1}</span>
-              {r.handle ? (
+              {r.avatar || r.handle ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={`https://unavatar.io/x/${r.handle}?fallback=false`}
+                  src={r.avatar ?? `https://unavatar.io/x/${r.handle}?fallback=false`}
                   alt=""
                   className="hd-avatar"
                   onError={(e) => {

@@ -1,17 +1,22 @@
 "use client";
 
-// PUBLIC PROFILE — the slabs one wallet holds, looked up by 0x address or @handle.
-// View-only and real: everything comes from the worker's on-chain mirror scan. A wallet
-// with zero slabs is still a profile; only an unknown/hidden @handle is "not found".
+// PUBLIC PROFILE — X-style: banner on top, overlapping avatar, identity + stats, then
+// slabs left / recent activity right. Everything is real (on-chain mirror scan + durable
+// history). The OWNER (connected wallet == profile wallet) can change the banner and
+// avatar: images downscale client-side, upload owner-signed, pin to Pinata server-side.
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
+import { useSignMessage } from "wagmi";
+import { useScalpers } from "@/components/providers";
 import {
   ripLiveConfig,
   fetchProfile,
   fetchUserRips,
   fetchUserListings,
+  postProfileMedia,
+  profileMediaMessage,
   type ProfileView,
   type RipStatus,
   type SellEvent,
@@ -19,6 +24,31 @@ import {
 } from "@/lib/rip-live";
 import { usd } from "@/lib/engine";
 import ActivityPanel from "@/components/ActivityPanel";
+
+/** Downscale + re-encode an image file on a canvas — nothing huge ever leaves the
+ *  browser. Returns base64 (no data: prefix) + mime. */
+async function downscale(file: File, maxW: number, maxH: number): Promise<{ data: string; mime: string }> {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await new Promise<HTMLImageElement>((res, rej) => {
+      const i = new Image();
+      i.onload = () => res(i);
+      i.onerror = () => rej(new Error("that file doesn't look like an image"));
+      i.src = url;
+    });
+    const scale = Math.min(1, maxW / img.width, maxH / img.height);
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    canvas.getContext("2d")!.drawImage(img, 0, 0, w, h);
+    const dataUrl = canvas.toDataURL("image/jpeg", 0.87);
+    return { data: dataUrl.split(",")[1]!, mime: "image/jpeg" };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
 
 const short = (a: string) => (a.length > 9 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
 const walletHue = (w: string) => {
@@ -39,6 +69,39 @@ export default function ProfilePage() {
   const [profile, setProfile] = useState<ProfileView | null | "missing">(null);
   const [copied, setCopied] = useState(false);
   const [activity, setActivity] = useState<{ rips: RipStatus[]; sells: SellEvent[]; listings: MemberListing[] } | null>(null);
+  const { user, walletConnected } = useScalpers();
+  const { signMessageAsync } = useSignMessage();
+  const [uploading, setUploading] = useState<"banner" | "avatar" | null>(null);
+  const [uploadErr, setUploadErr] = useState<string | null>(null);
+  const bannerInput = useRef<HTMLInputElement>(null);
+  const avatarInput = useRef<HTMLInputElement>(null);
+
+  const isOwner =
+    walletConnected && !!user.address && profile !== null && profile !== "missing" && user.address.toLowerCase() === profile.wallet.toLowerCase();
+
+  /** OWNER media change: downscale on-canvas -> sign -> upload (pins to Pinata server-side). */
+  const changeMedia = useCallback(
+    async (kind: "banner" | "avatar", file: File) => {
+      const cfg = ripLiveConfig();
+      if (!cfg || !user.address || profile === null || profile === "missing") return;
+      setUploading(kind);
+      setUploadErr(null);
+      try {
+        const { data, mime } = kind === "banner" ? await downscale(file, 1500, 500) : await downscale(file, 400, 400);
+        const ts = Date.now();
+        const sig = await signMessageAsync({ message: profileMediaMessage(kind, ts) });
+        const r = await postProfileMedia(cfg.workerUrl, { wallet: user.address, kind, data, mime, ts, sig });
+        if (!r.ok) throw new Error(r.error);
+        setProfile((p) => (p && p !== "missing" ? { ...p, [kind]: r.url } : p));
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        if (!/user rejected|denied/i.test(msg)) setUploadErr(msg);
+      } finally {
+        setUploading(null);
+      }
+    },
+    [user.address, profile, signMessageAsync]
+  );
 
   useEffect(() => {
     const cfg = ripLiveConfig();
@@ -83,23 +146,53 @@ export default function ProfilePage() {
   }
 
   return (
-    <div className="sc-container hd-page">
+    <div className="sc-container hd-page pf-page">
       <Link href="/holders" className="pf-back">← All holders</Link>
 
-      <div className="pf-head">
-        {profile.handle ? (
-          // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={`https://unavatar.io/x/${profile.handle}?fallback=false`}
-            alt=""
-            className="pf-avatar"
-            onError={(e) => {
-              (e.target as HTMLImageElement).style.visibility = "hidden";
-            }}
-          />
-        ) : (
-          <span className="pf-avatar pf-avatar-dot" style={{ background: `hsl(${walletHue(profile.wallet)}, 70%, 55%)` }} />
-        )}
+      {/* X-style header: banner on top, avatar overlapping, identity + stats below */}
+      <div className="pf-hero">
+        <div className="pf-banner" style={profile.banner ? { backgroundImage: `url(${profile.banner})` } : undefined}>
+          {isOwner && (
+            <button className="pf-edit pf-edit-banner" disabled={uploading !== null} onClick={() => bannerInput.current?.click()}>
+              {uploading === "banner" ? "Uploading…" : "Change banner"}
+            </button>
+          )}
+        </div>
+        <div className="pf-hero-row">
+          <div className="pf-avatar-wrap">
+            {profile.avatar ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src={profile.avatar} alt="" className="pf-avatar" />
+            ) : profile.handle ? (
+              // eslint-disable-next-line @next/next/no-img-element
+              <img
+                src={`https://unavatar.io/x/${profile.handle}?fallback=false`}
+                alt=""
+                className="pf-avatar"
+                onError={(e) => {
+                  (e.target as HTMLImageElement).style.visibility = "hidden";
+                }}
+              />
+            ) : (
+              <span className="pf-avatar pf-avatar-dot" style={{ background: `hsl(${walletHue(profile.wallet)}, 70%, 55%)` }} />
+            )}
+            {isOwner && (
+              <button className="pf-edit pf-edit-avatar" disabled={uploading !== null} title="Change picture" onClick={() => avatarInput.current?.click()}>
+                {uploading === "avatar" ? "…" : "✎"}
+              </button>
+            )}
+          </div>
+          <div className="pf-totals">
+            <div className="pf-total">
+              <span className="pf-total-num">{profile.slabs.length}</span>
+              <span className="pf-total-label">slab{profile.slabs.length === 1 ? "" : "s"}</span>
+            </div>
+            <div className="pf-total">
+              <span className="pf-total-num">{usd(profile.valueUsd)}</span>
+              <span className="pf-total-label">insured value</span>
+            </div>
+          </div>
+        </div>
         <div className="pf-id">
           {profile.handle ? (
             <a className="pf-name" href={`https://x.com/${profile.handle}`} target="_blank" rel="noopener noreferrer">
@@ -120,17 +213,30 @@ export default function ProfilePage() {
           >
             {copied ? "Copied ✓" : profile.wallet}
           </button>
+          {uploadErr && <span className="pf-upload-err">{uploadErr}</span>}
         </div>
-        <div className="pf-totals">
-          <div className="pf-total">
-            <span className="pf-total-num">{profile.slabs.length}</span>
-            <span className="pf-total-label">slab{profile.slabs.length === 1 ? "" : "s"}</span>
-          </div>
-          <div className="pf-total">
-            <span className="pf-total-num">{usd(profile.valueUsd)}</span>
-            <span className="pf-total-label">insured value</span>
-          </div>
-        </div>
+        <input
+          ref={bannerInput}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) void changeMedia("banner", f);
+          }}
+        />
+        <input
+          ref={avatarInput}
+          type="file"
+          accept="image/*"
+          hidden
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = "";
+            if (f) void changeMedia("avatar", f);
+          }}
+        />
       </div>
 
       <div className="pf-cols">

@@ -3911,32 +3911,79 @@ a.cc-link-x {
   margin-bottom: 18px;
 }
 .pf-back:hover { color: #9aff00; }
-.pf-head {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-  padding: 18px;
+/* X-style hero: banner, overlapping avatar, identity below */
+.pf-hero {
   border: 1px solid var(--sc-border-hi);
   border-radius: 14px;
   background: var(--sc-surface-solid);
   margin-bottom: 22px;
+  overflow: hidden;
+}
+.pf-banner {
+  position: relative;
+  height: 190px;
+  background-image: linear-gradient(120deg, rgba(154, 255, 0, 0.16), rgba(6, 10, 7, 0.9) 55%, rgba(154, 255, 0, 0.07));
+  background-size: cover;
+  background-position: center;
+}
+.pf-hero-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  padding: 0 20px;
+  margin-top: -46px;
+}
+.pf-avatar-wrap {
+  position: relative;
+  flex: none;
 }
 .pf-avatar {
-  width: 58px;
-  height: 58px;
+  display: block;
+  width: 96px;
+  height: 96px;
   border-radius: 50%;
   object-fit: cover;
-  flex: none;
   background: var(--sc-surface);
+  border: 4px solid var(--sc-surface-solid);
 }
 .pf-avatar-dot { display: inline-block; }
+.pf-edit {
+  background: rgba(5, 8, 5, 0.78);
+  border: 1px solid rgba(154, 255, 0, 0.45);
+  color: #d6e8c0;
+  font-size: 11.5px;
+  font-weight: 700;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.pf-edit:hover { border-color: #9aff00; color: #9aff00; }
+.pf-edit:disabled { opacity: 0.6; cursor: wait; }
+.pf-edit-banner {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  padding: 6px 13px;
+}
+.pf-edit-avatar {
+  position: absolute;
+  right: -2px;
+  bottom: 2px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 13px;
+}
+.pf-upload-err {
+  font-size: 11.5px;
+  color: var(--sc-red);
+}
 .pf-id {
   display: flex;
   flex-direction: column;
   gap: 3px;
   min-width: 0;
-  flex: 1;
+  padding: 10px 20px 18px;
 }
 .pf-name {
   font-weight: 800;
@@ -3962,6 +4009,7 @@ a.pf-name:hover { text-decoration: underline; }
   display: flex;
   gap: 26px;
   flex: none;
+  padding-bottom: 8px;
 }
 .pf-total {
   display: flex;

@@ -106,10 +106,10 @@ function NavSearch({ onClose }: { onClose: () => void }) {
         <div className="sc-container sc-nav-search-results">
           {matches.map((h) => (
             <button key={h.wallet} className="sc-nav-search-hit" onClick={() => go(h.handle ?? h.wallet)}>
-              {h.handle ? (
+              {h.avatar || h.handle ? (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img
-                  src={`https://unavatar.io/x/${h.handle}?fallback=false`}
+                  src={h.avatar ?? `https://unavatar.io/x/${h.handle}?fallback=false`}
                   alt=""
                   className="sc-nav-search-pfp"
                   onError={(e) => {
