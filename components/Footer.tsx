@@ -18,6 +18,7 @@ export default function Footer() {
             <Link href="/inventory">Inventory</Link>
             <Link href="/docs">Docs</Link>
             <FooterSupport />
+            <Link href="/security">Security</Link>
             <Link href="/privacy">Privacy</Link>
             <Link href="/terms">Terms</Link>
           </nav>

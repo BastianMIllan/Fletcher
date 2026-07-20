@@ -3599,6 +3599,87 @@ a.cc-link-x {
   font-size: 15px;
 }
 
+/* ---------- SECURITY page (the wallet-warning explainer) ---------- */
+.sec-block {
+  margin-top: 30px;
+  max-width: 720px;
+}
+.sec-block p {
+  font-size: 14px;
+  line-height: 1.65;
+  color: #c9cdd6;
+  margin: 8px 0 0;
+}
+.sec-h {
+  font-family: var(--font-display);
+  font-size: 17px;
+  letter-spacing: 0.02em;
+  margin: 0;
+  color: var(--sc-text-hi);
+}
+.sec-list {
+  margin: 10px 0 0;
+  padding-left: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #c9cdd6;
+}
+.sec-list b { color: var(--sc-text-hi); }
+.sec-contracts {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+}
+.sec-contract {
+  border: 1px solid var(--sc-border-hi);
+  border-radius: 12px;
+  background: var(--sc-surface-solid);
+  padding: 14px 16px;
+}
+.sec-contract-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.sec-contract-name {
+  font-weight: 800;
+  font-size: 14.5px;
+}
+.sec-contract-link {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #9aff00;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.sec-contract-link:hover { text-decoration: underline; }
+.sec-contract-addr {
+  display: block;
+  font-family: var(--font-mono, monospace);
+  font-size: 11.5px;
+  color: var(--sc-text-dim, #868c97);
+  margin-top: 4px;
+  word-break: break-all;
+}
+.sec-contract-role {
+  font-size: 13px;
+  line-height: 1.55;
+  color: #c9cdd6;
+  margin: 8px 0 0;
+}
+.sec-tx {
+  color: #9aff00;
+  text-decoration: none;
+  font-weight: 600;
+  word-break: break-all;
+}
+.sec-tx:hover { text-decoration: underline; }
+
 /* ---------- HOLDERS feed + public PROFILES (slabs only) ---------- */
 .hd-page {
   padding-top: 34px;
