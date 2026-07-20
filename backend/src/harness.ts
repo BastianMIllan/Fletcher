@@ -843,6 +843,19 @@ async function main(): Promise<void> {
     const hMedia = await route(holdersWorker, "GET", "/holders", undefined, undefined, undefined, undefined, undefined, holdersX, undefined, undefined, fakeProfiles);
     ok((hMedia.body as { holders: { wallet: string; avatar?: string }[] }).holders.find((h) => h.wallet === wA)?.avatar === "https://gw/ipfs/a1",
       "profile media: custom avatar rides the holders feed");
+
+    // PROFILE INFO — owner-signed username + bio, sanitized + capped, empty clears
+    const piTs = Date.now();
+    ok((await route(holdersWorker, "POST", "/profile-info", { wallet: player.address, name: "Kvothe", ts: piTs, sig: "0xbad" }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakeProfiles)).status === 401,
+      "profile info: forged signature rejected");
+    const piSig = await player.signMessage(`FLETCHER: profile-info ts ${piTs}`);
+    const piRes = await route(holdersWorker, "POST", "/profile-info", { wallet: player.address, name: "  Kvothe  the Slab King of the Western Reaches  ", bio: "gm", ts: piTs, sig: piSig }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakeProfiles);
+    const piBody = piRes.body as { name?: string; bio?: string };
+    ok(piRes.status === 200 && piBody.name === "Kvothe the Slab King of " && piBody.bio === "gm",
+      "profile info: name sanitized (control chars out) + capped at 24, bio stored");
+    const piProf = await route(holdersWorker, "GET", `/profile/${player.address}`, undefined, undefined, undefined, undefined, undefined, holdersX, undefined, undefined, fakeProfiles);
+    ok(!!(piProf.body as { profile: { name?: string } }).profile.name?.startsWith("Kvothe"),
+      "profile info: name + bio ride the public profile");
   }
 
   console.log(`\n${pass} passed, ${fail} failed\n`);

@@ -7,7 +7,15 @@
 // or legacy PINATA_API_KEY + PINATA_API_SECRET. Optional PINATA_GATEWAY (defaults to
 // gateway.pinata.cloud) for a dedicated gateway domain.
 
-export type ProfileMedia = { banner?: string; avatar?: string; updatedAt?: number };
+export type ProfileMedia = { banner?: string; avatar?: string; name?: string; bio?: string; updatedAt?: number };
+
+/** Display-text hygiene: strip control chars, collapse whitespace, hard caps. Empty -> undefined
+ *  (an empty save CLEARS the field). */
+export function cleanProfileText(v: unknown, max: number): string | undefined {
+  if (typeof v !== "string") return undefined;
+  const s = v.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+  return s || undefined;
+}
 
 export type ProfileStore = {
   get(wallet: string): ProfileMedia | undefined;

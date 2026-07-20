@@ -19,7 +19,7 @@ import type { MemberBuyInput } from "./orchestrator/member-buy";
 import type { SellInput } from "./orchestrator/sell";
 import { xLinkMessage, xUnlinkMessage, xTagVisibilityMessage, type XLinkStore } from "./xbot";
 import { maintenanceUntil, setMaintenance } from "./maintenance";
-import { pinProfileImage, type ProfileStore } from "./profiles";
+import { pinProfileImage, cleanProfileText, type ProfileStore } from "./profiles";
 import { createReferral, resolveReferral, referralByWallet } from "./referral";
 
 export type RouteResult = { status: number; body: unknown; headers?: Record<string, string> };
@@ -312,6 +312,18 @@ export async function route(
       return { status: 400, body: { error: String((e as { message?: string })?.message ?? e).slice(0, 200) } };
     }
   }
+  if (method === "POST" && path === "/profile-info") {
+    // OWNER-SIGNED display name + bio. Sanitized + hard-capped; an empty field CLEARS it.
+    const bPI = (body ?? {}) as { wallet?: string; name?: string; bio?: string; ts?: number; sig?: string };
+    if (!bPI.wallet || !/^0x[0-9a-fA-F]{40}$/.test(bPI.wallet)) return { status: 400, body: { error: "need a valid 0x wallet" } };
+    if (!profiles) return { status: 400, body: { error: "profiles not configured on this worker" } };
+    const authPI = await verifySig(bPI.wallet, `FLETCHER: profile-info ts ${bPI.ts}`, bPI.ts, bPI.sig);
+    if (authPI) return { status: 401, body: { error: authPI } };
+    const piName = cleanProfileText(bPI.name, 24);
+    const piBio = cleanProfileText(bPI.bio, 200);
+    profiles.set(bPI.wallet, { name: piName, bio: piBio });
+    return { status: 200, body: { name: piName, bio: piBio } };
+  }
   if (method === "GET" && path === "/holders") {
     // The holders feed: every wallet holding a SLAB (mirror) on the app, biggest bags
     // first. X-linked wallets show their @handle (unless hidden). Slabs only — never
@@ -320,10 +332,12 @@ export async function route(
     const holders = [...byOwner.entries()]
       .map(([wallet, slabs]) => {
         const link = xlinks?.byWallet(wallet);
+        const media = profiles?.get(wallet);
         return {
           wallet,
           handle: link && !link.hidden ? link.handle : undefined,
-          avatar: profiles?.get(wallet)?.avatar, // custom pfp beats the X fallback
+          name: media?.name, // custom display name beats handle beats wallet
+          avatar: media?.avatar, // custom pfp beats the X fallback
           slabs: slabs.length,
           valueUsd: slabs.reduce((s, x) => s + (x.insuredUsd || 0), 0),
         };
@@ -356,6 +370,8 @@ export async function route(
         profile: {
           wallet: pWallet,
           handle: pLink && !pLink.hidden ? pLink.handle : undefined,
+          name: pMedia?.name,
+          bio: pMedia?.bio,
           banner: pMedia?.banner,
           avatar: pMedia?.avatar,
           slabs,
