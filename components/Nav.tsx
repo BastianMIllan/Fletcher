@@ -121,7 +121,8 @@ function NavSearch({ onClose }: { onClose: () => void }) {
                   }}
                 />
               ) : (
-                <span className="sc-nav-search-pfp sc-nav-search-dot" style={{ background: `hsl(${walletHue(h.wallet)}, 70%, 55%)` }} />
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src="/default-pfp.jpg" alt="" className="sc-nav-search-pfp" />
               )}
               <span className="sc-nav-search-who">
                 {h.name ? (

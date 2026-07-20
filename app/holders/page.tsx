@@ -99,7 +99,8 @@ export default function HoldersPage() {
                   }}
                 />
               ) : (
-                <span className="hd-avatar hd-avatar-dot" style={{ background: `hsl(${walletHue(r.wallet)}, 70%, 55%)` }} />
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src="/default-pfp.jpg" alt="" className="hd-avatar" />
               )}
               <span className="hd-who">
                 {r.name ? (

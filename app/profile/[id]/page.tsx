@@ -173,7 +173,7 @@ export default function ProfilePage() {
     <div className="sc-container hd-page pf-page">
       {/* X-style header: banner on top, avatar overlapping, identity + stats below */}
       <div className="pf-hero">
-        <div className="pf-banner" style={profile.banner ? { backgroundImage: `url(${profile.banner})` } : undefined}>
+        <div className="pf-banner" style={{ backgroundImage: `url(${profile.banner ?? "/default-banner.jpg"})` }}>
           {isOwner && (
             <button
               className="pf-cog"
@@ -205,7 +205,8 @@ export default function ProfilePage() {
                 }}
               />
             ) : (
-              <span className="pf-avatar pf-avatar-dot" style={{ background: `hsl(${walletHue(profile.wallet)}, 70%, 55%)` }} />
+              // eslint-disable-next-line @next/next/no-img-element
+              <img src="/default-pfp.jpg" alt="" className="pf-avatar" />
             )}
           </div>
           <div className="pf-totals">
@@ -265,7 +266,7 @@ export default function ProfilePage() {
               </div>
               <button
                 className="pf-modal-banner"
-                style={profile.banner ? { backgroundImage: `url(${profile.banner})` } : undefined}
+                style={{ backgroundImage: `url(${profile.banner ?? "/default-banner.jpg"})` }}
                 disabled={uploading !== null}
                 onClick={() => bannerInput.current?.click()}
                 title="Change banner"
@@ -279,12 +280,8 @@ export default function ProfilePage() {
                   onClick={() => avatarInput.current?.click()}
                   title="Change picture"
                 >
-                  {profile.avatar ? (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img src={profile.avatar} alt="" />
-                  ) : (
-                    <span className="pf-modal-pfp-fallback" style={{ background: `hsl(${walletHue(profile.wallet)}, 70%, 55%)` }} />
-                  )}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={profile.avatar ?? "/default-pfp.jpg"} alt="" />
                   <span className="pf-modal-pfp-label">{uploading === "avatar" ? "…" : "Change"}</span>
                 </button>
                 <div className="pf-editform" style={{ flex: 1 }}>
