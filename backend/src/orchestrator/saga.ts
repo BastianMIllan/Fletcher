@@ -42,6 +42,13 @@ export function ripReducer(
 ): Transition<RipState, RipContext> {
   switch (state) {
     case "await_deposit":
+      // OPERATOR abandoned-deposit refund: the deposit landed ON-CHAIN but the worker missed
+      // the confirmation (crash between the event and the dispatch), so the saga slept forever
+      // while Intake held the money. The worker enforces an AGE gate (>24h) plus the on-chain
+      // held(sagaId) check before dispatching this; the refund has already confirmed on-chain.
+      if (ev.type === "INTAKE_REFUNDED" && !ctx.funded && !ctx.card && !ctx.mirror && !ctx.refund) {
+        return t("refunded", { ...ctx, refund: { txHash: ev.txHash }, error: undefined });
+      }
       if (ev.type === "DEPOSIT_CONFIRMED") {
         // GIFT: the payer funded it, but the pack must not open until the recipient does. Park
         // at awaiting_open with NO commands — nothing is swept or bought until REDEEM. The card

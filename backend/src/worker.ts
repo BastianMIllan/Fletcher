@@ -604,8 +604,13 @@ export class Worker {
   async refundRipDeposit(id: string): Promise<{ ok: boolean; state: string; txHash?: string; error?: string }> {
     const inst = await this.engines.ripStore.load(id);
     if (!inst) return { ok: false, state: "not_found", error: "unknown rip saga" };
-    if (inst.state !== "manual_review") {
-      return { ok: false, state: String(inst.state), error: `rip is ${String(inst.state)} — only manual_review can be refunded` };
+    // Two refundable shapes: a fund-stage manual_review, or an ABANDONED await_deposit — the
+    // deposit landed on-chain but the confirmation was missed (crash) and the saga slept while
+    // Intake held the money. The 24h age gate keeps live rips (which resolve in minutes, and
+    // whose seat claims free in 10) out of reach; the held() check below stays authoritative.
+    const abandoned = inst.state === "await_deposit" && Date.now() - (inst.ctx.startedAt ?? 0) > 24 * 3_600_000;
+    if (inst.state !== "manual_review" && !abandoned) {
+      return { ok: false, state: String(inst.state), error: `rip is ${String(inst.state)} — only manual_review (or an await_deposit older than 24h) can be refunded` };
     }
     if (inst.ctx.funded || inst.ctx.card || inst.ctx.mirror || inst.ctx.refund) {
       return { ok: false, state: String(inst.state), error: "not a fund-stage escalation (already funded/bought/mirrored/refunded) — this route only returns deposits that never left Intake" };

@@ -197,6 +197,11 @@ async function main(): Promise<void> {
     const frCard = ripSaga.reduce("manual_review", { ...ripSaga.start(ripInput("rip-fundfail3")).ctx, card: { mint: "m", name: "x", rarity: "Rare", insuredUsd: 9 } }, { type: "INTAKE_REFUNDED", txHash: tx });
     ok(frCard.state === "manual_review" && !frCard.ctx.refund,
       "INTAKE_REFUNDED guard: a saga HOLDING a card never refunds the deposit");
+    // ABANDONED await_deposit: money landed on-chain, confirmation missed, saga slept — the
+    // operator refund (age-gated in the worker) records the on-chain refund and closes it.
+    const frSleep = ripSaga.reduce("await_deposit", ripSaga.start(ripInput("rip-sleeper")).ctx, { type: "INTAKE_REFUNDED", txHash: tx });
+    ok(frSleep.state === "refunded" && frSleep.ctx.refund?.txHash === tx && frSleep.commands.length === 0,
+      "INTAKE_REFUNDED: an abandoned await_deposit -> refunded (no commands)");
   }
   {
     const deps = mockDeps();
