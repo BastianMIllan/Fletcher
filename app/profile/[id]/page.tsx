@@ -8,7 +8,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import Link from "next/link";
-import { useSignMessage } from "wagmi";
 import { useScalpers } from "@/components/providers";
 import {
   ripLiveConfig,
@@ -16,9 +15,7 @@ import {
   fetchUserRips,
   fetchUserListings,
   postProfileMedia,
-  profileMediaMessage,
   postProfileInfo,
-  profileInfoMessage,
   type ProfileView,
   type RipStatus,
   type SellEvent,
@@ -82,7 +79,6 @@ export default function ProfilePage() {
   const [copied, setCopied] = useState(false);
   const [activity, setActivity] = useState<{ rips: RipStatus[]; sells: SellEvent[]; listings: MemberListing[] } | null>(null);
   const { user, walletConnected } = useScalpers();
-  const { signMessageAsync } = useSignMessage();
   const [uploading, setUploading] = useState<"banner" | "avatar" | null>(null);
   const [uploadErr, setUploadErr] = useState<string | null>(null);
   const bannerInput = useRef<HTMLInputElement>(null);
@@ -103,19 +99,16 @@ export default function ProfilePage() {
     setSaving(true);
     setUploadErr(null);
     try {
-      const ts = Date.now();
-      const sig = await signMessageAsync({ message: profileInfoMessage(ts) });
-      const r = await postProfileInfo(cfg.workerUrl, { wallet: user.address, name: nameDraft, bio: bioDraft, ts, sig });
+      const r = await postProfileInfo(cfg.workerUrl, { wallet: user.address, name: nameDraft, bio: bioDraft });
       if (!r.ok) throw new Error(r.error);
       setProfile((p) => (p && p !== "missing" ? { ...p, name: r.name, bio: r.bio } : p));
       setEditing(false);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      if (!/user rejected|denied/i.test(msg)) setUploadErr(msg);
+      setUploadErr(e instanceof Error ? e.message : String(e));
     } finally {
       setSaving(false);
     }
-  }, [user.address, nameDraft, bioDraft, signMessageAsync]);
+  }, [user.address, nameDraft, bioDraft]);
 
   /** OWNER media change: downscale on-canvas -> sign -> upload (pins to Pinata server-side). */
   const changeMedia = useCallback(
@@ -126,19 +119,16 @@ export default function ProfilePage() {
       setUploadErr(null);
       try {
         const { data, mime } = kind === "banner" ? await downscale(file, 1500, 500) : await downscale(file, 400, 400);
-        const ts = Date.now();
-        const sig = await signMessageAsync({ message: profileMediaMessage(kind, ts) });
-        const r = await postProfileMedia(cfg.workerUrl, { wallet: user.address, kind, data, mime, ts, sig });
+        const r = await postProfileMedia(cfg.workerUrl, { wallet: user.address, kind, data, mime });
         if (!r.ok) throw new Error(r.error);
         setProfile((p) => (p && p !== "missing" ? { ...p, [kind]: r.url } : p));
       } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        if (!/user rejected|denied/i.test(msg)) setUploadErr(msg);
+        setUploadErr(e instanceof Error ? e.message : String(e));
       } finally {
         setUploading(null);
       }
     },
-    [user.address, profile, signMessageAsync]
+    [user.address, profile]
   );
 
   useEffect(() => {
@@ -303,7 +293,7 @@ export default function ProfilePage() {
                 <button className="sc-btn" disabled={saving || uploading !== null} onClick={() => setEditing(false)}>
                   Close
                 </button>
-                <span className="dim" style={{ fontSize: 11 }}>Images upload on pick · name/bio save with one signature.</span>
+                <span className="dim" style={{ fontSize: 11 }}>Images apply on pick · Save applies name and bio.</span>
               </div>
             </div>
           </div>

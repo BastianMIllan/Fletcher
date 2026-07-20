@@ -465,12 +465,10 @@ export type ProfileSlab = {
 
 export type ProfileView = { wallet: string; handle?: string; name?: string; bio?: string; banner?: string; avatar?: string; slabs: ProfileSlab[]; valueUsd: number };
 
-/** Byte-matched on the worker — the owner-signed username/bio save. */
-export const profileInfoMessage = (ts: number) => `FLETCHER: profile-info ts ${ts}`;
-
+/** No signature (same product decision as chat). */
 export async function postProfileInfo(
   workerUrl: string,
-  input: { wallet: string; name?: string; bio?: string; ts: number; sig: string }
+  input: { wallet: string; name?: string; bio?: string }
 ): Promise<{ ok: true; name?: string; bio?: string } | { ok: false; error: string }> {
   try {
     const r = await fetch(`${workerUrl}/profile-info`, {
@@ -486,12 +484,10 @@ export async function postProfileInfo(
   }
 }
 
-/** Byte-matched on the worker — the owner-signed banner/avatar upload. */
-export const profileMediaMessage = (kind: "banner" | "avatar", ts: number) => `FLETCHER: profile-media ${kind} ts ${ts}`;
-
+/** No signature by product decision (same as chat): the connected wallet's claim is the identity. */
 export async function postProfileMedia(
   workerUrl: string,
-  input: { wallet: string; kind: "banner" | "avatar"; data: string; mime: string; ts: number; sig: string }
+  input: { wallet: string; kind: "banner" | "avatar"; data: string; mime: string }
 ): Promise<{ ok: true; url: string } | { ok: false; error: string }> {
   try {
     const r = await fetch(`${workerUrl}/profile-media`, {
