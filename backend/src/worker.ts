@@ -575,6 +575,38 @@ export class Worker {
     return { ok: after.state === "completed", state: String(after.state), error: after.ctx.error };
   }
 
+  /** OPERATOR: refund a FUND-STAGE manual_review rip whose deposit never left Intake
+   *  (token-gated at the route). The authoritative guard is ON-CHAIN: Intake.held(sagaId)
+   *  must still hold the deposit — if the sweep actually landed (held == 0) this refuses,
+   *  because the money is no longer in Intake and needs the bridge-back path instead.
+   *  Intake.refund pays the ORIGINAL PAYER, enforced by the contract — this route cannot
+   *  redirect funds anywhere else. The saga records the refund via INTAKE_REFUNDED (the
+   *  reducer re-checks the same guards; anything else no-ops). */
+  async refundRipDeposit(id: string): Promise<{ ok: boolean; state: string; txHash?: string; error?: string }> {
+    const inst = await this.engines.ripStore.load(id);
+    if (!inst) return { ok: false, state: "not_found", error: "unknown rip saga" };
+    if (inst.state !== "manual_review") {
+      return { ok: false, state: String(inst.state), error: `rip is ${String(inst.state)} — only manual_review can be refunded` };
+    }
+    if (inst.ctx.funded || inst.ctx.card || inst.ctx.mirror || inst.ctx.refund) {
+      return { ok: false, state: String(inst.state), error: "not a fund-stage escalation (already funded/bought/mirrored/refunded) — this route only returns deposits that never left Intake" };
+    }
+    const { Contract } = await import("ethers");
+    const intake = new Contract(
+      this.cfg.intake.address,
+      ["function held(bytes32) view returns (uint256)", "function refund(bytes32)"],
+      this.cfg.evm.signer
+    ) as unknown as { held(id: string): Promise<bigint>; refund(id: string): Promise<{ wait(): Promise<{ hash: string }> }> };
+    const held = await intake.held(id);
+    if (held === 0n) {
+      return { ok: false, state: String(inst.state), error: "deposit is NOT in Intake (already swept or refunded) — reconcile via the bridge-back path, not this route" };
+    }
+    this.log(`refundRipDeposit ${id} — refunding ${Number(held) / 1e6} USDG from Intake to the original payer`);
+    const rcpt = await (await intake.refund(id)).wait();
+    const after = await this.engines.rip.dispatch(id, { type: "INTAKE_REFUNDED", txHash: rcpt.hash as Hex });
+    return { ok: after.state === "refunded", state: String(after.state), txHash: rcpt.hash, error: after.ctx.error };
+  }
+
   /** ADMIN one-off: bridge trapped USDC out of the treasury's Solana ATA to Base and send it
    *  to a Base address. SAME proven legs as payoutSoldListings — the durable bridge store's
    *  double-burn guard + the payout store's pinned nonces make BOTH legs exactly-once, so a

@@ -125,6 +125,15 @@ export async function route(
     if (!bR.id) return { status: 400, body: { error: "missing id" } };
     return { status: 200, body: await worker.retryRipMint(bR.id) };
   }
+  if (method === "POST" && path === "/admin/rip-refund") {
+    // OPERATOR: refund a FUND-STAGE manual_review rip whose deposit never left Intake.
+    // The contract pays the ORIGINAL payer only — this cannot redirect funds. Token-gated.
+    const bRf = (body ?? {}) as { token?: string; id?: string };
+    const expectedRf = process.env.ADMIN_TOKEN;
+    if (!expectedRf || bRf.token !== expectedRf) return { status: 401, body: { error: "unauthorized" } };
+    if (!bRf.id) return { status: 400, body: { error: "missing id" } };
+    return { status: 200, body: await worker.refundRipDeposit(bRf.id) };
+  }
   if (method === "POST" && path === "/admin/treasury-sweep") {
     // ADMIN one-off: bridge trapped USDC from the treasury's Solana ATA to Base + send to an
     // address. Token-gated; idempotent per `tag` (exactly-once bridge + payout). Irreversible.

@@ -184,6 +184,21 @@ async function main(): Promise<void> {
     ok(guardCard.state === "manual_review" && guardCard.commands.length === 0, "AUTO_REFUND guard: a HELD card never refunds (mint-retry territory, not refund)");
   }
   {
+    // FUND-STAGE OPERATOR REFUND: FUND_RIP escalated before the sweep executed (the live
+    // incident: nonce-wedged sweep, deposit verifiably still in Intake). INTAKE_REFUNDED
+    // records the confirmed on-chain refund — but ONLY for a truly un-funded, card-less saga.
+    const tx = ("0x" + "ab".repeat(32)) as `0x${string}`;
+    const fr = ripSaga.reduce("manual_review", { ...ripSaga.start(ripInput("rip-fundfail")).ctx, error: "fund_rip: nonce too high" }, { type: "INTAKE_REFUNDED", txHash: tx });
+    ok(fr.state === "refunded" && fr.ctx.refund?.txHash === tx && fr.commands.length === 0,
+      "INTAKE_REFUNDED: fund-stage manual_review -> refunded (no commands — the money already moved on-chain)");
+    const frFunded = ripSaga.reduce("manual_review", { ...ripSaga.start(ripInput("rip-fundfail2")).ctx, funded: true }, { type: "INTAKE_REFUNDED", txHash: tx });
+    ok(frFunded.state === "manual_review" && !frFunded.ctx.refund,
+      "INTAKE_REFUNDED guard: a FUNDED saga never takes the Intake path (money already left Intake)");
+    const frCard = ripSaga.reduce("manual_review", { ...ripSaga.start(ripInput("rip-fundfail3")).ctx, card: { mint: "m", name: "x", rarity: "Rare", insuredUsd: 9 } }, { type: "INTAKE_REFUNDED", txHash: tx });
+    ok(frCard.state === "manual_review" && !frCard.ctx.refund,
+      "INTAKE_REFUNDED guard: a saga HOLDING a card never refunds the deposit");
+  }
+  {
     const deps = mockDeps();
     const ri = await buildRipEngine(deps, {}, failOn(makeRipExecutor(deps), "MINT_MIRROR")).start(ripInput("rip-mint"));
     ok(ri.state === "manual_review" && ri.status === "manual", "mint fails (card held): manual_review");
