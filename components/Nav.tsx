@@ -69,13 +69,14 @@ function NavSearch({ onClose }: { onClose: () => void }) {
   }, [onClose]);
 
   const needle = q.trim().replace(/^@/, "").toLowerCase();
-  // Raw wallets never clutter the suggestions — the default list is X-linked profiles only
-  // (this is a SOCIAL search). A wallet row appears only when the user is typing/pasting an
-  // actual 0x address: then the matching wallet is the list.
+  // NOTHING until the user types. Then: an 0x prefix matches wallets; any other text matches
+  // X-linked @handles only — raw wallets never appear unsearched (this is a SOCIAL search).
   const walletQuery = /^0x[0-9a-f]{1,}$/i.test(q.trim()) && q.trim().length >= 4;
-  const matches = (walletQuery
-    ? holders.filter((h) => h.wallet.toLowerCase().startsWith(q.trim().toLowerCase()))
-    : holders.filter((h) => !!h.handle && (!needle || h.handle!.toLowerCase().includes(needle)))
+  const matches = (!needle
+    ? []
+    : walletQuery
+      ? holders.filter((h) => h.wallet.toLowerCase().startsWith(q.trim().toLowerCase()))
+      : holders.filter((h) => !!h.handle && h.handle!.toLowerCase().includes(needle))
   ).slice(0, 8);
 
   const go = (target: string) => {
