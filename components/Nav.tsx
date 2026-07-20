@@ -1,11 +1,11 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
-import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
 import { useScalpers } from "./providers";
 import { usd } from "@/lib/engine";
-import { ripLiveConfig } from "@/lib/rip-live";
+import { ripLiveConfig, fetchHolders, type HolderRow } from "@/lib/rip-live";
 import ConnectButton from "./ConnectButton";
 import SupportModal from "./SupportModal";
 import FlywheelModal from "./FlywheelModal";
@@ -20,6 +20,112 @@ function GearIcon({ size = 14 }: { size?: number }) {
       <circle cx="12" cy="12" r="3" />
       <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
     </svg>
+  );
+}
+
+/** Magnifier — the profile-search toggle. */
+function SearchIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+      <circle cx="11" cy="11" r="7" />
+      <path d="M21 21l-4.35-4.35" />
+    </svg>
+  );
+}
+
+const shortAddr = (a: string) => (a.length > 9 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
+const walletHue = (w: string) => {
+  let h = 0;
+  for (let i = 2; i < w.length; i++) h = (h * 31 + w.charCodeAt(i)) % 360;
+  return h;
+};
+
+/** The SOCIAL SEARCH — drops in as an overlay UNDER the sticky nav (never pushes the
+ *  app-frame pages around). Live suggestions from the real holders list: type a @handle
+ *  or 0x wallet, click a row (or Enter) to open that profile. Esc / outside-click closes. */
+function NavSearch({ onClose }: { onClose: () => void }) {
+  const router = useRouter();
+  const [q, setQ] = useState("");
+  const [holders, setHolders] = useState<HolderRow[]>([]);
+  const boxRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    const cfg = ripLiveConfig();
+    if (cfg) void fetchHolders(cfg.workerUrl).then(setHolders);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    const onDown = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) onClose();
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("mousedown", onDown);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("mousedown", onDown);
+    };
+  }, [onClose]);
+
+  const needle = q.trim().replace(/^@/, "").toLowerCase();
+  const matches = (needle
+    ? holders.filter((h) => (h.handle ?? "").toLowerCase().includes(needle) || h.wallet.toLowerCase().startsWith(needle) || h.wallet.toLowerCase().startsWith(`0x${needle}`))
+    : holders
+  ).slice(0, 8);
+
+  const go = (target: string) => {
+    onClose();
+    router.push(`/profile/${encodeURIComponent(target)}`);
+  };
+
+  return (
+    <div className="sc-nav-searchrow" ref={boxRef}>
+      <div className="sc-container sc-nav-search-in">
+        <SearchIcon size={15} />
+        <input
+          ref={inputRef}
+          value={q}
+          placeholder="Search profiles — @handle or 0x wallet"
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key !== "Enter") return;
+            const t = q.trim();
+            if (matches[0] && (!t || needle)) go(matches[0].handle ?? matches[0].wallet);
+            else if (t) go(t);
+          }}
+        />
+        <button className="sc-nav-search-close" onClick={onClose} aria-label="Close search">✕</button>
+      </div>
+      {matches.length > 0 && (
+        <div className="sc-container sc-nav-search-results">
+          {matches.map((h) => (
+            <button key={h.wallet} className="sc-nav-search-hit" onClick={() => go(h.handle ?? h.wallet)}>
+              {h.handle ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={`https://unavatar.io/x/${h.handle}?fallback=false`}
+                  alt=""
+                  className="sc-nav-search-pfp"
+                  onError={(e) => {
+                    (e.target as HTMLImageElement).style.visibility = "hidden";
+                  }}
+                />
+              ) : (
+                <span className="sc-nav-search-pfp sc-nav-search-dot" style={{ background: `hsl(${walletHue(h.wallet)}, 70%, 55%)` }} />
+              )}
+              <span className="sc-nav-search-who">
+                {h.handle ? <span className="sc-nav-search-handle">@{h.handle}</span> : <span className="sc-nav-search-wallet">{shortAddr(h.wallet)}</span>}
+                {h.handle && <span className="sc-nav-search-sub">{shortAddr(h.wallet)}</span>}
+              </span>
+              <span className="sc-nav-search-meta">
+                {h.slabs} slab{h.slabs === 1 ? "" : "s"} · {usd(h.valueUsd)}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -49,6 +155,7 @@ export default function Nav() {
   const [showSupport, setShowSupport] = useState(false);
   const [showFlywheel, setShowFlywheel] = useState(false);
   const [showXLink, setShowXLink] = useState(false);
+  const [showSearch, setShowSearch] = useState(false);
 
   // Link status drives the nav chip: "Link X" for a connected-but-unlinked wallet; the
   // avatar + bot chip (-> /link settings) once linked.
@@ -96,6 +203,14 @@ export default function Nav() {
         {showSupport && <SupportModal onClose={() => setShowSupport(false)} />}
         {showFlywheel && <FlywheelModal onClose={() => setShowFlywheel(false)} />}
         <span className="sc-spacer" />
+        <button
+          className="sc-nav-social sc-nav-search-btn"
+          onClick={() => setShowSearch((s) => !s)}
+          title="Search profiles"
+          aria-label="Search profiles"
+        >
+          <SearchIcon size={16} />
+        </button>
         <a
           className="sc-nav-social"
           href="https://app.virtuals.io/virtuals/102330"
@@ -162,6 +277,7 @@ export default function Nav() {
         )}
         <ConnectButton />
       </div>
+      {showSearch && <NavSearch onClose={() => setShowSearch(false)} />}
       <XLinkModal open={showXLink} onClose={() => setShowXLink(false)} onProceed={() => setShowXLink(false)} />
     </nav>
   );
