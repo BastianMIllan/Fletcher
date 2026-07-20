@@ -59,6 +59,26 @@ async function downscale(file: File, maxW: number, maxH: number): Promise<{ data
 }
 
 const short = (a: string) => (a.length > 9 ? `${a.slice(0, 6)}…${a.slice(-4)}` : a);
+
+/** 1400000 -> "1.4M", 250000 -> "250K", 900 -> "900" */
+const compact = (n: number) => {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1).replace(/\.0$/, "")}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 10_000 ? 0 : 1).replace(/\.0$/, "")}K`;
+  return Math.floor(n).toLocaleString("en-US");
+};
+
+/** GOLD verified badge — earned by holding >= $50 of $FLETCHER. */
+function GoldCheck({ size = 20 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-label="Verified $FLETCHER holder" style={{ flex: "none" }}>
+      <path
+        d="M12 1.8l2.4 2 3.1-.4 1.2 2.9 2.9 1.2-.4 3.1 2 2.4-2 2.4.4 3.1-2.9 1.2-1.2 2.9-3.1-.4-2.4 2-2.4-2-3.1.4-1.2-2.9-2.9-1.2.4-3.1-2-2.4 2-2.4-.4-3.1 2.9-1.2 1.2-2.9 3.1.4z"
+        fill="#f5c542"
+      />
+      <path d="M8.4 12.2l2.4 2.4 4.8-4.9" stroke="#1a1300" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" fill="none" />
+    </svg>
+  );
+}
 const walletHue = (w: string) => {
   let h = 0;
   for (let i = 2; i < w.length; i++) h = (h * 31 + w.charCodeAt(i)) % 360;
@@ -218,10 +238,21 @@ export default function ProfilePage() {
               <span className="pf-total-num">{usd(profile.valueUsd)}</span>
               <span className="pf-total-label">insured value</span>
             </div>
+            {profile.fletcher && profile.fletcher.tokens > 0 && (
+              <div className="pf-total">
+                <span className="pf-total-num pf-total-gold">
+                  {compact(profile.fletcher.tokens)} · {usd(profile.fletcher.usd)}
+                </span>
+                <span className="pf-total-label">$FLETCHER HODL</span>
+              </div>
+            )}
           </div>
         </div>
         <div className="pf-id">
-          <span className="pf-name">{profile.name ?? (profile.handle ? `@${profile.handle}` : short(profile.wallet))}</span>
+          <span className="pf-name-row">
+            <span className="pf-name">{profile.name ?? (profile.handle ? `@${profile.handle}` : short(profile.wallet))}</span>
+            {(profile.fletcher?.usd ?? 0) >= 50 && <GoldCheck size={20} />}
+          </span>
           {profile.handle && (
             <a className="pf-handle" href={`https://x.com/${profile.handle}`} target="_blank" rel="noopener noreferrer">
               @{profile.handle}

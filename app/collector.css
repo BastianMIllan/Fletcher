@@ -4155,12 +4155,18 @@ a.cc-link-x {
   min-width: 0;
   padding: 10px clamp(16px, 2.5vw, 32px) 20px;
 }
+.pf-name-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .pf-name {
   font-weight: 800;
   font-size: 24px;
   color: var(--sc-text-hi);
   text-decoration: none;
 }
+.pf-total-gold { color: #f5c542; } /* the HODL stat glows gold, matching the badge */
 a.pf-name { color: #9aff00; }
 a.pf-name:hover { text-decoration: underline; }
 .pf-wallet-row {

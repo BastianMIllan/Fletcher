@@ -463,7 +463,18 @@ export type ProfileSlab = {
   gradeNum?: string;
 };
 
-export type ProfileView = { wallet: string; handle?: string; name?: string; bio?: string; banner?: string; avatar?: string; slabs: ProfileSlab[]; valueUsd: number };
+export type ProfileView = {
+  wallet: string;
+  handle?: string;
+  name?: string;
+  bio?: string;
+  banner?: string;
+  avatar?: string;
+  /** $FLETCHER position — the HODL stat; >= $50 earns the gold verified badge */
+  fletcher?: { tokens: number; usd: number };
+  slabs: ProfileSlab[];
+  valueUsd: number;
+};
 
 /** No signature (same product decision as chat). */
 export async function postProfileInfo(
