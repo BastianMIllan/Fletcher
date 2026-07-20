@@ -232,19 +232,32 @@ export default function ProfilePage() {
               @{profile.handle}
             </a>
           )}
-          <button
-            className="pf-addr"
-            title="Copy address"
-            onClick={() => {
-              void navigator.clipboard.writeText(profile.wallet).then(() => {
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-              });
-            }}
-          >
-            {copied ? "Copied ✓" : profile.wallet}
-          </button>
           {profile.bio && <p className="pf-bio">{profile.bio}</p>}
+          <div className="pf-wallet-row">
+            <span className="pf-addr">{profile.wallet}</span>
+            <button
+              className="pf-copy"
+              title="Copy address"
+              aria-label="Copy address"
+              onClick={() => {
+                void navigator.clipboard.writeText(profile.wallet).then(() => {
+                  setCopied(true);
+                  setTimeout(() => setCopied(false), 1500);
+                });
+              }}
+            >
+              {copied ? (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M20 6 9 17l-5-5" />
+                </svg>
+              ) : (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="9" y="9" width="12" height="12" rx="2" />
+                  <path d="M5 15V5a2 2 0 0 1 2-2h10" />
+                </svg>
+              )}
+            </button>
+          </div>
           {uploadErr && !editing && <span className="pf-upload-err">{uploadErr}</span>}
         </div>
 

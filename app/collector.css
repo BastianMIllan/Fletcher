@@ -4163,18 +4163,34 @@ a.cc-link-x {
 }
 a.pf-name { color: #9aff00; }
 a.pf-name:hover { text-decoration: underline; }
+.pf-wallet-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-top: 2px;
+  min-width: 0;
+}
 .pf-addr {
   font-family: var(--font-mono, monospace);
   font-size: 11px;
   color: var(--sc-text-dim, #868c97);
-  background: none;
-  border: 0;
-  padding: 0;
-  text-align: left;
-  cursor: pointer;
   word-break: break-all;
 }
-.pf-addr:hover { color: #9aff00; }
+.pf-copy {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  background: none;
+  border: 1px solid var(--sc-border-hi);
+  border-radius: 7px;
+  color: var(--sc-text-dim, #868c97);
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.pf-copy:hover { border-color: rgba(154, 255, 0, 0.55); color: #9aff00; }
 .pf-totals {
   display: flex;
   gap: 32px;
