@@ -260,10 +260,11 @@ export default function ProfilePage() {
               title="View on Robinhood Chain explorer"
               aria-label="View on Robinhood Chain explorer"
             >
+              {/* the Robinhood feather — this wallet on Robinhood Chain's explorer */}
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                <path d="M15 3h6v6" />
-                <path d="M10 14 21 3" />
+                <path d="M20.24 12.24a6 6 0 0 0-8.49-8.49L5 10.5V19h8.5z" />
+                <path d="M16 8 2 22" />
+                <path d="M17.5 15H9" />
               </svg>
             </a>
           </div>
