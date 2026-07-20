@@ -4166,7 +4166,6 @@ a.cc-link-x {
   color: var(--sc-text-hi);
   text-decoration: none;
 }
-.pf-total-gold { color: #f5c542; } /* the HODL stat glows gold, matching the badge */
 a.pf-name { color: #9aff00; }
 a.pf-name:hover { text-decoration: underline; }
 .pf-wallet-row {
@@ -4207,7 +4206,8 @@ a.pf-name:hover { text-decoration: underline; }
 .pf-total {
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: center; /* number centered over its label — the row reads symmetric */
+  text-align: center;
   gap: 2px;
 }
 .pf-total-num {
@@ -4215,12 +4215,14 @@ a.pf-name:hover { text-decoration: underline; }
   font-weight: 700;
   font-size: 22px;
   color: #9aff00;
+  white-space: nowrap;
 }
 .pf-total-label {
   font-size: 10.5px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   color: var(--sc-text-dim, #868c97);
+  white-space: nowrap;
 }
 /* slabs LEFT, the recent-activity rail RIGHT — the same panel the inventory uses */
 .pf-cols {
@@ -4309,8 +4311,7 @@ a.pf-name:hover { text-decoration: underline; }
 }
 @media (max-width: 640px) {
   .hd-slabs { display: none; }
-  .pf-totals { width: 100%; justify-content: flex-start; }
-  .pf-total { align-items: flex-start; }
+  .pf-totals { width: 100%; justify-content: space-between; gap: 12px; }
 }
 
 /* ---------- PACK BATTLES: full-viewport stage + docked participants panel ----------

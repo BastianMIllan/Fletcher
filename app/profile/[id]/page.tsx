@@ -240,7 +240,7 @@ export default function ProfilePage() {
             </div>
             {profile.fletcher && profile.fletcher.tokens > 0 && (
               <div className="pf-total">
-                <span className="pf-total-num pf-total-gold">
+                <span className="pf-total-num">
                   {compact(profile.fletcher.tokens)} · {usd(profile.fletcher.usd)}
                 </span>
                 <span className="pf-total-label">$FLETCHER HODL</span>
