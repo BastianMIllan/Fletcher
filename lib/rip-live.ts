@@ -449,7 +449,7 @@ export async function fetchMachineStock(workerUrl: string, slug: string): Promis
 
 // ---- holders + public profiles (slabs only — never token balances) ----
 
-export type HolderRow = { wallet: string; handle?: string; avatar?: string; slabs: number; valueUsd: number };
+export type HolderRow = { wallet: string; handle?: string; name?: string; avatar?: string; slabs: number; valueUsd: number };
 
 export type ProfileSlab = {
   tokenId: string;
@@ -463,7 +463,28 @@ export type ProfileSlab = {
   gradeNum?: string;
 };
 
-export type ProfileView = { wallet: string; handle?: string; banner?: string; avatar?: string; slabs: ProfileSlab[]; valueUsd: number };
+export type ProfileView = { wallet: string; handle?: string; name?: string; bio?: string; banner?: string; avatar?: string; slabs: ProfileSlab[]; valueUsd: number };
+
+/** Byte-matched on the worker — the owner-signed username/bio save. */
+export const profileInfoMessage = (ts: number) => `FLETCHER: profile-info ts ${ts}`;
+
+export async function postProfileInfo(
+  workerUrl: string,
+  input: { wallet: string; name?: string; bio?: string; ts: number; sig: string }
+): Promise<{ ok: true; name?: string; bio?: string } | { ok: false; error: string }> {
+  try {
+    const r = await fetch(`${workerUrl}/profile-info`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const d = (await r.json().catch(() => ({}))) as { name?: string; bio?: string; error?: string };
+    if (r.ok) return { ok: true, name: d.name, bio: d.bio };
+    return { ok: false, error: d.error ?? `save failed (${r.status})` };
+  } catch {
+    return { ok: false, error: "network error — try again" };
+  }
+}
 
 /** Byte-matched on the worker — the owner-signed banner/avatar upload. */
 export const profileMediaMessage = (kind: "banner" | "avatar", ts: number) => `FLETCHER: profile-media ${kind} ts ${ts}`;

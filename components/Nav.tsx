@@ -76,7 +76,11 @@ function NavSearch({ onClose }: { onClose: () => void }) {
     ? []
     : walletQuery
       ? holders.filter((h) => h.wallet.toLowerCase().startsWith(q.trim().toLowerCase()))
-      : holders.filter((h) => !!h.handle && h.handle!.toLowerCase().includes(needle))
+      : holders.filter(
+          (h) =>
+            (!!h.handle && h.handle!.toLowerCase().includes(needle)) ||
+            (!!h.name && h.name!.toLowerCase().includes(needle))
+        )
   ).slice(0, 8);
 
   const go = (target: string) => {
@@ -120,8 +124,19 @@ function NavSearch({ onClose }: { onClose: () => void }) {
                 <span className="sc-nav-search-pfp sc-nav-search-dot" style={{ background: `hsl(${walletHue(h.wallet)}, 70%, 55%)` }} />
               )}
               <span className="sc-nav-search-who">
-                {h.handle ? <span className="sc-nav-search-handle">@{h.handle}</span> : <span className="sc-nav-search-wallet">{shortAddr(h.wallet)}</span>}
-                {h.handle && <span className="sc-nav-search-sub">{shortAddr(h.wallet)}</span>}
+                {h.name ? (
+                  <span className="sc-nav-search-handle">{h.name}</span>
+                ) : h.handle ? (
+                  <span className="sc-nav-search-handle">@{h.handle}</span>
+                ) : (
+                  <span className="sc-nav-search-wallet">{shortAddr(h.wallet)}</span>
+                )}
+                {(h.name || h.handle) && (
+                  <span className="sc-nav-search-sub">
+                    {h.name && h.handle ? `@${h.handle} · ` : ""}
+                    {shortAddr(h.wallet)}
+                  </span>
+                )}
               </span>
               <span className="sc-nav-search-meta">
                 {h.slabs} slab{h.slabs === 1 ? "" : "s"} · {usd(h.valueUsd)}

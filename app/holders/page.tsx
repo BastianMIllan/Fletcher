@@ -102,8 +102,19 @@ export default function HoldersPage() {
                 <span className="hd-avatar hd-avatar-dot" style={{ background: `hsl(${walletHue(r.wallet)}, 70%, 55%)` }} />
               )}
               <span className="hd-who">
-                {r.handle ? <span className="hd-handle">@{r.handle}</span> : <span className="hd-wallet">{short(r.wallet)}</span>}
-                {r.handle && <span className="hd-wallet hd-wallet-sub">{short(r.wallet)}</span>}
+                {r.name ? (
+                  <span className="hd-handle">{r.name}</span>
+                ) : r.handle ? (
+                  <span className="hd-handle">@{r.handle}</span>
+                ) : (
+                  <span className="hd-wallet">{short(r.wallet)}</span>
+                )}
+                {(r.name || r.handle) && (
+                  <span className="hd-wallet hd-wallet-sub">
+                    {r.name && r.handle ? `@${r.handle} · ` : ""}
+                    {short(r.wallet)}
+                  </span>
+                )}
               </span>
               <span className="hd-slabs">
                 {r.slabs} slab{r.slabs === 1 ? "" : "s"}

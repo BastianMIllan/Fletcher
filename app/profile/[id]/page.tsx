@@ -17,6 +17,8 @@ import {
   fetchUserListings,
   postProfileMedia,
   profileMediaMessage,
+  postProfileInfo,
+  profileInfoMessage,
   type ProfileView,
   type RipStatus,
   type SellEvent,
@@ -78,6 +80,32 @@ export default function ProfilePage() {
 
   const isOwner =
     walletConnected && !!user.address && profile !== null && profile !== "missing" && user.address.toLowerCase() === profile.wallet.toLowerCase();
+
+  // OWNER identity editing — name + bio, one signature per save
+  const [editing, setEditing] = useState(false);
+  const [nameDraft, setNameDraft] = useState("");
+  const [bioDraft, setBioDraft] = useState("");
+  const [saving, setSaving] = useState(false);
+
+  const saveInfo = useCallback(async () => {
+    const cfg = ripLiveConfig();
+    if (!cfg || !user.address) return;
+    setSaving(true);
+    setUploadErr(null);
+    try {
+      const ts = Date.now();
+      const sig = await signMessageAsync({ message: profileInfoMessage(ts) });
+      const r = await postProfileInfo(cfg.workerUrl, { wallet: user.address, name: nameDraft, bio: bioDraft, ts, sig });
+      if (!r.ok) throw new Error(r.error);
+      setProfile((p) => (p && p !== "missing" ? { ...p, name: r.name, bio: r.bio } : p));
+      setEditing(false);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (!/user rejected|denied/i.test(msg)) setUploadErr(msg);
+    } finally {
+      setSaving(false);
+    }
+  }, [user.address, nameDraft, bioDraft, signMessageAsync]);
 
   /** OWNER media change: downscale on-canvas -> sign -> upload (pins to Pinata server-side). */
   const changeMedia = useCallback(
@@ -191,28 +219,70 @@ export default function ProfilePage() {
               <span className="pf-total-num">{usd(profile.valueUsd)}</span>
               <span className="pf-total-label">insured value</span>
             </div>
+            {isOwner && !editing && (
+              <button
+                className="pf-edit pf-edit-profile"
+                disabled={saving}
+                onClick={() => {
+                  setNameDraft(profile.name ?? "");
+                  setBioDraft(profile.bio ?? "");
+                  setEditing(true);
+                }}
+              >
+                Edit profile
+              </button>
+            )}
           </div>
         </div>
         <div className="pf-id">
-          {profile.handle ? (
-            <a className="pf-name" href={`https://x.com/${profile.handle}`} target="_blank" rel="noopener noreferrer">
-              @{profile.handle}
-            </a>
+          {editing ? (
+            <div className="pf-editform">
+              <input
+                value={nameDraft}
+                maxLength={24}
+                placeholder="Display name"
+                onChange={(e) => setNameDraft(e.target.value)}
+              />
+              <textarea
+                value={bioDraft}
+                maxLength={200}
+                rows={3}
+                placeholder="Bio — who are you, what do you collect?"
+                onChange={(e) => setBioDraft(e.target.value)}
+              />
+              <div className="pf-editform-row">
+                <button className="sc-btn-primary" disabled={saving} onClick={() => void saveInfo()}>
+                  {saving ? "Signing…" : "Save"}
+                </button>
+                <button className="sc-btn" disabled={saving} onClick={() => setEditing(false)}>
+                  Cancel
+                </button>
+                <span className="dim" style={{ fontSize: 11 }}>One wallet signature confirms the change.</span>
+              </div>
+            </div>
           ) : (
-            <span className="pf-name">{short(profile.wallet)}</span>
+            <>
+              <span className="pf-name">{profile.name ?? (profile.handle ? `@${profile.handle}` : short(profile.wallet))}</span>
+              {profile.handle && (
+                <a className="pf-handle" href={`https://x.com/${profile.handle}`} target="_blank" rel="noopener noreferrer">
+                  @{profile.handle}
+                </a>
+              )}
+              <button
+                className="pf-addr"
+                title="Copy address"
+                onClick={() => {
+                  void navigator.clipboard.writeText(profile.wallet).then(() => {
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 1500);
+                  });
+                }}
+              >
+                {copied ? "Copied ✓" : profile.wallet}
+              </button>
+              {profile.bio && <p className="pf-bio">{profile.bio}</p>}
+            </>
           )}
-          <button
-            className="pf-addr"
-            title="Copy address"
-            onClick={() => {
-              void navigator.clipboard.writeText(profile.wallet).then(() => {
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-              });
-            }}
-          >
-            {copied ? "Copied ✓" : profile.wallet}
-          </button>
           {uploadErr && <span className="pf-upload-err">{uploadErr}</span>}
         </div>
         <input

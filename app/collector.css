@@ -3670,7 +3670,7 @@ a.cc-link-x {
 .sc-nav-search-pfp {
   width: 28px;
   height: 28px;
-  border-radius: 50%;
+  border-radius: 8px; /* squared, like the profile picture */
   object-fit: cover;
   flex: none;
   background: var(--sc-surface);
@@ -3860,7 +3860,7 @@ a.cc-link-x {
 .hd-avatar {
   width: 32px;
   height: 32px;
-  border-radius: 50%;
+  border-radius: 8px; /* squared, like the profile picture */
   object-fit: cover;
   flex: none;
   background: var(--sc-surface);
@@ -3911,28 +3911,51 @@ a.cc-link-x {
   margin-bottom: 18px;
 }
 .pf-back:hover { color: #9aff00; }
-/* X-style hero: banner, overlapping avatar, identity below */
+/* X-style hero. The key proportion: X's 3:1 banner works because X's column is ~600px
+   (banner ~200px). At our width the SHAPE rule stays 3:1 but the height CLAMPS at 260px —
+   so mobile matches X exactly and desktop reads as a premium ~5:1 hero, never a void. */
+.pf-page {
+  max-width: 1400px;
+  margin-inline: auto;
+}
 .pf-hero {
+  --pf-avatar: clamp(88px, 9vw, 120px); /* avatar scales with viewport; overlap self-computes */
   border: 1px solid var(--sc-border-hi);
-  border-radius: 14px;
+  border-radius: 16px;
   background: var(--sc-surface-solid);
   margin-bottom: 22px;
   overflow: hidden;
 }
 .pf-banner {
   position: relative;
-  aspect-ratio: 3 / 1; /* the X banner ratio (1500x500) — height follows width */
-  max-height: 500px;
+  width: 100%;
+  aspect-ratio: 3 / 1;
+  max-height: 260px;
+  min-height: 120px;
+  overflow: hidden;
   background-image: linear-gradient(120deg, rgba(154, 255, 0, 0.16), rgba(6, 10, 7, 0.9) 55%, rgba(154, 255, 0, 0.07));
   background-size: cover;
   background-position: center;
 }
+/* a flat gradient at 260px still reads empty — scrim into the identity zone + a lime
+   glow where the avatar lands, so banner and name row read as ONE unit */
+.pf-banner::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(220px 140px at 8% 100%, rgba(154, 255, 0, 0.10), transparent 70%),
+    linear-gradient(180deg, transparent 55%, rgba(10, 13, 10, 0.85) 100%);
+  pointer-events: none;
+}
+.pf-banner .pf-edit-banner { z-index: 1; }
 .pf-hero-row {
   display: flex;
   align-items: flex-end;
-  justify-content: space-between;
-  padding: 0 20px;
-  margin-top: -46px;
+  flex-wrap: wrap;
+  gap: 16px 24px;
+  padding-inline: clamp(16px, 2.5vw, 32px);
+  margin-top: calc(var(--pf-avatar) / -2); /* the X half-overlap, at every width */
 }
 .pf-avatar-wrap {
   position: relative;
@@ -3940,12 +3963,15 @@ a.cc-link-x {
 }
 .pf-avatar {
   display: block;
-  width: 96px;
-  height: 96px;
-  border-radius: 50%;
+  width: var(--pf-avatar);
+  height: var(--pf-avatar);
+  border-radius: 16px; /* SQUARED — slab energy, not a circle */
   object-fit: cover;
   background: var(--sc-surface);
-  border: 4px solid var(--sc-surface-solid);
+  border: 4px solid var(--sc-surface-solid); /* punches out of the banner */
+  box-shadow: 0 0 0 2px rgba(154, 255, 0, 0.4); /* the lime brand ring */
+  position: relative;
+  z-index: 1;
 }
 .pf-avatar-dot { display: inline-block; }
 .pf-edit {
@@ -3979,16 +4005,64 @@ a.cc-link-x {
   font-size: 11.5px;
   color: var(--sc-red);
 }
+.pf-edit-profile {
+  align-self: flex-end;
+  padding: 7px 16px;
+  margin-bottom: 6px;
+}
+.pf-handle {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #9aff00;
+  text-decoration: none;
+  width: fit-content;
+}
+.pf-handle:hover { text-decoration: underline; }
+.pf-bio {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: #c9cdd6;
+  margin: 6px 0 0;
+  max-width: 560px;
+  white-space: pre-wrap;
+}
+.pf-editform {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 560px;
+}
+.pf-editform input,
+.pf-editform textarea {
+  background: var(--sc-surface);
+  border: 1px solid var(--sc-border-hi);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 14px;
+  color: var(--sc-text-hi);
+  outline: none;
+  resize: vertical;
+  font-family: inherit;
+}
+.pf-editform input:focus,
+.pf-editform textarea:focus { border-color: rgba(154, 255, 0, 0.55); }
+.pf-editform-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.pf-editform-row .sc-btn-primary,
+.pf-editform-row .sc-btn { padding: 8px 20px; font-size: 13px; }
 .pf-id {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
   min-width: 0;
-  padding: 10px 20px 18px;
+  padding: 10px clamp(16px, 2.5vw, 32px) 20px;
 }
 .pf-name {
   font-weight: 800;
-  font-size: 19px;
+  font-size: 24px;
   color: var(--sc-text-hi);
   text-decoration: none;
 }
@@ -4008,9 +4082,10 @@ a.pf-name:hover { text-decoration: underline; }
 .pf-addr:hover { color: #9aff00; }
 .pf-totals {
   display: flex;
-  gap: 26px;
+  gap: 32px;
   flex: none;
-  padding-bottom: 8px;
+  margin-left: auto; /* the X edit-button zone, repurposed for the stats */
+  padding-bottom: 10px;
 }
 .pf-total {
   display: flex;
@@ -4021,7 +4096,7 @@ a.pf-name:hover { text-decoration: underline; }
 .pf-total-num {
   font-family: var(--font-mono, monospace);
   font-weight: 700;
-  font-size: 19px;
+  font-size: 22px;
   color: #9aff00;
 }
 .pf-total-label {
