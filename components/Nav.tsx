@@ -161,7 +161,6 @@ function TelegramLogo({ size = 16 }: { size?: number }) {
 const LINKS: [string, string][] = [
   ["/gacha", "Gacha"],
   ["/battles", "Battles"], // PvP slab battles — highest card takes all
-  ["/holders", "Holders"], // the public feed of every wallet holding slabs + profile search
   ["/market", "Market"],
   ["/games", "Games"], // the arcade hub — Grail Break, Hyper Pack, and what's next
   ["/points", "Points"],
