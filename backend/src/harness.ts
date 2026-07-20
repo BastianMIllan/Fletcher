@@ -824,16 +824,14 @@ async function main(): Promise<void> {
       get: (w: string) => pmStore.get(w.toLowerCase()),
       set: (w: string, patch: Record<string, string>) => pmStore.set(w.toLowerCase(), { ...pmStore.get(w.toLowerCase()), ...patch }),
     } as unknown as Parameters<typeof route>[11];
-    const pmTs = Date.now();
-    ok((await route(holdersWorker, "POST", "/profile-media", { wallet: player.address, kind: "banner", data: "aGk=", mime: "image/png", ts: pmTs, sig: "0xbad" }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakeProfiles)).status === 401,
-      "profile media: a forged signature is rejected");
+    ok((await route(holdersWorker, "POST", "/profile-media", { wallet: "not-a-wallet", kind: "banner", data: "aGk=", mime: "image/png" }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakeProfiles)).status === 400,
+      "profile media: malformed wallet is rejected (no-signature wallet-claim contract)");
     ok((await route(holdersWorker, "POST", "/profile-media", { wallet: player.address, kind: "poster", data: "aGk=", mime: "image/png" }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakeProfiles)).status === 400,
       "profile media: unknown kind is rejected");
-    // signed but Pinata unconfigured in tests -> a clean 400 from the pin helper, never a crash
-    const pmSig = await player.signMessage(`FLETCHER: profile-media avatar ts ${pmTs}`);
-    const pmRes = await route(holdersWorker, "POST", "/profile-media", { wallet: player.address, kind: "avatar", data: "aGk=", mime: "image/png", ts: pmTs, sig: pmSig }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakeProfiles);
+    // Pinata unconfigured in tests -> a clean 400 from the pin helper, never a crash
+    const pmRes = await route(holdersWorker, "POST", "/profile-media", { wallet: player.address, kind: "avatar", data: "aGk=", mime: "image/png" }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakeProfiles);
     ok(pmRes.status === 400 && /PINATA_JWT|image/i.test(String((pmRes.body as { error?: string }).error)),
-      "profile media: signed upload without Pinata config fails clean (or on content), no store write");
+      "profile media: upload without Pinata config fails clean (or on content), no store write");
     // stored media rides the public profile read
     pmStore.set(wA, { banner: "https://gw/ipfs/b1", avatar: "https://gw/ipfs/a1" });
     const pMedia = await route(holdersWorker, "GET", `/profile/${wA}`, undefined, undefined, undefined, undefined, undefined, holdersX, undefined, undefined, fakeProfiles);
@@ -844,12 +842,11 @@ async function main(): Promise<void> {
     ok((hMedia.body as { holders: { wallet: string; avatar?: string }[] }).holders.find((h) => h.wallet === wA)?.avatar === "https://gw/ipfs/a1",
       "profile media: custom avatar rides the holders feed");
 
-    // PROFILE INFO — owner-signed username + bio, sanitized + capped, empty clears
-    const piTs = Date.now();
-    ok((await route(holdersWorker, "POST", "/profile-info", { wallet: player.address, name: "Kvothe", ts: piTs, sig: "0xbad" }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakeProfiles)).status === 401,
-      "profile info: forged signature rejected");
-    const piSig = await player.signMessage(`FLETCHER: profile-info ts ${piTs}`);
-    const piRes = await route(holdersWorker, "POST", "/profile-info", { wallet: player.address, name: "  Kvothe  the Slab King of the Western Reaches  ", bio: "gm", ts: piTs, sig: piSig }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakeProfiles);
+    // PROFILE INFO — wallet-claim username + bio (NO signature, same decision as chat),
+    // sanitized + capped, empty clears
+    ok((await route(holdersWorker, "POST", "/profile-info", { wallet: "nope", name: "Kvothe" }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakeProfiles)).status === 400,
+      "profile info: malformed wallet rejected (wallet-claim contract)");
+    const piRes = await route(holdersWorker, "POST", "/profile-info", { wallet: player.address, name: "  Kvothe  the Slab King of the Western Reaches  ", bio: "gm" }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, fakeProfiles);
     const piBody = piRes.body as { name?: string; bio?: string };
     ok(piRes.status === 200 && piBody.name === "Kvothe the Slab King of " && piBody.bio === "gm",
       "profile info: name sanitized (control chars out) + capped at 24, bio stored");

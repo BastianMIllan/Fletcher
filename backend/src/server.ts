@@ -294,16 +294,17 @@ export async function route(
     return r.ok ? { status: 200, body: { cancelled: true } } : { status: 409, body: { error: r.error } };
   }
   if (method === "POST" && path === "/profile-media") {
-    // OWNER-SIGNED banner/avatar upload. The image rides as base64 (hard caps + magic-number
-    // sniff in profiles.ts), pins to Pinata server-side (the key never reaches a browser),
-    // and only the gateway URL is stored. The signature proves wallet ownership.
-    const bPM = (body ?? {}) as { wallet?: string; kind?: string; data?: string; mime?: string; ts?: number; sig?: string };
+    // NO signature by product decision (same as chat): the connected wallet's claim IS the
+    // identity. The image rides as base64 (hard caps + magic-number sniff in profiles.ts),
+    // pins to Pinata server-side (the key never reaches a browser), only the URL is stored.
+    // A short per-wallet cooldown keeps pin quota safe — invisible in legitimate use.
+    const bPM = (body ?? {}) as { wallet?: string; kind?: string; data?: string; mime?: string };
     const pmKind = bPM.kind === "banner" || bPM.kind === "avatar" ? bPM.kind : undefined;
     if (!pmKind || !bPM.data || !bPM.mime) return { status: 400, body: { error: "need kind (banner|avatar), data (base64) and mime" } };
-    if (!bPM.wallet || !/^0x[0-9a-fA-F]{40}$/.test(bPM.wallet)) return { status: 400, body: { error: "need a valid 0x wallet" } };
+    if (!bPM.wallet || !/^0x[0-9a-fA-F]{40}$/.test(bPM.wallet)) return { status: 400, body: { error: "connect your wallet first" } };
     if (!profiles) return { status: 400, body: { error: "profiles not configured on this worker" } };
-    const authPM = await verifySig(bPM.wallet, `FLETCHER: profile-media ${pmKind} ts ${bPM.ts}`, bPM.ts, bPM.sig);
-    if (authPM) return { status: 401, body: { error: authPM } };
+    const lastPM = profiles.get(bPM.wallet)?.updatedAt ?? 0;
+    if (Date.now() - lastPM < 20_000) return { status: 429, body: { error: "one change at a time — try again in a few seconds" } };
     try {
       const { url } = await pinProfileImage({ wallet: bPM.wallet, kind: pmKind, data: bPM.data, mime: bPM.mime });
       profiles.set(bPM.wallet, { [pmKind]: url });
@@ -313,12 +314,10 @@ export async function route(
     }
   }
   if (method === "POST" && path === "/profile-info") {
-    // OWNER-SIGNED display name + bio. Sanitized + hard-capped; an empty field CLEARS it.
-    const bPI = (body ?? {}) as { wallet?: string; name?: string; bio?: string; ts?: number; sig?: string };
-    if (!bPI.wallet || !/^0x[0-9a-fA-F]{40}$/.test(bPI.wallet)) return { status: 400, body: { error: "need a valid 0x wallet" } };
+    // NO signature (same product decision as chat). Sanitized + hard-capped; empty CLEARS.
+    const bPI = (body ?? {}) as { wallet?: string; name?: string; bio?: string };
+    if (!bPI.wallet || !/^0x[0-9a-fA-F]{40}$/.test(bPI.wallet)) return { status: 400, body: { error: "connect your wallet first" } };
     if (!profiles) return { status: 400, body: { error: "profiles not configured on this worker" } };
-    const authPI = await verifySig(bPI.wallet, `FLETCHER: profile-info ts ${bPI.ts}`, bPI.ts, bPI.sig);
-    if (authPI) return { status: 401, body: { error: authPI } };
     const piName = cleanProfileText(bPI.name, 24);
     const piBio = cleanProfileText(bPI.bio, 200);
     profiles.set(bPI.wallet, { name: piName, bio: piBio });
