@@ -213,7 +213,7 @@ export default function Nav() {
           {/* the user's own profile — first, left of Gacha (only exists once a wallet is connected) */}
           {mounted && walletConnected && user.address && (
             <Link href={`/profile/${user.address}`} className={path.startsWith("/profile") ? "active" : ""}>
-              My profile
+              Profile
             </Link>
           )}
           {LINKS.map(([href, label]) => (
