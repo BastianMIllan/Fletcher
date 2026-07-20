@@ -3981,6 +3981,24 @@ a.pf-name:hover { text-decoration: underline; }
   letter-spacing: 0.08em;
   color: var(--sc-text-dim, #868c97);
 }
+/* slabs LEFT, the recent-activity rail RIGHT — the same panel the inventory uses */
+.pf-cols {
+  display: flex;
+  align-items: flex-start;
+  gap: 18px;
+}
+.pf-cols-main {
+  flex: 1;
+  min-width: 0;
+}
+.pf-cols-side {
+  width: 340px;
+  flex: none;
+}
+@media (max-width: 900px) {
+  .pf-cols { flex-direction: column; }
+  .pf-cols-side { width: 100%; }
+}
 .pf-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));

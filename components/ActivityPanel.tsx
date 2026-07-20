@@ -77,10 +77,13 @@ export default function ActivityPanel({
   rips,
   sells = [],
   listings = [],
+  emptyText = "Your moves show up here — packs ripped, cards kept, turbo sells, listings.",
 }: {
   rips: RipStatus[];
   sells?: SellEvent[];
   listings?: MemberListing[];
+  /** Override for public profiles — the default copy is second-person ("Your moves…"). */
+  emptyText?: string;
 }) {
   const [filter, setFilter] = useState<Filter>("all");
   const [expanded, setExpanded] = useState(false);
@@ -172,9 +175,7 @@ export default function ActivityPanel({
       </div>
 
       {events.length === 0 ? (
-        <div className="inv-activity-empty dim">
-          Your moves show up here — packs ripped, cards kept, turbo sells, listings.
-        </div>
+        <div className="inv-activity-empty dim">{emptyText}</div>
       ) : (
         <div className="inv-activity-list">
           {groups.map((g, gi) => (
