@@ -30,6 +30,41 @@ import { liveCc } from "./adapters/cc.live";
 import { LocalKeypairSigner } from "./adapters/signer";
 import type { CcAdapter } from "./adapters/cc";
 
+/** The treasury signer, hardened against BOTH real nonce failure modes:
+ *
+ *  1. CONCURRENT sends colliding ("nonce has already been used"): NonceManager hands out
+ *     sequential nonces to simultaneous senders (rip sweep + payout in the same instant).
+ *  2. A LYING RPC pending view ("nonce too high: tx 883 state 839" — the live incident that
+ *     wedged rips for ~20h): a provider whose mempool queued rejected/dead txs reports a
+ *     pending count the sequencer's STATE can't accept, and neither a plain Wallet nor a
+ *     bare NonceManager ever recovers (Arbitrum-family sequencers hold no future-nonce
+ *     queue). On a nonce rejection we reset the manager AND retry ONCE with the chain's
+ *     authoritative "latest" count — the only nonce the sequencer will execute — sent via
+ *     the UNDERLYING wallet (NonceManager overrides tx.nonce, so it can't carry a pin).
+ *
+ *  Pinned nonces (the payout store's exactly-once resends) bypass the manager entirely for
+ *  the same reason: a manager-assigned nonce would break the at-most-one-tx-per-idemKey
+ *  guarantee the pins exist for. */
+class SelfHealingNonceManager extends NonceManager {
+  async sendTransaction(tx: Parameters<NonceManager["sendTransaction"]>[0]): ReturnType<NonceManager["sendTransaction"]> {
+    // Explicitly pinned nonce -> the underlying wallet, verbatim. NonceManager would
+    // silently overwrite tx.nonce with its own counter.
+    if (tx.nonce != null) return await this.signer.sendTransaction(tx);
+    try {
+      return await super.sendTransaction(tx);
+    } catch (e) {
+      const msg = String((e as { message?: string })?.message ?? e);
+      if (/nonce too (high|low)|nonce has already been used|invalid nonce/i.test(msg) && this.provider) {
+        const fresh = await this.provider.getTransactionCount(await this.getAddress(), "latest");
+        this.reset(); // future sends re-sync from the provider
+        console.log(`[${new Date().toISOString()}] signer: nonce rejected (${/nonce [^"}]{0,60}/i.exec(msg)?.[0] ?? "nonce error"}) — healing with state nonce ${fresh}`);
+        return await this.signer.sendTransaction({ ...tx, nonce: fresh });
+      }
+      throw e;
+    }
+  }
+}
+
 // Surface saga failures loudly (the orchestrator routes unrecoverable rips/sells to
 // manual_review; without this they'd scroll past silently). Optional ALERT_WEBHOOK gets a
 // POST — body carries BOTH `content` (Discord) and `text` (Slack/Mattermost), so one env
@@ -91,12 +126,12 @@ async function main(): Promise<void> {
   // default 4s. Deposits are never missed (getLogs covers the whole gap) — just seen up to ~12s
   // later, negligible next to the Across bridge leg. Cuts the idle watcher cost ~3x. Override POLL_MS.
   provider.pollingInterval = Number(process.env.POLL_MS || "12000");
-  // NonceManager wraps the treasury wallet so CONCURRENT sends (rip-deposit + payout at the same
-  // instant) get sequential nonces instead of colliding — the "nonce has already been used" failure
-  // that dropped rips to manual_review. `wallet` is kept for the sync `.address` reads NonceManager
-  // doesn't expose. (A worker restart re-reads the on-chain nonce, so a rare failed-tx gap self-heals.)
+  // SelfHealingNonceManager wraps the treasury wallet: CONCURRENT sends (rip-deposit + payout
+  // at the same instant) get sequential nonces instead of colliding — the "nonce has already
+  // been used" failure that dropped rips to manual_review. `wallet` is kept for the sync
+  // `.address` reads NonceManager doesn't expose, and for pinned-nonce sends.
   const wallet = new Wallet(env("ROBINHOOD_PRIVATE_KEY"), provider);
-  const signer = new NonceManager(wallet);
+  const signer = new SelfHealingNonceManager(wallet);
 
   // Durable state dir — resolved to an ABSOLUTE path anchored at the package root (dist/..),
   // so running under pm2/systemd/another cwd can't silently fork the saga/bridge/pull state.

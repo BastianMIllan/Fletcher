@@ -219,6 +219,14 @@ export function ripReducer(
           { kind: "RESOLVE_BUY_FAILURE", sagaId: ctx.id, to: ctx.giftPayer ?? ctx.user.base, bridgeAmount: ctx.gachaCostUsdc, refundAmount: ctx.pricePaidUsdc },
         ]);
       }
+      // OPERATOR fund-stage refund: FUND_RIP escalated before the sweep executed, so the
+      // deposit verifiably never left Intake (the worker checks held(sagaId) > 0 ON-CHAIN
+      // before refunding and only dispatches this event AFTER the refund tx confirmed).
+      // Strictly the mirror image of AUTO_REFUND: nothing funded, no card, no mirror, no
+      // prior refund. The money movement already happened on-chain; this records it.
+      if (ev.type === "INTAKE_REFUNDED" && !ctx.funded && !ctx.card && !ctx.mirror && !ctx.refund) {
+        return t("refunded", { ...ctx, refund: { txHash: ev.txHash }, error: undefined });
+      }
       break;
   }
 

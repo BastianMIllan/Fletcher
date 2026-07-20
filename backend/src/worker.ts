@@ -166,6 +166,19 @@ export type RedemptionRequest = {
  *  Intake) whose mirror recipient is the TREASURY — so mid-battle no player ever holds a
  *  card ("locked" is custody, not a flag someone could bypass), and an unfilled battle
  *  refunds cleanly because the money never moved. */
+/** One slab as it appears on a holder's public profile — display data only, no saga internals. */
+export type HolderSlab = {
+  tokenId: string;
+  mint: string;
+  name: string;
+  insuredUsd: number;
+  image?: string;
+  rarity?: string;
+  gradeCompany?: string;
+  grade?: string;
+  gradeNum?: string;
+};
+
 export type BattleSeat = {
   wallet: string; // Base address that claimed (and pays for) the seat
   sagaId: string;
@@ -579,6 +592,38 @@ export class Worker {
     this.log(`retrySellPayout ${id} — re-issuing PAY_USER for ${inst.ctx.cardMint} (owe user ${Number(inst.ctx.quoteUsdc) / 1e6} USDG)`);
     const after = await this.engines.sell.dispatch(id, { type: "RETRY_PAYOUT" });
     return { ok: after.state === "completed", state: String(after.state), error: after.ctx.error };
+  }
+
+  /** OPERATOR: refund a FUND-STAGE manual_review rip whose deposit never left Intake
+   *  (token-gated at the route). The authoritative guard is ON-CHAIN: Intake.held(sagaId)
+   *  must still hold the deposit — if the sweep actually landed (held == 0) this refuses,
+   *  because the money is no longer in Intake and needs the bridge-back path instead.
+   *  Intake.refund pays the ORIGINAL PAYER, enforced by the contract — this route cannot
+   *  redirect funds anywhere else. The saga records the refund via INTAKE_REFUNDED (the
+   *  reducer re-checks the same guards; anything else no-ops). */
+  async refundRipDeposit(id: string): Promise<{ ok: boolean; state: string; txHash?: string; error?: string }> {
+    const inst = await this.engines.ripStore.load(id);
+    if (!inst) return { ok: false, state: "not_found", error: "unknown rip saga" };
+    if (inst.state !== "manual_review") {
+      return { ok: false, state: String(inst.state), error: `rip is ${String(inst.state)} — only manual_review can be refunded` };
+    }
+    if (inst.ctx.funded || inst.ctx.card || inst.ctx.mirror || inst.ctx.refund) {
+      return { ok: false, state: String(inst.state), error: "not a fund-stage escalation (already funded/bought/mirrored/refunded) — this route only returns deposits that never left Intake" };
+    }
+    const { Contract } = await import("ethers");
+    const intake = new Contract(
+      this.cfg.intake.address,
+      ["function held(bytes32) view returns (uint256)", "function refund(bytes32)"],
+      this.cfg.evm.signer
+    ) as unknown as { held(id: string): Promise<bigint>; refund(id: string): Promise<{ wait(): Promise<{ hash: string }> }> };
+    const held = await intake.held(id);
+    if (held === 0n) {
+      return { ok: false, state: String(inst.state), error: "deposit is NOT in Intake (already swept or refunded) — reconcile via the bridge-back path, not this route" };
+    }
+    this.log(`refundRipDeposit ${id} — refunding ${Number(held) / 1e6} USDG from Intake to the original payer`);
+    const rcpt = await (await intake.refund(id)).wait();
+    const after = await this.engines.rip.dispatch(id, { type: "INTAKE_REFUNDED", txHash: rcpt.hash as Hex });
+    return { ok: after.state === "refunded", state: String(after.state), txHash: rcpt.hash, error: after.ctx.error };
   }
 
   /** ADMIN one-off: bridge trapped USDC out of the treasury's Solana ATA to Base and send it
@@ -2363,21 +2408,7 @@ export class Worker {
       this.cfg.evm.signer
     ) as unknown as { nextId(): Promise<bigint>; ownerOf(id: number): Promise<string>; solanaMint(id: number): Promise<string> };
     const next = Number(await mc.nextId());
-    // Rip history is the RICH source for a mirror's card — every mint lands in some rip
-    // saga with full name/value/art, WHATEVER wallet that saga ran under (battle rips run
-    // under the TREASURY, so a battle-won mirror is in no player's own history). Index all
-    // records by tokenId, newest wins; the Solana metadata path stays as the fallback for
-    // mirrors this worker truly never minted — it can miss and used to yield "$0 Graded
-    // Card" placeholders for transferred battle winnings.
-    const cardByTokenId = new Map<string, { card: CardRef; at: number }>();
-    for (const i of this.engines.ripStore.list?.() ?? []) {
-      const tid = i.ctx.mirror?.tokenId?.toString();
-      const card = sanitizeCard(i.ctx.card);
-      if (!tid || !card) continue;
-      const at = i.ctx.startedAt ?? 0;
-      const prev = cardByTokenId.get(tid);
-      if (!prev || at >= prev.at) cardByTokenId.set(tid, { card, at });
-    }
+    const cardByTokenId = this.ripCardIndex();
     const out: Array<Exclude<RipStatus, { found: false }>> = [];
     for (let id = 1; id < Math.min(next, 500); id++) {
       try {
@@ -2425,6 +2456,91 @@ export class Worker {
       }
     }
     return out;
+  }
+
+  /** Rip history indexed by mirror tokenId — the RICH source for a mirror's card. Every
+   *  mint lands in some rip saga with full name/value/art/grade, WHATEVER wallet that saga
+   *  ran under (battle rips run under the TREASURY, so a battle-won mirror is in no
+   *  player's own history). Newest record wins per tokenId. */
+  private ripCardIndex(): Map<string, { card: CardRef; at: number }> {
+    const cardByTokenId = new Map<string, { card: CardRef; at: number }>();
+    for (const i of this.engines.ripStore.list?.() ?? []) {
+      const tid = i.ctx.mirror?.tokenId?.toString();
+      const card = sanitizeCard(i.ctx.card);
+      if (!tid || !card) continue;
+      const at = i.ctx.startedAt ?? 0;
+      const prev = cardByTokenId.get(tid);
+      if (!prev || at >= prev.at) cardByTokenId.set(tid, { card, at });
+    }
+    return cardByTokenId;
+  }
+
+  // ---- HOLDERS: every wallet holding a SLAB on the app ----
+  private holdersCache: { at: number; byOwner: Map<string, HolderSlab[]> } | null = null;
+  private holdersScanInflight: Promise<Map<string, HolderSlab[]>> | null = null;
+
+  /** Full mirror scan grouped by owner (lowercased), enriched from the rip records.
+   *  SLABS only — this never looks at token balances. Treasury custody (battles in
+   *  flight, sale escrow, parked orphans) is NOT "holding" and is excluded. The scan is
+   *  one ownerOf per token, so it's cached for 5 minutes and deduped in-flight. */
+  async holdersByOwner(): Promise<Map<string, HolderSlab[]>> {
+    const now = Date.now();
+    if (this.holdersCache && now - this.holdersCache.at < 5 * 60_000) return this.holdersCache.byOwner;
+    if (this.holdersScanInflight) return this.holdersScanInflight;
+    this.holdersScanInflight = (async () => {
+      const { Contract } = await import("ethers");
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const bs58 = require("bs58") as { encode(b: Buffer | Uint8Array): string };
+      const mc = new Contract(
+        this.cfg.mirror.address,
+        [
+          "function nextId() view returns (uint256)",
+          "function ownerOf(uint256) view returns (address)",
+          "function solanaMint(uint256) view returns (bytes32)",
+        ],
+        this.cfg.evm.signer
+      ) as unknown as { nextId(): Promise<bigint>; ownerOf(id: number): Promise<string>; solanaMint(id: number): Promise<string> };
+      const next = Number(await mc.nextId());
+      const index = this.ripCardIndex();
+      const treasury = this.cfg.treasury.toLowerCase();
+      const desk = this.cfg.desk?.toLowerCase();
+      const byOwner = new Map<string, HolderSlab[]>();
+      for (let id = 1; id < Math.min(next, 500); id++) {
+        try {
+          const owner = (await mc.ownerOf(id)).toLowerCase();
+          if (owner === treasury || owner === desk) continue; // custody, not holding
+          let card = index.get(String(id))?.card;
+          if (!card) {
+            // minted by another instance / restored state — the Solana metadata is the fallback
+            const b32 = await mc.solanaMint(id);
+            const mint = bs58.encode(Buffer.from(b32.slice(2), "hex"));
+            const sol = await this.solanaNftMeta(mint);
+            card = { mint, name: sol.name ?? "Graded Card", rarity: sol.rarity ?? "Uncommon", insuredUsd: sol.insuredUsd ?? 0, image: sol.image, back: sol.back };
+          }
+          const slab: HolderSlab = {
+            tokenId: String(id),
+            mint: card.mint,
+            name: card.name,
+            insuredUsd: card.insuredUsd,
+            image: card.image,
+            rarity: card.rarity,
+            gradeCompany: card.gradeCompany,
+            grade: card.grade,
+            gradeNum: card.gradeNum,
+          };
+          const list = byOwner.get(owner) ?? [];
+          list.push(slab);
+          byOwner.set(owner, list);
+        } catch {
+          /* burned/nonexistent id — skip */
+        }
+      }
+      this.holdersCache = { at: Date.now(), byOwner };
+      return byOwner;
+    })().finally(() => {
+      this.holdersScanInflight = null;
+    });
+    return this.holdersScanInflight;
   }
 
   /** Read the real card's Metaplex metadata (raw RPC, no DAS dependency) + its hosted JSON. */
