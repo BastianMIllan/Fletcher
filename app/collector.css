@@ -3974,32 +3974,127 @@ a.cc-link-x {
   z-index: 1;
 }
 .pf-avatar-dot { display: inline-block; }
-.pf-edit {
-  background: rgba(5, 8, 5, 0.78);
-  border: 1px solid rgba(154, 255, 0, 0.45);
-  color: #d6e8c0;
-  font-size: 11.5px;
-  font-weight: 700;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: border-color 0.15s ease, color 0.15s ease;
-}
-.pf-edit:hover { border-color: #9aff00; color: #9aff00; }
-.pf-edit:disabled { opacity: 0.6; cursor: wait; }
-.pf-edit-banner {
+/* the ONE settings affordance: a quiet cog in the banner corner */
+.pf-cog {
   position: absolute;
+  top: 12px;
   right: 12px;
-  bottom: 12px;
-  padding: 6px 13px;
+  z-index: 1;
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(5, 8, 5, 0.6);
+  border: 1px solid rgba(154, 255, 0, 0.25);
+  border-radius: 50%;
+  color: #d6e8c0;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, transform 0.2s ease;
 }
-.pf-edit-avatar {
+.pf-cog:hover {
+  border-color: #9aff00;
+  color: #9aff00;
+  transform: rotate(45deg);
+}
+/* profile settings modal */
+.pf-modal-veil {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(2, 4, 2, 0.7);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px;
+}
+.pf-modal {
+  width: min(560px, 100%);
+  background: var(--sc-surface-solid);
+  border: 1px solid rgba(154, 255, 0, 0.3);
+  border-radius: 16px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.pf-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-display);
+  font-size: 15px;
+  letter-spacing: 0.02em;
+}
+.pf-modal-close {
+  background: none;
+  border: 0;
+  color: var(--sc-text-dim, #868c97);
+  font-size: 15px;
+  cursor: pointer;
+}
+.pf-modal-close:hover { color: var(--sc-text-hi); }
+.pf-modal-banner {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 3 / 1;
+  border: 1px dashed rgba(154, 255, 0, 0.35);
+  border-radius: 12px;
+  background-image: linear-gradient(120deg, rgba(154, 255, 0, 0.12), rgba(6, 10, 7, 0.85) 60%);
+  background-size: cover;
+  background-position: center;
+  cursor: pointer;
+  overflow: hidden;
+}
+.pf-modal-banner span {
   position: absolute;
-  right: -2px;
-  bottom: 2px;
-  width: 28px;
-  height: 28px;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #d6e8c0;
+  background: rgba(3, 5, 3, 0.35);
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+.pf-modal-banner:hover span { opacity: 1; }
+.pf-modal-banner:disabled span { opacity: 1; }
+.pf-modal-row {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+}
+.pf-modal-pfp {
+  position: relative;
+  width: 88px;
+  height: 88px;
+  flex: none;
+  border: 1px dashed rgba(154, 255, 0, 0.35);
+  border-radius: 14px;
+  background: var(--sc-surface);
   padding: 0;
-  font-size: 13px;
+  cursor: pointer;
+  overflow: hidden;
+}
+.pf-modal-pfp img,
+.pf-modal-pfp-fallback {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.pf-modal-pfp-label {
+  position: absolute;
+  inset: auto 0 0 0;
+  padding: 3px 0;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #d6e8c0;
+  background: rgba(3, 5, 3, 0.65);
 }
 .pf-upload-err {
   font-size: 11.5px;

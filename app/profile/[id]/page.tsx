@@ -27,6 +27,16 @@ import {
 import { usd } from "@/lib/engine";
 import ActivityPanel from "@/components/ActivityPanel";
 
+/** Small cog — the single entry to profile settings. */
+function CogIcon({ size = 16 }: { size?: number }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </svg>
+  );
+}
+
 /** Downscale + re-encode an image file on a canvas — nothing huge ever leaves the
  *  browser. Returns base64 (no data: prefix) + mime. */
 async function downscale(file: File, maxW: number, maxH: number): Promise<{ data: string; mime: string }> {
@@ -181,8 +191,17 @@ export default function ProfilePage() {
       <div className="pf-hero">
         <div className="pf-banner" style={profile.banner ? { backgroundImage: `url(${profile.banner})` } : undefined}>
           {isOwner && (
-            <button className="pf-edit pf-edit-banner" disabled={uploading !== null} onClick={() => bannerInput.current?.click()}>
-              {uploading === "banner" ? "Uploading…" : "Change banner"}
+            <button
+              className="pf-cog"
+              title="Profile settings"
+              aria-label="Profile settings"
+              onClick={() => {
+                setNameDraft(profile.name ?? "");
+                setBioDraft(profile.bio ?? "");
+                setEditing(true);
+              }}
+            >
+              <CogIcon size={16} />
             </button>
           )}
         </div>
@@ -204,11 +223,6 @@ export default function ProfilePage() {
             ) : (
               <span className="pf-avatar pf-avatar-dot" style={{ background: `hsl(${walletHue(profile.wallet)}, 70%, 55%)` }} />
             )}
-            {isOwner && (
-              <button className="pf-edit pf-edit-avatar" disabled={uploading !== null} title="Change picture" onClick={() => avatarInput.current?.click()}>
-                {uploading === "avatar" ? "…" : "✎"}
-              </button>
-            )}
           </div>
           <div className="pf-totals">
             <div className="pf-total">
@@ -219,72 +233,81 @@ export default function ProfilePage() {
               <span className="pf-total-num">{usd(profile.valueUsd)}</span>
               <span className="pf-total-label">insured value</span>
             </div>
-            {isOwner && !editing && (
-              <button
-                className="pf-edit pf-edit-profile"
-                disabled={saving}
-                onClick={() => {
-                  setNameDraft(profile.name ?? "");
-                  setBioDraft(profile.bio ?? "");
-                  setEditing(true);
-                }}
-              >
-                Edit profile
-              </button>
-            )}
           </div>
         </div>
         <div className="pf-id">
-          {editing ? (
-            <div className="pf-editform">
-              <input
-                value={nameDraft}
-                maxLength={24}
-                placeholder="Display name"
-                onChange={(e) => setNameDraft(e.target.value)}
-              />
-              <textarea
-                value={bioDraft}
-                maxLength={200}
-                rows={3}
-                placeholder="Bio — who are you, what do you collect?"
-                onChange={(e) => setBioDraft(e.target.value)}
-              />
+          <span className="pf-name">{profile.name ?? (profile.handle ? `@${profile.handle}` : short(profile.wallet))}</span>
+          {profile.handle && (
+            <a className="pf-handle" href={`https://x.com/${profile.handle}`} target="_blank" rel="noopener noreferrer">
+              @{profile.handle}
+            </a>
+          )}
+          <button
+            className="pf-addr"
+            title="Copy address"
+            onClick={() => {
+              void navigator.clipboard.writeText(profile.wallet).then(() => {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              });
+            }}
+          >
+            {copied ? "Copied ✓" : profile.wallet}
+          </button>
+          {profile.bio && <p className="pf-bio">{profile.bio}</p>}
+          {uploadErr && !editing && <span className="pf-upload-err">{uploadErr}</span>}
+        </div>
+
+        {/* PROFILE SETTINGS — the one editor behind the cog: banner, pfp, name, bio */}
+        {editing && (
+          <div className="pf-modal-veil" onClick={(e) => { if (e.target === e.currentTarget && !saving && uploading === null) setEditing(false); }}>
+            <div className="pf-modal">
+              <div className="pf-modal-head">
+                <span>Profile settings</span>
+                <button className="pf-modal-close" disabled={saving || uploading !== null} onClick={() => setEditing(false)} aria-label="Close">✕</button>
+              </div>
+              <button
+                className="pf-modal-banner"
+                style={profile.banner ? { backgroundImage: `url(${profile.banner})` } : undefined}
+                disabled={uploading !== null}
+                onClick={() => bannerInput.current?.click()}
+                title="Change banner"
+              >
+                <span>{uploading === "banner" ? "Uploading…" : "Change banner"}</span>
+              </button>
+              <div className="pf-modal-row">
+                <button
+                  className="pf-modal-pfp"
+                  disabled={uploading !== null}
+                  onClick={() => avatarInput.current?.click()}
+                  title="Change picture"
+                >
+                  {profile.avatar ? (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img src={profile.avatar} alt="" />
+                  ) : (
+                    <span className="pf-modal-pfp-fallback" style={{ background: `hsl(${walletHue(profile.wallet)}, 70%, 55%)` }} />
+                  )}
+                  <span className="pf-modal-pfp-label">{uploading === "avatar" ? "…" : "Change"}</span>
+                </button>
+                <div className="pf-editform" style={{ flex: 1 }}>
+                  <input value={nameDraft} maxLength={24} placeholder="Display name" onChange={(e) => setNameDraft(e.target.value)} />
+                  <textarea value={bioDraft} maxLength={200} rows={3} placeholder="Bio — who are you, what do you collect?" onChange={(e) => setBioDraft(e.target.value)} />
+                </div>
+              </div>
+              {uploadErr && <div className="pf-upload-err">{uploadErr}</div>}
               <div className="pf-editform-row">
-                <button className="sc-btn-primary" disabled={saving} onClick={() => void saveInfo()}>
+                <button className="sc-btn-primary" disabled={saving || uploading !== null} onClick={() => void saveInfo()}>
                   {saving ? "Signing…" : "Save"}
                 </button>
-                <button className="sc-btn" disabled={saving} onClick={() => setEditing(false)}>
-                  Cancel
+                <button className="sc-btn" disabled={saving || uploading !== null} onClick={() => setEditing(false)}>
+                  Close
                 </button>
-                <span className="dim" style={{ fontSize: 11 }}>One wallet signature confirms the change.</span>
+                <span className="dim" style={{ fontSize: 11 }}>Images upload on pick · name/bio save with one signature.</span>
               </div>
             </div>
-          ) : (
-            <>
-              <span className="pf-name">{profile.name ?? (profile.handle ? `@${profile.handle}` : short(profile.wallet))}</span>
-              {profile.handle && (
-                <a className="pf-handle" href={`https://x.com/${profile.handle}`} target="_blank" rel="noopener noreferrer">
-                  @{profile.handle}
-                </a>
-              )}
-              <button
-                className="pf-addr"
-                title="Copy address"
-                onClick={() => {
-                  void navigator.clipboard.writeText(profile.wallet).then(() => {
-                    setCopied(true);
-                    setTimeout(() => setCopied(false), 1500);
-                  });
-                }}
-              >
-                {copied ? "Copied ✓" : profile.wallet}
-              </button>
-              {profile.bio && <p className="pf-bio">{profile.bio}</p>}
-            </>
-          )}
-          {uploadErr && <span className="pf-upload-err">{uploadErr}</span>}
-        </div>
+          </div>
+        )}
         <input
           ref={bannerInput}
           type="file"
