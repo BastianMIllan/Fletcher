@@ -7,7 +7,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "next/navigation";
-import Link from "next/link";
 import { useScalpers } from "@/components/providers";
 import {
   ripLiveConfig,
@@ -166,17 +165,12 @@ export default function ProfilePage() {
       <div className="sc-container hd-page">
         <h1 className="hd-title">Profile not found</h1>
         <p className="hd-sub">No FLETCHER profile matches that wallet or handle.</p>
-        <Link href="/holders" className="sc-btn" style={{ display: "inline-block", marginTop: 16, padding: "9px 18px" }}>
-          ← All holders
-        </Link>
       </div>
     );
   }
 
   return (
     <div className="sc-container hd-page pf-page">
-      <Link href="/holders" className="pf-back">← All holders</Link>
-
       {/* X-style header: banner on top, avatar overlapping, identity + stats below */}
       <div className="pf-hero">
         <div className="pf-banner" style={profile.banner ? { backgroundImage: `url(${profile.banner})` } : undefined}>
