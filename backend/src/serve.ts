@@ -30,6 +30,29 @@ import { liveCc } from "./adapters/cc.live";
 import { LocalKeypairSigner } from "./adapters/signer";
 import type { CcAdapter } from "./adapters/cc";
 
+/** A Wallet that survives a lying RPC nonce view. ethers' default send asks the RPC for the
+ *  "pending" count — but a provider whose mempool queued rejected/dead txs reports a count
+ *  the sequencer's STATE can't accept, and every send then fails "nonce too high: tx 883
+ *  state 839" forever (live incident: ~20h of rips wedged on exactly this). On a nonce
+ *  rejection we retry ONCE with the chain's authoritative "latest" count — the only nonce an
+ *  Arbitrum-family sequencer (no future-nonce queue) will ever execute. Explicitly pinned
+ *  nonces (the payout store) are never overridden. */
+class SelfHealingWallet extends Wallet {
+  async sendTransaction(tx: Parameters<Wallet["sendTransaction"]>[0]): ReturnType<Wallet["sendTransaction"]> {
+    try {
+      return await super.sendTransaction(tx);
+    } catch (e) {
+      const msg = String((e as { message?: string })?.message ?? e);
+      if (tx.nonce == null && /nonce too (high|low)/i.test(msg) && this.provider) {
+        const fresh = await this.provider.getTransactionCount(this.address, "latest");
+        console.log(`[${new Date().toISOString()}] signer: RPC pending-nonce rejected (${/nonce too \w+[^"}]*/i.exec(msg)?.[0] ?? "nonce error"}) — healing with state nonce ${fresh}`);
+        return await super.sendTransaction({ ...tx, nonce: fresh });
+      }
+      throw e;
+    }
+  }
+}
+
 // Surface saga failures loudly (the orchestrator routes unrecoverable rips/sells to
 // manual_review; without this they'd scroll past silently). Optional ALERT_WEBHOOK gets a
 // POST — body carries BOTH `content` (Discord) and `text` (Slack/Mattermost), so one env
@@ -91,7 +114,7 @@ async function main(): Promise<void> {
   // default 4s. Deposits are never missed (getLogs covers the whole gap) — just seen up to ~12s
   // later, negligible next to the Across bridge leg. Cuts the idle watcher cost ~3x. Override POLL_MS.
   provider.pollingInterval = Number(process.env.POLL_MS || "12000");
-  const signer = new Wallet(env("ROBINHOOD_PRIVATE_KEY"), provider);
+  const signer = new SelfHealingWallet(env("ROBINHOOD_PRIVATE_KEY"), provider);
 
   // Durable state dir — resolved to an ABSOLUTE path anchored at the package root (dist/..),
   // so running under pm2/systemd/another cwd can't silently fork the saga/bridge/pull state.
@@ -305,7 +328,7 @@ async function main(): Promise<void> {
     if (!process.env.GIVEAWAY_PRIVATE_KEY) { log("GIVEAWAY: off — GIVEAWAY_PRIVATE_KEY not set"); return undefined; }
     if (!xCreds) { log("GIVEAWAY: off — X creds not set (the announce tweet needs them)"); return undefined; }
     const gwKey = process.env.GIVEAWAY_PRIVATE_KEY.startsWith("0x") ? process.env.GIVEAWAY_PRIVATE_KEY : `0x${process.env.GIVEAWAY_PRIVATE_KEY}`;
-    const giveawaySigner = new Wallet(gwKey, provider);
+    const giveawaySigner = new SelfHealingWallet(gwKey, provider);
     const fletcherToken = process.env.FLETCHER_TOKEN || "0x5f18b02b8320ef1c5b7d7a5a8bad482a767f4716";
     const machine = process.env.GIVEAWAY_MACHINE || "pokemon_25";
     const intervalMs = Number(process.env.GIVEAWAY_INTERVAL_MS || 3_600_000);
@@ -355,7 +378,7 @@ async function main(): Promise<void> {
   const acp = (() => {
     if (process.env.ACP_ENABLED !== "1") return undefined;
     const dedicated = !!process.env.ACP_PROVIDER_KEY;
-    const providerSigner = new Wallet(process.env.ACP_PROVIDER_KEY || env("ROBINHOOD_PRIVATE_KEY"), provider);
+    const providerSigner = new SelfHealingWallet(process.env.ACP_PROVIDER_KEY || env("ROBINHOOD_PRIVATE_KEY"), provider);
     const e = acpRip({
       worker,
       providerSigner,
