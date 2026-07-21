@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useSignMessage } from "wagmi";
+import Link from "next/link";
 import { useScalpers } from "@/components/providers";
 import { ripLiveConfig } from "@/lib/rip-live";
 import { shortAddr, MACHINES } from "@/lib/engine";
@@ -228,6 +229,7 @@ export default function PointsPage() {
           <div className="pts-cols">
             <span>Rank</span>
             <span>Wallet</span>
+            <span className="pts-opt">X Profile</span>
             <span className="pts-num pts-opt">Rips</span>
             <span className="pts-num pts-opt">Hyper</span>
             <span className="pts-num pts-opt">Grail</span>
@@ -250,14 +252,18 @@ export default function PointsPage() {
                     )}
                   </span>
                   <span className="pts-wallet mono">
-                    {shortAddr(e.user, 6)}
-                    {e.handle && (
+                    <Link className="pts-profile-link" href={`/profile/${e.user}`} title="View FLETCHER profile">
+                      {shortAddr(e.user, 6)}
+                    </Link>
+                    {e.user === me && <em className="pts-you-chip">you</em>}
+                  </span>
+                  <span className="pts-opt">
+                    {e.handle ? (
                       <a
                         className="pts-xtag"
                         href={`https://x.com/${e.handle}`}
                         target="_blank"
                         rel="noreferrer"
-                        onClick={(ev) => ev.stopPropagation()}
                         title={`@${e.handle} on X`}
                       >
                         <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
@@ -265,8 +271,9 @@ export default function PointsPage() {
                         </svg>
                         @{e.handle}
                       </a>
+                    ) : (
+                      <span className="pts-nox">-</span>
                     )}
-                    {e.user === me && <em className="pts-you-chip">you</em>}
                   </span>
                   <span className="pts-num pts-opt mono">{e.rips}</span>
                   <span className="pts-num pts-opt mono">{e.hyperPacks}</span>
