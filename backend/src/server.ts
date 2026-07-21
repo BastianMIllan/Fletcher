@@ -58,6 +58,16 @@ export type GiveawayProvider = {
   preview?: () => Promise<{ source: string; floorLabel: string; floorTokens: string; count: number; sample: { addr: string; tokens: string }[] }>;
 };
 
+/** Stake-raffle engine (see src/stake-raffle.ts) — served at GET /stake-raffle. */
+export type StakeRaffleProvider = {
+  list: () => unknown[];
+  state: () => unknown;
+  positionOf: (wallet: string) => unknown;
+  armNow: () => void;
+  /** published ticket snapshot for one draw round — GET /stake-raffle/snapshot/<round> */
+  snapshot?: (round: number) => unknown | null;
+};
+
 /** ACP (Virtuals Agent Commerce Protocol) rip fulfillment. The seller service (a separate ESM process
  *  running acp-node-v2) calls these to turn a funded ACP job into a real pack rip. Token-gated by
  *  ACP_FULFILL_TOKEN — served at POST /acp/fulfill (arm+fund) and POST /acp/status (poll to terminal). */
@@ -81,7 +91,9 @@ export async function route(
   xlinks?: XLinkStore,
   giveaway?: GiveawayProvider,
   acp?: AcpProvider,
-  profiles?: ProfileStore
+  profiles?: ProfileStore,
+  stakeRaffle?: StakeRaffleProvider,
+  search?: string
 ): Promise<RouteResult> {
   // Indexers/wallets often probe with HEAD before GET (notably for /meta tokenURIs); a 404 on
   // HEAD makes them mark the URI dead. Node strips the body for HEAD responses automatically.
@@ -500,6 +512,40 @@ export async function route(
     } catch (e) {
       return { status: 500, body: { error: String((e as { message?: string })?.message ?? e).slice(0, 200) } };
     }
+  }
+  if (method === "GET" && path === "/stake-raffle") {
+    // Stake-raffle state + round history (newest first). Optional ?wallet=0x... adds that wallet's
+    // position { staked, usdBasis, tickets, lockedUntil }. Public, uncached. The state fields are
+    // spread FLAT at the top level (token / priceUsd / nextDrawAt / totalTickets / stakerCount /
+    // ticketUsd / maxTickets / minLockDays) — the /stake page consumes that flat shape; the
+    // nested `state` object stays for programmatic callers.
+    const wallet = search ? new URLSearchParams(search).get("wallet") : null;
+    const position = wallet && /^0x[0-9a-fA-F]{40}$/.test(wallet) && stakeRaffle ? stakeRaffle.positionOf(wallet) : undefined;
+    const st = (stakeRaffle?.state() ?? null) as Record<string, unknown> | null;
+    return {
+      status: 200,
+      body: { ...(st ?? {}), state: st, rounds: stakeRaffle?.list() ?? [], ...(position !== undefined ? { position } : {}) },
+      headers: { "cache-control": "no-store" },
+    };
+  }
+  if (method === "GET" && path.startsWith("/stake-raffle/snapshot/")) {
+    // The published ticket snapshot for one stake-raffle round — everything needed to recompute
+    // winningTicket = keccak256(blockHash | snapshotHash | round) mod totalTickets.
+    const round = Number(path.slice("/stake-raffle/snapshot/".length));
+    const snap = stakeRaffle?.snapshot?.(round) ?? null;
+    // 404s must NOT cache (the 200 is immutable) — a round can 404 briefly, then exist forever
+    if (!snap) return { status: 404, body: { error: "no snapshot for that round" }, headers: { "cache-control": "no-store" } };
+    return { status: 200, body: snap as Record<string, unknown>, headers: { "cache-control": "public, max-age=31536000, immutable" } };
+  }
+  if (method === "POST" && path === "/admin/stake-raffle-now") {
+    // OPERATOR: fire the next stake-raffle draw immediately (skips the daily wait). Token-gated;
+    // every safety gate (enabled/budget/ticket-holders) still runs on the tick.
+    const bS = (body ?? {}) as { token?: string };
+    const expectedS = process.env.ADMIN_TOKEN;
+    if (!expectedS || bS.token !== expectedS) return { status: 401, body: { error: "unauthorized" } };
+    if (!stakeRaffle) return { status: 400, body: { error: "stake raffle not armed" } };
+    stakeRaffle.armNow();
+    return { status: 200, body: { triggered: true, note: "next maintenance tick (<=45s) will draw" } };
   }
   if (method === "POST" && path === "/acp/fulfill") {
     // ACP seller service -> arm + fund a rip for a FUNDED ACP job. Token-gated (ACP_FULFILL_TOKEN).
@@ -1007,7 +1053,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   return JSON.parse(raw);
 }
 
-export function createHandler(worker: Worker, log: (m: string) => void = () => {}, offers?: OffersProvider, grail?: GrailProvider, hyper?: HyperProvider, slabz?: SlabzProvider, xlinks?: XLinkStore, giveaway?: GiveawayProvider, acp?: AcpProvider, profiles?: ProfileStore) {
+export function createHandler(worker: Worker, log: (m: string) => void = () => {}, offers?: OffersProvider, grail?: GrailProvider, hyper?: HyperProvider, slabz?: SlabzProvider, xlinks?: XLinkStore, giveaway?: GiveawayProvider, acp?: AcpProvider, profiles?: ProfileStore, stakeRaffle?: StakeRaffleProvider) {
   // CORS: a request Origin is allowed if it's in the explicit CORS_ORIGIN list ("*" or a
   // comma-separated list) OR it matches a built-in pattern — any FLETCHER domain/subdomain,
   // any *.onrender.com preview, or localhost. This means NEW custom domains "just work" with
@@ -1029,6 +1075,7 @@ export function createHandler(worker: Worker, log: (m: string) => void = () => {
   });
   return (req: IncomingMessage, res: ServerResponse): void => {
     const path = (req.url ?? "/").split("?")[0] ?? "/";
+    const search = (req.url ?? "").split("?")[1] ?? "";
     const cors = corsFor(req.headers.origin);
     void (async () => {
       if (req.method === "OPTIONS") {
@@ -1039,7 +1086,7 @@ export function createHandler(worker: Worker, log: (m: string) => void = () => {
       let result: RouteResult;
       try {
         const body = await readJsonBody(req);
-        result = await route(worker, req.method ?? "GET", path, body, offers, grail, hyper, slabz, xlinks, giveaway, acp, profiles);
+        result = await route(worker, req.method ?? "GET", path, body, offers, grail, hyper, slabz, xlinks, giveaway, acp, profiles, stakeRaffle, search);
       } catch (e) {
         log(`request error ${req.method} ${path}: ${String(e)}`);
         result = { status: e instanceof SyntaxError ? 400 : 500, body: { error: String(e) } };
@@ -1090,6 +1137,8 @@ export type ServeOpts = {
   giveaway?: GiveawayProvider;
   /** ACP (Virtuals) rip fulfillment — POST /acp/fulfill + /acp/status (token-gated). */
   acp?: AcpProvider;
+  /** Stake-raffle engine — served at GET /stake-raffle (+ POST /admin/stake-raffle-now). */
+  stakeRaffle?: StakeRaffleProvider;
   profiles?: ProfileStore;
   tickMs?: number;
   fromBlock?: number;
@@ -1104,7 +1153,7 @@ export async function startServer(opts: ServeOpts): Promise<{ server: Server; st
   // legitimately block for minutes (e.g. waiting on a bridge fill). If that ran before listen(),
   // the host never bound its port and Render's port scan killed the deploy (seen live 2026-07-11).
   // Handlers only read stores, so serving during resume is safe.
-  const server = createServer(createHandler(opts.worker, log, opts.offers, opts.grail, opts.hyper, opts.slabz, opts.xlinks, opts.giveaway, opts.acp, opts.profiles));
+  const server = createServer(createHandler(opts.worker, log, opts.offers, opts.grail, opts.hyper, opts.slabz, opts.xlinks, opts.giveaway, opts.acp, opts.profiles, opts.stakeRaffle));
   await new Promise<void>((resolve) => server.listen(opts.port, resolve));
   log(`worker host listening on :${opts.port}`);
 

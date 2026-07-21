@@ -16,6 +16,7 @@ import { JsonRpcProvider, NonceManager, Wallet, parseUnits } from "ethers";
 import { Worker } from "./worker";
 import { startServer } from "./server";
 import { giveawayEngine } from "./giveaway";
+import { stakeRaffleEngine } from "./stake-raffle";
 import { acpRip } from "./acp-rip";
 import { telegramFeed } from "./telegram";
 import type { XCreds } from "./xbot";
@@ -387,6 +388,49 @@ async function main(): Promise<void> {
     return e;
   })();
 
+  // STAKE RAFFLE — "Stake $FLETCHER, win a $100 slab daily." Fully off unless STAKE_ADDR (the
+  // deployed FletcherStake) is set. Uses the SAME giveaway wallet + X creds as the flywheel
+  // giveaway; event ingestion (getLogs + persisted cursor) runs whenever the engine is armed,
+  // the daily draw itself is additionally gated by STAKE_RAFFLE_ENABLED=1.
+  const stakeRaffle = (() => {
+    if (!process.env.STAKE_ADDR) return undefined;
+    if (!process.env.GIVEAWAY_PRIVATE_KEY) { log("STAKE RAFFLE: off — GIVEAWAY_PRIVATE_KEY not set (the raffle funds rips from the giveaway wallet)"); return undefined; }
+    if (!xCreds) { log("STAKE RAFFLE: off — X creds not set (the announce tweet needs them)"); return undefined; }
+    if (!process.env.VAULT_ADDRESS) { log("STAKE RAFFLE: off — VAULT_ADDRESS not set"); return undefined; }
+    const srKey = process.env.GIVEAWAY_PRIVATE_KEY.startsWith("0x") ? process.env.GIVEAWAY_PRIVATE_KEY : `0x${process.env.GIVEAWAY_PRIVATE_KEY}`;
+    const raffleSigner = new Wallet(srKey, provider); // the SAME wallet the giveaway uses
+    // pokemon_151 — CC has no $100 machine (tiers are 25/50/151/250/1000); the daily prize is a $151 slab.
+    const srMachine = process.env.STAKE_RAFFLE_MACHINE || "pokemon_151";
+    const srBudget = Number(process.env.STAKE_RAFFLE_BUDGET_USD || 151);
+    const srInterval = Number(process.env.STAKE_RAFFLE_INTERVAL_MS || 86_400_000);
+    const e = stakeRaffleEngine({
+      stakeAddress: env("STAKE_ADDR"),
+      provider,
+      worker,
+      wallet: raffleSigner,
+      intakeAddress: env("INTAKE_ADDR"),
+      usdcAddress: env("USDC"),
+      vaultRecipient: env("VAULT_ADDRESS"),
+      fletcherToken: process.env.FLETCHER_TOKEN || "0x5f18b02b8320ef1c5b7d7a5a8bad482a767f4716",
+      dexChain: process.env.GIVEAWAY_DEX_CHAIN || "robinhood",
+      dexPairAddress: process.env.GIVEAWAY_DEX_PAIR || "0x3859304dB902E3cc529e4418FE200A22B8De027B",
+      machineSlug: srMachine,
+      budgetUsd: srBudget,
+      intervalMs: srInterval,
+      ticketUsd: 100,
+      ticketCap: 25,
+      ccGachaUrl: process.env.CC_GACHA || "https://gacha.collectorcrypt.com",
+      explorerTxBase: "https://robinhoodchain.blockscout.com/tx/",
+      x: xCreds,
+      links: xlinks,
+      siteUrl: process.env.SITE_URL || "https://fletcher.cards",
+      dataDir,
+      log,
+    });
+    log(`STAKE RAFFLE: armed (stake ${process.env.STAKE_ADDR}, wallet ${raffleSigner.address}, ${srMachine}, every ${Math.round(srInterval / 3_600_000)}h, ~$${srBudget} pack${process.env.STAKE_RAFFLE_ENABLED === "1" ? "" : " — draws OFF until STAKE_RAFFLE_ENABLED=1"})`);
+    return e;
+  })();
+
   // ACP (Virtuals Agent Commerce Protocol) rip fulfillment. The separate ESM seller service calls
   // POST /acp/fulfill on a funded job; this fronts the pack cost and rips to the buyer, then gets
   // reimbursed when the ACP escrow releases (escrow-then-deliver, so the float is unavoidable).
@@ -429,7 +473,7 @@ async function main(): Promise<void> {
 
   // NOTE: the background TreasuryManager (rebalance + settlement cranks) slots in via
   // startServer({ manager }) once its sources are fully wired. The host runs RIP/SELL today.
-  await startServer({ worker, port: Number(process.env.PORT || "8080"), fromBlock, grail, hyper, slabz, xlinks, giveaway, acp, profiles: profileStore(dataDir), log });
+  await startServer({ worker, port: Number(process.env.PORT || "8080"), fromBlock, grail, hyper, slabz, xlinks, giveaway, acp, stakeRaffle, profiles: profileStore(dataDir), log });
   writeCursor(chainHead); // boot catch-up is complete through chainHead — record it so a crash now doesn't re-replay from scratch
   log("SCALPERS worker host up");
 
@@ -455,6 +499,7 @@ async function main(): Promise<void> {
       slabzKeep?.tick() ?? Promise.resolve(), // SLABZ: retry stuck randomness requests
       bot?.tick() ?? Promise.resolve(), // X BOT: poll mentions + settle tweet-rips
       giveaway?.tick() ?? Promise.resolve(), // HOLDER GIVEAWAY: hourly pick + rip + tweet
+      stakeRaffle?.tick() ?? Promise.resolve(), // STAKE RAFFLE: ingest stake events + daily ticket-weighted draw
       grailKeep?.tick() ?? Promise.resolve(), // GRAIL KEEPER: deliver commit-reveal randomness for hits
       telegram?.tick() ?? Promise.resolve(), // TELEGRAM: post new openings (giveaways + paid rips)
     ]).then((rs) => {
