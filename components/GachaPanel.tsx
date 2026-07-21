@@ -18,6 +18,8 @@ const MACHINE_ART: Record<string, string> = {
   pokemon_50: "/machine-elite.jpg",
   firegrass_100: "/machine-fire.jpg",
   water_100: "/machine-water.jpg",
+  // 151 & Friends has no dedicated render yet — falls back to the green machine via the
+  // ?? default below. Add /machine-151.jpg here when the art exists.
   pokemon_250: "/machine-legendary.jpg",
   pokemon_1000: "/machine-grail.jpg",
   pokemon_2500: "/machine-mythic.jpg",

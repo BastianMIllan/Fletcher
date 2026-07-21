@@ -24,7 +24,9 @@ const CC_API_KEY = process.env.CC_API_KEY ?? ""; // x-api-key (required for gach
 // CC marks creator-owned machines `public:false` — hidden from CC's own storefront, but still
 // sold keylessly to any address (generatePack returns a real tx; verified live). They must be
 // named here or the overlay below skips them and serves the frozen fallback numbers forever.
-const PRIVATE_MACHINES = new Set(["espider_25", "espider_50"]);
+// pokemon_151 ("151 & Friends") is also public:false on CC (verified live 2026-07-19) — sells
+// keylessly like the rest, just hidden from CC's own storefront.
+const PRIVATE_MACHINES = new Set(["espider_25", "espider_50", "pokemon_151"]);
 
 export async function listMachines(): Promise<Machine[]> {
   if (typeof window !== "undefined") return MACHINES; // client renders preloaded

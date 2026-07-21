@@ -100,6 +100,10 @@ export const MACHINES: Machine[] = [
   { ...machine("sealed_80", "Sealed Pokémon Pack", 80, 85, "", "linear-gradient(150deg,#d8c9a8,#8a7a4a 55%,#3a3320)", "#d8c9a8", 256, odds(0.8, 0.15, 0.04, 0.01)), buybackPct: 90 },
   { ...machine("firegrass_100", "Fire & Grass Pack", 100, 112, "🔥", "linear-gradient(150deg,#ff7a3d,#5fe39b)", "#ff7a3d", 612, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
   { ...machine("water_100", "Water Pack", 100, 107, "💧", "linear-gradient(150deg,#38e0ff,#3b6bff)", "#38e0ff", 588, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
+  // 151 & Friends — CC's $151 Kanto/Mew-era machine (commons ~$82-144 insured, epics to $14k).
+  // CC marks it public:false (creator-owned) like the Spider-Man pair, so it's also named in
+  // PRIVATE_MACHINES (lib/collectorcrypt.ts) or the live overlay would freeze these fallbacks.
+  { ...machine("pokemon_151", "151 & Friends Pack", 151, 160, "", "linear-gradient(150deg,#ff8ad4,#9b6bff 55%,#38e0ff)", "#ff8ad4", 1282, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
   { ...machine("pokemon_250", "Legendary Pokémon Pack", 250, 262, "👑", "linear-gradient(150deg,#9aff00,#ff7a3d 55%,#ff5cc8)", "#9aff00", 326, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
   { ...machine("pokemon_1000", "Grail Pokémon Pack", 1000, 1015, "💎", "linear-gradient(150deg,#38e0ff,#9b6bff 50%,#9aff00)", "#38e0ff", 41, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 93 },
   // Mythic — CC's top Pokémon pack ($2,500): grail-tier epics (Base Set Charizard, PSA 10
@@ -162,6 +166,7 @@ const PACK_BY_SLUG: Record<string, string> = {
   pokemon_50: "elite",
   firegrass_100: "fire",
   water_100: "water",
+  pokemon_151: "legendary", // no dedicated foil art yet — the $250 art is the closest tier
   pokemon_250: "legendary",
   pokemon_1000: "grail",
   onepiece_250: "grail",
