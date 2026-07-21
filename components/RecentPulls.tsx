@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import type { Rarity } from "@/lib/types";
 import { RARITIES } from "@/lib/types";
 import type { PoolCard } from "@/lib/pool";
@@ -61,6 +62,7 @@ function shortAddr(a: string): string {
 }
 
 export default function RecentPulls({ recent }: { recent: Opening[] }) {
+  const router = useRouter();
   // A clicked recent opening — shows the card in the same modal the pool grid uses.
   const [picked, setPicked] = useState<Opening | null>(null);
 
@@ -95,7 +97,31 @@ export default function RecentPulls({ recent }: { recent: Opening[] }) {
             <div className="gacha-open-body">
               <div className="gacha-open-name">{o.name}</div>
               <div className="gacha-open-who">
-                Pulled by {shortAddr(o.who)}
+                Pulled by{" "}
+                {/* the puller's FLETCHER profile — a link-span, because the whole row is
+                    already a button (opens the card modal); stopPropagation keeps them apart */}
+                {/^0x[0-9a-fA-F]{40}$/.test(o.who ?? "") ? (
+                  <span
+                    className="gacha-open-profile"
+                    role="link"
+                    tabIndex={0}
+                    title="View FLETCHER profile"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      router.push(`/profile/${o.who}`);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.stopPropagation();
+                        router.push(`/profile/${o.who}`);
+                      }
+                    }}
+                  >
+                    {shortAddr(o.who)}
+                  </span>
+                ) : (
+                  shortAddr(o.who)
+                )}
                 {o.packUsd != null && <span className="gacha-open-pack">${Math.round(o.packUsd)} pack</span>}
                 {o.turbo && (
                   <span className="gacha-open-turbo" title="Turbo rip — bought back instantly at the locked quote">

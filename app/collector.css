@@ -3599,6 +3599,16 @@ a.cc-link-x {
   font-size: 15px;
 }
 
+/* recent pulls: the puller's wallet links to their FLETCHER profile */
+.gacha-open-profile {
+  color: inherit;
+  cursor: pointer;
+}
+.gacha-open-profile:hover {
+  color: #9aff00;
+  text-decoration: underline;
+}
+
 /* ---------- NAV SEARCH: the social profile search, dropped under the sticky nav ---------- */
 .sc-nav-search-btn {
   background: none;
