@@ -1,0 +1,85 @@
+/* THE SHUFFLE — full-viewport stage under the nav (same frame as scratch/hyper/grail) */
+.fullStage {
+  position: relative;
+  width: 100vw;
+  left: 50%;
+  transform: translateX(-50%);
+  height: calc(100dvh - 76px - var(--sc-banner-h, 0px));
+  min-height: 560px;
+  overflow: hidden;
+  background: radial-gradient(120% 90% at 50% 10%, #0a120a 0%, #040704 55%, #020302 100%);
+}
+
+.hud {
+  position: absolute;
+  inset: 0 0 auto 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding-top: clamp(16px, 3.5vh, 40px);
+  pointer-events: none;
+  text-align: center;
+}
+.title {
+  font-family: var(--font-tech, var(--font-mono, monospace));
+  font-weight: 900;
+  font-size: clamp(20px, 3.2vw, 34px);
+  letter-spacing: 0.22em;
+  color: #9aff00;
+  text-shadow: 0 0 24px rgba(154, 255, 0, 0.35);
+}
+.sub {
+  font-size: clamp(12px, 1.4vw, 14.5px);
+  color: #c9d6c0;
+  max-width: 520px;
+  min-height: 1.5em;
+}
+.cta {
+  pointer-events: auto;
+  margin-top: 10px;
+  padding: 12px 26px;
+  border-radius: 12px;
+  background: var(--sc-grad);
+  color: #1a1300;
+  font-weight: 800;
+  font-size: 14px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+.cta:hover {
+  transform: translateY(-2px);
+  filter: brightness(1.08);
+}
+.preview {
+  display: block;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  opacity: 0.75;
+}
+.score {
+  font-family: var(--font-mono, monospace);
+  font-size: 12px;
+  color: rgba(154, 255, 0, 0.75);
+}
+
+.credit {
+  position: absolute;
+  right: 12px;
+  bottom: 10px;
+  font-size: 9.5px;
+  color: rgba(160, 170, 155, 0.55);
+  text-decoration: none;
+  pointer-events: auto;
+}
+.credit:hover { color: rgba(154, 255, 0, 0.8); }
+
+@media (max-width: 920px) {
+  .fullStage {
+    height: auto;
+    min-height: 78vh;
+  }
+}
