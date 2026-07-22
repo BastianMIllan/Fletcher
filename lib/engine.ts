@@ -120,6 +120,14 @@ export const MACHINES: Machine[] = [
     category: "One Piece",
     buybackPct: 90,
   },
+  // Emperor — CC's $1,000 One Piece machine (public, verified rippable via the worker
+  // /machine-stock probe 2026-07-22): PSA 10 Nami, serialized Zoro, Luffy Leader cards.
+  // 93% buyback like the Pokémon grails; numbers refresh live via listMachines().
+  {
+    ...machine("onepiece_1000", "One Piece Emperor Pack", 1000, 1020, "⚓", "linear-gradient(150deg,#ffd23d,#e23b3b 55%,#1a3a6e)", "#ffd23d", 1114, odds(0.75, 0.2, 0.04, 0.01)),
+    category: "One Piece",
+    buybackPct: 93,
+  },
   // Sports — CC's Sports gacha: real graded sports cards (Mahomes, Ohtani, Brady…) plus the
   // newly added World Cup tickets. Public + well stocked; numbers refresh live via listMachines().
   {
@@ -170,6 +178,7 @@ const PACK_BY_SLUG: Record<string, string> = {
   pokemon_250: "legendary",
   pokemon_1000: "grail",
   onepiece_250: "grail",
+  onepiece_1000: "grail",
   espider_25: "marvel",
   espider_50: "marvel",
 };
