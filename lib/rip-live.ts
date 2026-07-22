@@ -472,6 +472,9 @@ export type ProfileView = {
   avatar?: string;
   /** $FLETCHER position — the HODL stat; >= $50 earns the gold verified badge */
   fletcher?: { tokens: number; usd: number };
+  /** Public trading PnL. holdingUsd is CC insured value (an estimate), not a locked price.
+   *  net = realized + holding − spent. */
+  pnl?: { spentUsd: number; realizedUsd: number; holdingUsd: number; netUsd: number; packs: number; sales: number };
   slabs: ProfileSlab[];
   valueUsd: number;
 };

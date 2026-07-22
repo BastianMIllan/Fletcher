@@ -374,6 +374,36 @@ export default function ProfilePage() {
 
       <div className="pf-cols">
         <div className="pf-cols-main">
+          {profile.pnl && (profile.pnl.packs > 0 || profile.pnl.sales > 0 || profile.pnl.holdingUsd > 0) && (
+            <div className="pf-pnl">
+              <div className="pf-pnl-head">
+                <span className="pf-pnl-title">Trading PnL</span>
+                <span className="pf-pnl-sub">{profile.pnl.packs} pack{profile.pnl.packs === 1 ? "" : "s"} ripped · {profile.pnl.sales} sold</span>
+              </div>
+              <div className="pf-pnl-row">
+                <div className="pf-pnl-stat">
+                  <span className="pf-pnl-num">{usd(profile.pnl.spentUsd)}</span>
+                  <span className="pf-pnl-label">Spent</span>
+                </div>
+                <span className="pf-pnl-op">−</span>
+                <div className="pf-pnl-stat">
+                  <span className="pf-pnl-num">{usd(profile.pnl.realizedUsd)}</span>
+                  <span className="pf-pnl-label">Sold</span>
+                </div>
+                <span className="pf-pnl-op">+</span>
+                <div className="pf-pnl-stat">
+                  <span className="pf-pnl-num">{usd(profile.pnl.holdingUsd)}</span>
+                  <span className="pf-pnl-label">Holding<span className="pf-pnl-est" title="Current Collector Crypt insured value — an estimate, not a locked sell price">*</span></span>
+                </div>
+                <span className="pf-pnl-eq">=</span>
+                <div className={`pf-pnl-stat pf-pnl-net ${profile.pnl.netUsd >= 0 ? "up" : "down"}`}>
+                  <span className="pf-pnl-num">{profile.pnl.netUsd >= 0 ? "+" : "−"}{usd(Math.abs(profile.pnl.netUsd))}</span>
+                  <span className="pf-pnl-label">Net PnL</span>
+                </div>
+              </div>
+              <p className="pf-pnl-foot">* Holding is Collector Crypt insured value, an estimate. Net counts cards still held, not only cards sold.</p>
+            </div>
+          )}
           {profile.slabs.length === 0 ? (
             <p className="dim" style={{ padding: "26px 0" }}>This wallet isn&apos;t holding any slabs right now.</p>
           ) : (
