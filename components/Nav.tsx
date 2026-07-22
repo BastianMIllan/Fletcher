@@ -164,7 +164,8 @@ const LINKS: [string, string][] = [
   ["/battles", "Battles"], // PvP slab battles — highest card takes all
   ["/market", "Market"],
   ["/games", "Games"], // the arcade hub — Grail Break, Hyper Pack, and what's next
-  ["/stake", "Stake"], // stake $FLETCHER, win a $100 slab daily
+  // /stake exists but is UNLISTED until the staking raffle is armed end-to-end (contract
+  // deployed + engine enabled) — a visible tab to a dead feature reads worse than no tab.
   ["/points", "Points"],
   ["/inventory", "Inventory"],
   ["/docs", "Docs"],
