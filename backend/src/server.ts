@@ -377,6 +377,8 @@ export async function route(
     const pMedia = profiles?.get(pWallet);
     // $FLETCHER position — best-effort (an RPC/price blip never breaks the profile)
     const pFletcher = await worker.fletcherHoldings(pWallet).catch(() => undefined);
+    // Public trading PnL (spent / realized / holding / net) — best-effort like $FLETCHER
+    const pPnl = await worker.walletPnl(pWallet).catch(() => undefined);
     return {
       status: 200,
       body: {
@@ -388,6 +390,7 @@ export async function route(
           banner: pMedia?.banner,
           avatar: pMedia?.avatar,
           fletcher: pFletcher,
+          pnl: pPnl,
           slabs,
           valueUsd: slabs.reduce((s, x) => s + (x.insuredUsd || 0), 0),
         },

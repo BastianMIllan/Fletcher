@@ -794,6 +794,7 @@ async function main(): Promise<void> {
     const holdersWorker = {
       ...fakeBattleWorker,
       fletcherHoldings: async () => ({ tokens: 1_400_000, usd: 500 }),
+      walletPnl: async () => ({ spentUsd: 250, realizedUsd: 120, holdingUsd: 140, netUsd: 10, packs: 5, sales: 2 }),
       holdersByOwner: async () =>
         new Map([
           [wA, [{ tokenId: "1", mint: "M1", name: "Card One PSA 10", insuredUsd: 100 }, { tokenId: "2", mint: "M2", name: "Card Two", insuredUsd: 40 }]],

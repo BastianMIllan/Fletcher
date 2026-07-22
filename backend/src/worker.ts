@@ -706,6 +706,96 @@ export class Worker {
       }));
   }
 
+  /** Public trading PnL for a wallet. Three honest parts, never just "sold − spent":
+   *   spent    = paid to acquire cards (rips, targeted CC-listing buys, marketplace resales
+   *              bought, offers accepted)
+   *   realized = cash actually received back (instant-sells that paid out, turbo cash-outs,
+   *              marketplace resales sold)
+   *   holding  = current value of slabs still held — CC INSURED value, an estimate, NOT a
+   *              locked sell price (the 72h buyback window may have closed on older cards)
+   *   net      = realized + holding − spent
+   *  Each flow is attributed to the RIGHT wallet from its own store (a resale credits the
+   *  seller and debits the buyer; a gift touches neither side's trading PnL). Reads the
+   *  in-memory saga stores (no on-chain scan) + the 5-min-cached holders index, so it's
+   *  cheap enough to fold into every profile load.
+   *  NOT yet reflected (known v1 gaps): battle entries/winnings run under the treasury wallet,
+   *  so a battle's spend/pot isn't attributed to players; a card WON in a battle or RECEIVED
+   *  as a gift still shows in Holding (it is genuinely owned) with no matching spend. */
+  async walletPnl(wallet: string): Promise<{
+    spentUsd: number;
+    realizedUsd: number;
+    holdingUsd: number;
+    netUsd: number;
+    packs: number;
+    sales: number;
+  }> {
+    const base = wallet.toLowerCase();
+    let spent = 0;
+    let realized = 0;
+    let packs = 0;
+    let sales = 0;
+
+    // Rips (random packs) + targeted CC-listing buys. Gifts are excluded entirely: a gift the
+    // wallet SENT was never its position to trade, and a gift RECEIVED was never its purchase
+    // (the card still shows in Holding as owned). Skipping the saga avoids charging the
+    // recipient — whose user.base the gift saga becomes — for money the gifter paid.
+    for (const inst of this.engines.ripStore.list?.() ?? []) {
+      if (inst.ctx.gift) continue;
+      if (inst.ctx.user?.base?.toLowerCase() !== base) continue;
+      if (inst.state !== "completed" && inst.state !== "auto_sold") continue;
+      if (inst.ctx.pricePaidUsdc !== undefined) spent += Number(inst.ctx.pricePaidUsdc) / 1e6;
+      if (!inst.ctx.listing) packs += 1; // only random packs count as "packs ripped"
+      // turbo cash-out: the pull was instantly sold back to CC for USDC at rip time
+      if (inst.ctx.card?.autoSold) {
+        const cash = Number(inst.ctx.card.autoSoldUsd) || 0;
+        if (cash > 0) {
+          realized += cash;
+          sales += 1;
+        }
+      }
+    }
+
+    // explicit instant-sells that ACTUALLY paid out (a manual_review/aborted sell never did)
+    for (const inst of this.engines.sellStore.list?.() ?? []) {
+      if (inst.ctx.user?.base?.toLowerCase() !== base) continue;
+      if (inst.state !== "completed") continue;
+      realized += Number(inst.ctx.quoteUsdc) / 1e6;
+      sales += 1;
+    }
+
+    // marketplace resales (member-buy): buyer's ask is spend, seller's ask is realized proceeds
+    for (const inst of this.engines.memberBuyStore.list?.() ?? []) {
+      if (inst.state !== "completed") continue;
+      const price = Number(inst.ctx.priceUsdc) / 1e6;
+      if (inst.ctx.buyer?.base?.toLowerCase() === base) spent += price;
+      if (inst.ctx.seller?.base?.toLowerCase() === base) {
+        realized += price;
+        sales += 1;
+      }
+    }
+
+    // accepted offers (buy a specific card by bidding): the bid is spend for the bidder
+    for (const inst of this.engines.offerStore.list?.() ?? []) {
+      if (inst.state !== "completed") continue;
+      if (inst.ctx.user?.base?.toLowerCase() === base) spent += Number(inst.ctx.priceUsd) || 0;
+    }
+
+    // current value of slabs still held (CC insured value — an estimate, same figure the
+    // profile header shows as "insured value")
+    const byOwner = await this.holdersByOwner();
+    const holding = (byOwner.get(base) ?? []).reduce((s, x) => s + (x.insuredUsd || 0), 0);
+
+    const cents = (n: number) => Math.round(n * 100) / 100;
+    return {
+      spentUsd: cents(spent),
+      realizedUsd: cents(realized),
+      holdingUsd: cents(holding),
+      netUsd: cents(realized + holding - spent),
+      packs,
+      sales,
+    };
+  }
+
   /**
    * ERC-721 metadata for a mirror token — what MirrorCard.tokenURI(id) points at, so wallets
    * and explorers show the REAL card (name + art) instead of a blank NFT.
