@@ -23,11 +23,11 @@ export type ShellPhase = "loading" | "idle" | "shuffling" | "present" | "picked"
 // ---- tuning knobs (eyeball these on the live page; the pane can't render rAF) ----
 const CHAR_HEIGHT = 2.1; // world height the model is normalized to
 const CHAR_POS = new THREE.Vector3(0, 0, -1.9); // back-center, feet on the floor
-const CHAR_YAW = Math.PI; // flip if he faces away from the camera
-const CAM_POS = new THREE.Vector3(0, 1.55, 3.4);
-const CAM_LOOK = new THREE.Vector3(0, 0.62, -0.4);
+const CHAR_YAW = 0; // flip if he faces away from the camera
+const CAM_POS = new THREE.Vector3(0, 1.75, 4.5);
+const CAM_LOOK = new THREE.Vector3(0, 0.8, -0.5);
 const PACK_W = 0.5; // pack world width
-const SLOT_Z = 1.05; // the presentation line's distance toward the camera
+const SLOT_Z = 0.2; // the presentation line's distance toward the camera
 const SLOT_XS = [-1.7, -0.85, 0, 0.85, 1.7]; // 5 presentation slots
 const SHUFFLE_SWAPS = 9;
 const SWAP_SECS = 0.4;
@@ -66,7 +66,7 @@ export default function ShellGame3D({
     let disposed = false;
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.Fog(0x030503, 6.5, 12);
+    scene.fog = new THREE.Fog(0x030503, 8, 14);
     const camera = new THREE.PerspectiveCamera(42, mount.clientWidth / Math.max(1, mount.clientHeight), 0.1, 40);
     camera.position.copy(CAM_POS);
     camera.lookAt(CAM_LOOK);
