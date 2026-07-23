@@ -586,8 +586,18 @@ export class Worker {
     if (inst.state !== "manual_review") {
       return { ok: false, state: String(inst.state), error: `sell is ${String(inst.state)} — only manual_review can be retried` };
     }
-    if (!inst.ctx.proceeds || inst.ctx.payout) {
-      return { ok: false, state: String(inst.state), error: "not a payout-stage escalation (no held proceeds, or already paid)" };
+    if (inst.ctx.payout) {
+      return { ok: false, state: String(inst.state), error: "already paid" };
+    }
+    // BUYBACK-STAGE stall: the mirror is escrowed but CC's buyback failed (e.g. CC Solana RPC
+    // 503) so no proceeds exist. Re-drive the buyback (idempotent: the card was never sold).
+    if (inst.ctx.escrow && !inst.ctx.proceeds) {
+      this.log(`retrySellPayout ${id} — re-driving BUYBACK_CC (buyback-stage stall) for ${inst.ctx.cardMint}`);
+      const after = await this.engines.sell.dispatch(id, { type: "RETRY_BUYBACK" });
+      return { ok: after.state === "completed", state: String(after.state), error: after.ctx.error };
+    }
+    if (!inst.ctx.proceeds) {
+      return { ok: false, state: String(inst.state), error: "not retryable (no escrowed mirror and no held proceeds)" };
     }
     this.log(`retrySellPayout ${id} — re-issuing PAY_USER for ${inst.ctx.cardMint} (owe user ${Number(inst.ctx.quoteUsdc) / 1e6} USDG)`);
     const after = await this.engines.sell.dispatch(id, { type: "RETRY_PAYOUT" });
@@ -609,8 +619,10 @@ export class Worker {
     // Intake held the money. The 24h age gate keeps live rips (which resolve in minutes, and
     // whose seat claims free in 10) out of reach; the held() check below stays authoritative.
     const abandoned = inst.state === "await_deposit" && Date.now() - (inst.ctx.startedAt ?? 0) > 24 * 3_600_000;
-    if (inst.state !== "manual_review" && !abandoned) {
-      return { ok: false, state: String(inst.state), error: `rip is ${String(inst.state)} — only manual_review (or an await_deposit older than 24h) can be refunded` };
+    // "refunding" = a REFUND_USER that stalled (e.g. a nonce collision) with the deposit still
+    // in Intake — the held() check below stays authoritative and keeps the refund exactly-once.
+    if (inst.state !== "manual_review" && inst.state !== "refunding" && !abandoned) {
+      return { ok: false, state: String(inst.state), error: `rip is ${String(inst.state)} — only manual_review, a stalled refunding, or an await_deposit older than 24h can be refunded` };
     }
     if (inst.ctx.funded || inst.ctx.card || inst.ctx.mirror || inst.ctx.refund) {
       return { ok: false, state: String(inst.state), error: "not a fund-stage escalation (already funded/bought/mirrored/refunded) — this route only returns deposits that never left Intake" };
@@ -627,7 +639,12 @@ export class Worker {
     }
     this.log(`refundRipDeposit ${id} — refunding ${Number(held) / 1e6} USDG from Intake to the original payer`);
     const rcpt = await (await intake.refund(id)).wait();
-    const after = await this.engines.rip.dispatch(id, { type: "INTAKE_REFUNDED", txHash: rcpt.hash as Hex });
+    // A "refunding" rip already emitted REFUND_USER, so its reducer accepts REFUND_CONFIRMED;
+    // a fund-stage manual_review/await_deposit refund uses INTAKE_REFUNDED. Both land "refunded".
+    const ev = inst.state === "refunding"
+      ? ({ type: "REFUND_CONFIRMED", txHash: rcpt.hash as Hex } as const)
+      : ({ type: "INTAKE_REFUNDED", txHash: rcpt.hash as Hex } as const);
+    const after = await this.engines.rip.dispatch(id, ev);
     return { ok: after.state === "refunded", state: String(after.state), txHash: rcpt.hash, error: after.ctx.error };
   }
 
@@ -2201,6 +2218,27 @@ export class Worker {
           seat.refunded = true;
           (b.droppedSeats ??= []).push({ wallet: seat.wallet, sagaId: seat.sagaId });
           this.touchBattle(b);
+        } else if (st.found && state === "completed" && st.mirror?.tokenId) {
+          // The rip auto-healed to completed AFTER the void, so the seat never recorded its
+          // mirror and the delivery path skipped it (card stranded at treasury). Record it now;
+          // the tokenId branch above hands it to its puller on the next tick — idempotent transfer.
+          seat.tokenId = st.mirror.tokenId;
+          if (st.card) {
+            seat.card = {
+              mint: st.card.mint,
+              name: st.card.name,
+              rarity: String(st.card.rarity ?? "Rare"),
+              insuredUsd: Number(st.card.insuredUsd) || 0,
+              image: st.card.image,
+              back: st.card.back,
+              gradeCompany: st.card.gradeCompany,
+              grade: st.card.grade,
+              gradeNum: st.card.gradeNum,
+            };
+          }
+          this.log(`⚔️ BATTLE ${b.id}: seat ${seat.wallet} rip healed post-void — delivering card #${st.mirror.tokenId} to its puller`);
+          this.touchBattle(b);
+          unresolved++;
         } else if (st.found && st.status === "manual") {
           unresolved++; // a human owns that saga; the battle stays visible until it resolves
         } else {

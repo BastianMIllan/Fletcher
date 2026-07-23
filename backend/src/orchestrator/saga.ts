@@ -325,6 +325,15 @@ export function sellReducer(
           { kind: "PAY_USER", sagaId: ctx.id, to: ctx.user.base, amount: ctx.quoteUsdc },
         ]);
       }
+      // OPERATOR RE-DRIVE of a buyback-stuck sell: the mirror is escrowed but CC's buyback
+      // failed (e.g. CC's Solana RPC 503), so no proceeds exist and the user was never paid.
+      // Re-issue BUYBACK_CC. Guard: escrowed, CC never bought (no proceeds), never paid, and
+      // the mirror was not already handed back — so we never double-buy or strand the card.
+      if (ev.type === "RETRY_BUYBACK" && ctx.escrow && !ctx.proceeds && !ctx.payout && !ctx.returned) {
+        return t("buying_back", { ...ctx, error: undefined }, [
+          { kind: "BUYBACK_CC", sagaId: ctx.id, cardMint: ctx.cardMint },
+        ]);
+      }
       break;
   }
 

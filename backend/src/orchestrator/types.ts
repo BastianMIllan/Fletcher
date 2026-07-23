@@ -158,7 +158,8 @@ export type SellEvent =
   | { type: "PAYOUT_CONFIRMED"; txHash: Hex }
   | { type: "MIRROR_RETURNED"; txHash: Hex }
   | { type: "STEP_FAILED"; step: SellState; reason: string; permanent: boolean }
-  | { type: "RETRY_PAYOUT" }; // operator re-drive of a payout-stuck sell (proceeds held, user unpaid)
+  | { type: "RETRY_PAYOUT" } // operator re-drive of a payout-stuck sell (proceeds held, user unpaid)
+  | { type: "RETRY_BUYBACK" }; // operator re-drive of a buyback-stuck sell (mirror escrowed, CC buyback failed, unpaid)
 
 // ----------------------------- Commands -----------------------------
 // ---------------------------------------------------------------------------
