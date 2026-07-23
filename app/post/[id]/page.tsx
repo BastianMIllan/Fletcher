@@ -48,7 +48,7 @@ export default function ThreadPage() {
       {state === "ready" && post && (
         <>
           <div className="feed-list">
-            <PostCard post={post} />
+            <PostCard post={post} onDelete={() => router.push("/feed")} />
           </div>
           <div className="feed-compose thread-reply">
             <PostComposer
@@ -63,7 +63,15 @@ export default function ThreadPage() {
           {replies.length > 0 && (
             <div className="feed-list thread-replies">
               {replies.map((r) => (
-                <PostCard key={r.id} post={r} onOpen={(rid) => router.push(`/post/${rid}`)} />
+                <PostCard
+                  key={r.id}
+                  post={r}
+                  onOpen={(rid) => router.push(`/post/${rid}`)}
+                  onDelete={(ids) => {
+                    setReplies((cur) => cur.filter((x) => !ids.includes(x.id)));
+                    setPost((p) => (p ? { ...p, replyCount: Math.max(0, p.replyCount - 1) } : p));
+                  }}
+                />
               ))}
             </div>
           )}
