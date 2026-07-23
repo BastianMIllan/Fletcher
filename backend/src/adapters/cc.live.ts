@@ -276,14 +276,6 @@ export function liveCc(cfg: CcLiveConfig): CcAdapter {
   const pulls = pullStore(cfg.stateFile);
   const defaultTurbo = cfg.turbo ?? false; // fallback when a rip doesn't specify (config default)
   const token = cfg.token ?? "USDC";
-  // A fresh THROWAWAY player for stock probes — the reservation is never signed/submitted, and a
-  // unique address per probe keeps CC's per-account "too many pending packs" cap off the real
-  // treasury player (the buy below runs on the treasury and COMPLETES the pack, clearing it).
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const _bs58 = require("bs58") as { encode: (b: Uint8Array) => string };
-  // eslint-disable-next-line @typescript-eslint/no-var-requires
-  const _randomBytes = (require("node:crypto") as typeof import("node:crypto")).randomBytes;
-  const probePlayerAddr = (): string => _bs58.encode(_randomBytes(32));
   // CC's own frontend posts exactly these fields (verified from their bundle 2026-06-09):
   // { playerAddress, turbo, packType, slug:"cc", token }. The slug + token were missing and
   // are what make our request match CC's.
@@ -295,13 +287,40 @@ export function liveCc(cfg: CcLiveConfig): CcAdapter {
     token,
     ...extra,
   });
+  // Availability from CC's live /api/machines stock (public, no auth). We USED to probe with
+  // generatePack against a throwaway address, but CC now returns 500 from generatePack for any
+  // player it doesn't already know — only the registered treasury player succeeds — so a
+  // throwaway probe is dead and false-reports EVERY machine empty (the outage this replaces).
+  // Cache briefly. A regular rip KEEPS a Common, so it needs Commons in stock; turbo can cash
+  // out any pull, so it only needs the machine non-empty. Fail OPEN on a fetch blip: a false
+  // "empty" blanks the whole storefront, far worse than a rip that safely refunds.
+  let machinesStockCache: { at: number; byCode: Map<string, { common: number; total: number }> } | undefined;
+  const loadMachineStock = async (): Promise<Map<string, { common: number; total: number }>> => {
+    if (machinesStockCache && Date.now() - machinesStockCache.at < 45_000) return machinesStockCache.byCode;
+    const r = await fetch(`${base}/api/machines`);
+    if (!r.ok) throw new Error(`CC /api/machines ${r.status}`);
+    const rows = ((await r.json()) as { machines?: Array<Record<string, unknown>> }).machines ?? [];
+    const byCode = new Map<string, { common: number; total: number }>();
+    for (const m of rows) {
+      const s = (m.stock ?? {}) as Record<string, unknown>;
+      const num = (k: string): number => Number(s[k]) || 0;
+      byCode.set(String(m.code), { common: num("common"), total: num("common") + num("uncommon") + num("rare") + num("epic") });
+    }
+    machinesStockCache = { at: Date.now(), byCode };
+    return byCode;
+  };
   return {
     async probeAvailability(machineSlug: string, turbo?: boolean): Promise<void> {
-      // generatePack against the real machine — the ONLY truthful availability check (the
-      // public stock numbers lie). The returned tx is never signed/submitted, so nothing
-      // moves; the reservation just expires. MUST mirror the real buy's `turbo`, or the
-      // probe would false-fail. With turbo off, a low-on-commons machine throws here.
-      await post<GenerateResp>(`${base}/api/generatePack`, cfg.apiKey, genBody(machineSlug, turbo ?? defaultTurbo, { playerAddress: probePlayerAddr() }));
+      let byCode: Map<string, { common: number; total: number }>;
+      try {
+        byCode = await loadMachineStock();
+      } catch {
+        return; // CC /api/machines unreachable -> fail OPEN (never blank the storefront on a blip)
+      }
+      const st = byCode.get(machineSlug);
+      if (!st) throw new Error(`machine ${machineSlug} not listed at CC (delisted or unknown)`);
+      const ok = (turbo ?? defaultTurbo) ? st.total > 0 : st.common > 0;
+      if (!ok) throw new Error(`machine ${machineSlug} out of stock at CC (${turbo ? "turbo" : "regular"})`);
     },
 
     async buyAndOpen({ machineSlug, altRecipient, idemKey, turbo }): Promise<CardRef> {
