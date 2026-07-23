@@ -21,6 +21,7 @@ export default function PostComposer({ parentId, onPosted, placeholder }: { pare
   const [taggedSlabs, setTaggedSlabs] = useState<string[]>([]);
   const [showSlabs, setShowSlabs] = useState(false);
   const [mySlabs, setMySlabs] = useState<ProfileSlab[]>([]);
+  const [myAvatar, setMyAvatar] = useState<string | undefined>(undefined);
   const [holders, setHolders] = useState<HolderRow[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -34,7 +35,11 @@ export default function PostComposer({ parentId, onPosted, placeholder }: { pare
     const cfg = ripLiveConfig();
     if (!cfg) return;
     void fetchHolders(cfg.workerUrl).then(setHolders);
-    if (user.address) void fetchProfile(cfg.workerUrl, user.address).then((p) => setMySlabs(p?.slabs ?? []));
+    if (user.address)
+      void fetchProfile(cfg.workerUrl, user.address).then((p) => {
+        setMySlabs(p?.slabs ?? []);
+        setMyAvatar(p?.avatar);
+      });
   }, [user.address]);
 
   const onChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -105,6 +110,15 @@ export default function PostComposer({ parentId, onPosted, placeholder }: { pare
 
   return (
     <div className="composer">
+      <div className="composer-main">
+        {myAvatar ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img src={myAvatar} alt="" className="composer-avatar" />
+        ) : (
+          <span className="composer-avatar composer-avatar-fallback">
+            {(user.address ?? "0x").slice(2, 3).toUpperCase()}
+          </span>
+        )}
       <div className="composer-row">
         <textarea
           ref={taRef}
@@ -131,6 +145,7 @@ export default function PostComposer({ parentId, onPosted, placeholder }: { pare
             ))}
           </div>
         )}
+      </div>
       </div>
 
       {showSlabs && (

@@ -12,6 +12,7 @@ import FlywheelModal from "./FlywheelModal";
 import XLinkModal, { XLogo } from "./XLinkModal";
 import UsdcLogo from "./UsdcLogo";
 import GiftBell from "./GiftBell";
+import NotificationBell from "./NotificationBell";
 
 /** Small cog — "bot settings" affordance on the linked chip. */
 function GearIcon({ size = 14 }: { size?: number }) {
@@ -240,6 +241,7 @@ export default function Nav() {
         >
           <SearchIcon size={16} />
         </button>
+        <NotificationBell />
         <a
           className="sc-nav-social"
           href="https://app.virtuals.io/virtuals/102330"

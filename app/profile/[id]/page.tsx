@@ -23,6 +23,7 @@ import {
 import { usd } from "@/lib/engine";
 import ActivityPanel from "@/components/ActivityPanel";
 import ProfilePosts from "@/components/ProfilePosts";
+import FollowButton from "@/components/FollowButton";
 
 /** Small cog — the single entry to profile settings. */
 function CogIcon({ size = 16 }: { size?: number }) {
@@ -159,7 +160,7 @@ export default function ProfilePage() {
       return;
     }
     let dead = false;
-    void fetchProfile(cfg.workerUrl, decodeURIComponent(id)).then((p) => {
+    void fetchProfile(cfg.workerUrl, decodeURIComponent(id), user.address).then((p) => {
       if (dead) return;
       setProfile(p ?? "missing");
       if (!p) return;
@@ -173,7 +174,7 @@ export default function ProfilePage() {
     return () => {
       dead = true;
     };
-  }, [id]);
+  }, [id, user.address]);
 
   if (profile === null) {
     return (
@@ -196,7 +197,7 @@ export default function ProfilePage() {
       {/* X-style header: banner on top, avatar overlapping, identity + stats below */}
       <div className="pf-hero">
         <div className="pf-banner" style={{ backgroundImage: `url(${profile.banner ?? "/default-banner.jpg"})` }}>
-          {isOwner && (
+          {isOwner ? (
             <button
               className="pf-cog"
               title="Profile settings"
@@ -209,6 +210,21 @@ export default function ProfilePage() {
             >
               <CogIcon size={16} />
             </button>
+          ) : (
+            <div className="pf-followbtn">
+              <FollowButton
+                target={profile.wallet}
+                initialFollowing={profile.follows?.youFollow ?? false}
+                initialNotify={profile.follows?.youNotify ?? false}
+                onChange={(f) =>
+                  setProfile((cur) =>
+                    cur && cur !== "missing"
+                      ? { ...cur, follows: { followers: (cur.follows?.followers ?? 0) + (f ? 1 : -1), following: cur.follows?.following ?? 0, youFollow: f, youNotify: f ? (cur.follows?.youNotify ?? false) : false } }
+                      : cur
+                  )
+                }
+              />
+            </div>
           )}
         </div>
         <div className="pf-hero-row">
@@ -281,6 +297,16 @@ export default function ProfilePage() {
             </a>
           )}
           {profile.bio && <p className="pf-bio">{profile.bio}</p>}
+          {profile.follows && (
+            <div className="pf-follow-counts">
+              <span>
+                <b>{compact(profile.follows.following)}</b> Following
+              </span>
+              <span>
+                <b>{compact(profile.follows.followers)}</b> {profile.follows.followers === 1 ? "Follower" : "Followers"}
+              </span>
+            </div>
+          )}
           <div className="pf-wallet-row">
             <span className="pf-addr">{profile.wallet}</span>
             <button

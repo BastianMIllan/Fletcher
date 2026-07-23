@@ -9,6 +9,7 @@ import { ripLiveConfig, fetchFeed, type FeedPost } from "@/lib/rip-live";
 import { useScalpers } from "@/components/providers";
 import PostCard from "@/components/PostCard";
 import PostComposer from "@/components/PostComposer";
+import WhoToFollow from "@/components/WhoToFollow";
 
 export default function FeedPage() {
   const { user } = useScalpers();
@@ -46,44 +47,50 @@ export default function FeedPage() {
   const onPosted = (p: FeedPost) => setPosts((cur) => (cur.some((x) => x.id === p.id) ? cur : [p, ...cur]));
 
   return (
-    <div className="feed-page">
-      <header className="feed-head">
-        <h1>Feed</h1>
-        <p>What the community is pulling, collecting, and saying.</p>
-      </header>
+    <div className="feed-shell">
+      <main className="feed-col">
+        <header className="feed-head-sticky">
+          <h1>Feed</h1>
+          <p>What the community is pulling, collecting, and saying.</p>
+        </header>
 
-      <div className="feed-compose">
-        <PostComposer onPosted={onPosted} />
-      </div>
-
-      {loading ? (
-        <div className="feed-empty">Loading the feed…</div>
-      ) : posts.length === 0 ? (
-        <div className="feed-empty">No posts yet. Be the first — say something or tag a slab.</div>
-      ) : (
-        <div className="feed-list">
-          {posts.map((p) => (
-            <PostCard
-              key={p.id}
-              post={p}
-              onOpen={(id) => router.push(`/post/${id}`)}
-              onDelete={(ids) => setPosts((cur) => cur.filter((x) => !ids.includes(x.id)))}
-            />
-          ))}
-          {nextBefore && (
-            <button
-              className="feed-more"
-              onClick={() => {
-                setMore(true);
-                void load(nextBefore);
-              }}
-              disabled={more}
-            >
-              {more ? "Loading…" : "Load more"}
-            </button>
-          )}
+        <div className="feed-compose">
+          <PostComposer onPosted={onPosted} />
         </div>
-      )}
+
+        {loading ? (
+          <div className="feed-empty">Loading the feed…</div>
+        ) : posts.length === 0 ? (
+          <div className="feed-empty">No posts yet. Be the first — say something or tag a slab.</div>
+        ) : (
+          <div className="feed-list">
+            {posts.map((p) => (
+              <PostCard
+                key={p.id}
+                post={p}
+                onOpen={(id) => router.push(`/post/${id}`)}
+                onDelete={(ids) => setPosts((cur) => cur.filter((x) => !ids.includes(x.id)))}
+              />
+            ))}
+            {nextBefore && (
+              <button
+                className="feed-more"
+                onClick={() => {
+                  setMore(true);
+                  void load(nextBefore);
+                }}
+                disabled={more}
+              >
+                {more ? "Loading…" : "Load more"}
+              </button>
+            )}
+          </div>
+        )}
+      </main>
+
+      <div className="feed-rail">
+        <WhoToFollow />
+      </div>
     </div>
   );
 }
