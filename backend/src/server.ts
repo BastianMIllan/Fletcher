@@ -20,6 +20,7 @@ import type { SellInput } from "./orchestrator/sell";
 import { xLinkMessage, xUnlinkMessage, xTagVisibilityMessage, type XLinkStore } from "./xbot";
 import { maintenanceUntil, setMaintenance } from "./maintenance";
 import { pinProfileImage, cleanProfileText, type ProfileStore } from "./profiles";
+import { cleanPostText, mentionTokens, POST_SLABS_MAX, type PostStore, type Post, type PostSlab, type PostMention } from "./posts";
 import { createReferral, resolveReferral, referralByWallet } from "./referral";
 
 export type RouteResult = { status: number; body: unknown; headers?: Record<string, string> };
@@ -78,6 +79,55 @@ export type AcpProvider = {
 
 const startedAt = Date.now();
 
+// ---- social-feed enrichment (author identity + mention resolution) ----
+/** A wallet's public identity for a post byline: X handle (unless hidden) + profile name/avatar. */
+function postAuthorInfo(wallet: string, xlinks?: XLinkStore, profiles?: ProfileStore): { wallet: string; handle?: string; name?: string; avatar?: string } {
+  const w = wallet.toLowerCase();
+  const link = xlinks?.byWallet(w);
+  const media = profiles?.get(w);
+  return { wallet: w, handle: link && !link.hidden ? link.handle : undefined, name: media?.name, avatar: media?.avatar };
+}
+
+/** Resolve @-mention tokens (an @handle, a 0x wallet, or a linked identity) to canonical
+ *  users. Deduped by wallet, capped. An unresolvable token is simply dropped (stays plain text). */
+function resolvePostMentions(tokens: string[], xlinks?: XLinkStore, profiles?: ProfileStore): PostMention[] {
+  const out: PostMention[] = [];
+  const seen = new Set<string>();
+  for (const raw of tokens) {
+    const t = String(raw).replace(/^@/, "").trim();
+    if (!t) continue;
+    let wallet: string | undefined;
+    if (/^0x[0-9a-fA-F]{40}$/.test(t)) wallet = t.toLowerCase();
+    else {
+      const link = xlinks?.list().find((l) => l.handle.toLowerCase() === t.toLowerCase() && !l.hidden);
+      if (link) wallet = link.wallet.toLowerCase();
+    }
+    if (!wallet || seen.has(wallet)) continue;
+    seen.add(wallet);
+    const a = postAuthorInfo(wallet, xlinks, profiles);
+    out.push({ wallet, handle: a.handle, name: a.name });
+    if (out.length >= 10) break;
+  }
+  return out;
+}
+
+/** A post shaped for the feed: author byline, snapshotted slabs/mentions, like state for the viewer. */
+function enrichPost(p: Post, viewer: string | undefined, xlinks?: XLinkStore, profiles?: ProfileStore) {
+  const v = viewer?.toLowerCase();
+  return {
+    id: p.id,
+    author: postAuthorInfo(p.author, xlinks, profiles),
+    text: p.text,
+    slabs: p.slabs,
+    mentions: p.mentions,
+    parentId: p.parentId,
+    at: p.at,
+    likeCount: p.likes.length,
+    likedByMe: v ? p.likes.includes(v) : false,
+    replyCount: p.replyCount,
+  };
+}
+
 /** Pure router — testable without binding a port. */
 export async function route(
   worker: Worker,
@@ -93,7 +143,8 @@ export async function route(
   acp?: AcpProvider,
   profiles?: ProfileStore,
   stakeRaffle?: StakeRaffleProvider,
-  search?: string
+  search?: string,
+  posts?: PostStore
 ): Promise<RouteResult> {
   // Indexers/wallets often probe with HEAD before GET (notably for /meta tokenURIs); a 404 on
   // HEAD makes them mark the URI dead. Node strips the body for HEAD responses automatically.
@@ -397,6 +448,80 @@ export async function route(
       },
       headers: { "cache-control": "public, max-age=30" },
     };
+  }
+  // ---- SOCIAL FEED — posts, likes, replies, slab + user tagging ----
+  if (method === "POST" && path === "/post") {
+    // No signature — the connected wallet's claim IS the identity (same as chat/profiles).
+    if (!posts) return { status: 503, body: { error: "posts aren't enabled yet" } };
+    const bp = (body ?? {}) as { wallet?: string; text?: string; slabs?: unknown; mentions?: unknown; parentId?: string };
+    const w = String(bp.wallet ?? "").toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(w)) return { status: 400, body: { error: "connect your wallet to post" } };
+    const text = cleanPostText(bp.text);
+    const slabMints = Array.isArray(bp.slabs) ? bp.slabs.filter((s): s is string => typeof s === "string").slice(0, POST_SLABS_MAX) : [];
+    if (!text && slabMints.length === 0) return { status: 400, body: { error: "write something or tag a slab" } };
+    if (Date.now() - posts.lastPostAt(w) < 10_000) return { status: 429, body: { error: "you're posting too fast — give it a few seconds" } };
+    let parentId: string | undefined;
+    if (bp.parentId) {
+      if (!posts.get(String(bp.parentId))) return { status: 404, body: { error: "that post no longer exists" } };
+      parentId = String(bp.parentId);
+    }
+    // Slabs: keep only ones the author actually holds right now, and snapshot their display data.
+    let slabs: PostSlab[] = [];
+    if (slabMints.length) {
+      const mine = (await worker.holdersByOwner()).get(w) ?? [];
+      const byMint = new Map(mine.map((s) => [s.mint, s]));
+      for (const mint of slabMints) {
+        const s = byMint.get(mint);
+        if (s) slabs.push({ mint: s.mint, name: s.name, image: s.image, grade: [s.gradeCompany, s.gradeNum].filter(Boolean).join(" ") || undefined, insuredUsd: s.insuredUsd });
+      }
+    }
+    // Mentions: from the text AND any explicit tags the compose UI sent.
+    const explicit = Array.isArray(bp.mentions) ? bp.mentions.filter((m): m is string => typeof m === "string") : [];
+    const mentions = resolvePostMentions([...mentionTokens(text), ...explicit], xlinks, profiles);
+    const created = posts.create({ author: w, text, slabs, mentions, parentId });
+    return { status: 200, body: { post: enrichPost(created, w, xlinks, profiles) } };
+  }
+  if (method === "POST" && path === "/post/like") {
+    if (!posts) return { status: 503, body: { error: "posts aren't enabled yet" } };
+    const bl = (body ?? {}) as { wallet?: string; postId?: string };
+    const w = String(bl.wallet ?? "").toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(w)) return { status: 400, body: { error: "connect your wallet to like" } };
+    if (!bl.postId) return { status: 400, body: { error: "missing postId" } };
+    const r = posts.toggleLike(String(bl.postId), w);
+    if (!r) return { status: 404, body: { error: "post not found" } };
+    return { status: 200, body: r };
+  }
+  if (method === "GET" && path === "/feed") {
+    if (!posts) return { status: 200, body: { posts: [] } };
+    const q = new URLSearchParams(search ?? "");
+    const before = Number(q.get("before")) || undefined;
+    const viewer = q.get("viewer") ?? undefined;
+    const limit = Math.min(Math.max(1, Number(q.get("limit")) || 25), 50);
+    const rows = posts.feed({ limit, before });
+    const nextBefore = rows.length === limit ? rows[rows.length - 1]?.at : undefined;
+    return { status: 200, body: { posts: rows.map((p) => enrichPost(p, viewer, xlinks, profiles)), nextBefore }, headers: { "cache-control": "public, max-age=3" } };
+  }
+  if (method === "GET" && path.startsWith("/posts/")) {
+    if (!posts) return { status: 200, body: { posts: [] } };
+    const wallet = decodeURIComponent(path.slice("/posts/".length));
+    if (!/^0x[0-9a-fA-F]{40}$/.test(wallet)) return { status: 400, body: { error: "invalid wallet" } };
+    const q = new URLSearchParams(search ?? "");
+    const before = Number(q.get("before")) || undefined;
+    const viewer = q.get("viewer") ?? undefined;
+    const limit = Math.min(Math.max(1, Number(q.get("limit")) || 25), 50);
+    const rows = posts.byAuthor(wallet, { limit, before });
+    const nextBefore = rows.length === limit ? rows[rows.length - 1]?.at : undefined;
+    return { status: 200, body: { posts: rows.map((p) => enrichPost(p, viewer, xlinks, profiles)), nextBefore } };
+  }
+  if (method === "GET" && path.startsWith("/post/")) {
+    // A post + its reply thread. (Placed AFTER the exact /post routes above.)
+    if (!posts) return { status: 404, body: { error: "not found" } };
+    const id = decodeURIComponent(path.slice("/post/".length));
+    const p = posts.get(id);
+    if (!p) return { status: 404, body: { error: "post not found" } };
+    const viewer = new URLSearchParams(search ?? "").get("viewer") ?? undefined;
+    const replies = posts.replies(id).map((r) => enrichPost(r, viewer, xlinks, profiles));
+    return { status: 200, body: { post: enrichPost(p, viewer, xlinks, profiles), replies } };
   }
   if (method === "GET" && path === "/battles") {
     // Public lobby — open/running battles + recent results. Private battles never appear here.
@@ -1056,7 +1181,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   return JSON.parse(raw);
 }
 
-export function createHandler(worker: Worker, log: (m: string) => void = () => {}, offers?: OffersProvider, grail?: GrailProvider, hyper?: HyperProvider, slabz?: SlabzProvider, xlinks?: XLinkStore, giveaway?: GiveawayProvider, acp?: AcpProvider, profiles?: ProfileStore, stakeRaffle?: StakeRaffleProvider) {
+export function createHandler(worker: Worker, log: (m: string) => void = () => {}, offers?: OffersProvider, grail?: GrailProvider, hyper?: HyperProvider, slabz?: SlabzProvider, xlinks?: XLinkStore, giveaway?: GiveawayProvider, acp?: AcpProvider, profiles?: ProfileStore, stakeRaffle?: StakeRaffleProvider, posts?: PostStore) {
   // CORS: a request Origin is allowed if it's in the explicit CORS_ORIGIN list ("*" or a
   // comma-separated list) OR it matches a built-in pattern — any FLETCHER domain/subdomain,
   // any *.onrender.com preview, or localhost. This means NEW custom domains "just work" with
@@ -1089,7 +1214,7 @@ export function createHandler(worker: Worker, log: (m: string) => void = () => {
       let result: RouteResult;
       try {
         const body = await readJsonBody(req);
-        result = await route(worker, req.method ?? "GET", path, body, offers, grail, hyper, slabz, xlinks, giveaway, acp, profiles, stakeRaffle, search);
+        result = await route(worker, req.method ?? "GET", path, body, offers, grail, hyper, slabz, xlinks, giveaway, acp, profiles, stakeRaffle, search, posts);
       } catch (e) {
         log(`request error ${req.method} ${path}: ${String(e)}`);
         result = { status: e instanceof SyntaxError ? 400 : 500, body: { error: String(e) } };
@@ -1143,6 +1268,8 @@ export type ServeOpts = {
   /** Stake-raffle engine — served at GET /stake-raffle (+ POST /admin/stake-raffle-now). */
   stakeRaffle?: StakeRaffleProvider;
   profiles?: ProfileStore;
+  /** Community posts store — the social feed (GET /feed, /posts/:wallet, /post/:id; POST /post, /post/like). */
+  posts?: PostStore;
   tickMs?: number;
   fromBlock?: number;
   log?: (m: string) => void;
@@ -1156,7 +1283,7 @@ export async function startServer(opts: ServeOpts): Promise<{ server: Server; st
   // legitimately block for minutes (e.g. waiting on a bridge fill). If that ran before listen(),
   // the host never bound its port and Render's port scan killed the deploy (seen live 2026-07-11).
   // Handlers only read stores, so serving during resume is safe.
-  const server = createServer(createHandler(opts.worker, log, opts.offers, opts.grail, opts.hyper, opts.slabz, opts.xlinks, opts.giveaway, opts.acp, opts.profiles, opts.stakeRaffle));
+  const server = createServer(createHandler(opts.worker, log, opts.offers, opts.grail, opts.hyper, opts.slabz, opts.xlinks, opts.giveaway, opts.acp, opts.profiles, opts.stakeRaffle, opts.posts));
   await new Promise<void>((resolve) => server.listen(opts.port, resolve));
   log(`worker host listening on :${opts.port}`);
 
