@@ -2490,67 +2490,37 @@ export class Worker {
    * worker with zero saga history. The card's metadata resolves from the backing Solana asset.
    */
   private async onChainMirrors(base: string): Promise<Array<Exclude<RipStatus, { found: false }>>> {
-    const { Contract } = await import("ethers");
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const bs58 = require("bs58") as { encode(b: Buffer | Uint8Array): string };
-    const mc = new Contract(
-      this.cfg.mirror.address,
-      [
-        "function nextId() view returns (uint256)",
-        "function ownerOf(uint256) view returns (address)",
-        "function solanaMint(uint256) view returns (bytes32)",
-      ],
-      this.cfg.evm.signer
-    ) as unknown as { nextId(): Promise<bigint>; ownerOf(id: number): Promise<string>; solanaMint(id: number): Promise<string> };
-    const next = Number(await mc.nextId());
+    // Reuse the 5-min-cached holders index (ONE shared mirror scan) instead of re-issuing an
+    // ownerOf per token on every /rips load — that per-request scan was ~270 sequential RPC
+    // round-trips (~12s, the profile/inventory slowness). holdersByOwner already excludes
+    // treasury/desk custody and carries the enriched card (with the Solana-metadata fallback
+    // already resolved during the scan), so a wallet's owned mirrors are now a map lookup.
+    const byOwner = await this.holdersByOwner();
+    const slabs = byOwner.get(base.toLowerCase()) ?? [];
     const cardByTokenId = this.ripCardIndex();
-    const out: Array<Exclude<RipStatus, { found: false }>> = [];
-    for (let id = 1; id < Math.min(next, 500); id++) {
-      try {
-        const owner = await mc.ownerOf(id);
-        if (owner.toLowerCase() !== base.toLowerCase()) continue;
-        const known = cardByTokenId.get(String(id));
-        if (known) {
-          out.push({
-            found: true,
-            id: `mirror-${id}`,
-            state: "completed",
-            status: "done",
-            card: known.card,
-            mirror: { tokenId: String(id), txHash: "" as Hex },
-          });
-          continue; // full data from the mint record — no Solana round-trip needed
-        }
-        const b32 = await mc.solanaMint(id);
-        const mint = bs58.encode(Buffer.from(b32.slice(2), "hex"));
-        const sol = await this.solanaNftMeta(mint);
-        const solAttrs: Record<string, string> = {};
-        for (const a of (Array.isArray(sol.attributes) ? sol.attributes : []) as { trait_type?: unknown; value?: unknown }[]) {
-          if (a && a.trait_type != null) solAttrs[String(a.trait_type)] = String(a.value);
-        }
-        out.push({
-          found: true,
-          id: `mirror-${id}`,
-          state: "completed",
-          status: "done",
-          card: {
-            mint,
-            name: sol.name ?? "Graded Card",
-            rarity: sol.rarity ?? "Uncommon",
-            insuredUsd: sol.insuredUsd ?? 0,
-            image: sol.image,
-            back: sol.back,
-            gradeCompany: solAttrs["Grading Company"] || undefined,
-            grade: solAttrs["The Grade"] || undefined,
-            gradeNum: solAttrs["GradeNum"] || undefined,
-          },
-          mirror: { tokenId: String(id), txHash: "" as Hex },
-        });
-      } catch {
-        /* burned/nonexistent id — skip */
-      }
-    }
-    return out;
+    return slabs.map((s) => {
+      // The rip record is the RICHER source (adds the card back art); fall back to the slab's
+      // own fields (already enriched by the holders scan) when there is no local mint record.
+      const known = cardByTokenId.get(s.tokenId)?.card;
+      const card: CardRef = known ?? {
+        mint: s.mint,
+        name: s.name,
+        rarity: s.rarity ?? "Uncommon",
+        insuredUsd: s.insuredUsd,
+        image: s.image,
+        gradeCompany: s.gradeCompany,
+        grade: s.grade,
+        gradeNum: s.gradeNum,
+      };
+      return {
+        found: true as const,
+        id: `mirror-${s.tokenId}`,
+        state: "completed",
+        status: "done",
+        card,
+        mirror: { tokenId: s.tokenId, txHash: "" as Hex },
+      };
+    });
   }
 
   /** Rip history indexed by mirror tokenId — the RICH source for a mirror's card. Every
