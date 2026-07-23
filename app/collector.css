@@ -4234,90 +4234,9 @@ a.pf-name:hover { text-decoration: underline; }
   color: var(--sc-text-dim, #868c97);
   white-space: nowrap;
 }
-/* ---- public trading PnL panel (Spent − Sold + Holding = Net) ---- */
-.pf-pnl {
-  border: 1px solid var(--sc-border-hi);
-  border-radius: 14px;
-  background: var(--sc-surface-solid);
-  padding: 16px 18px;
-  margin-bottom: 18px;
-}
-.pf-pnl-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 14px;
-}
-.pf-pnl-title {
-  font-size: 12px;
-  font-weight: 800;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-  color: var(--sc-text, #e8ecf1);
-}
-.pf-pnl-sub {
-  font-size: 11px;
-  color: var(--sc-text-dim, #868c97);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.pf-pnl-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.pf-pnl-stat {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  min-width: 0;
-}
-.pf-pnl-num {
-  font-family: var(--font-mono, monospace);
-  font-weight: 700;
-  font-size: 19px;
-  color: var(--sc-text, #e8ecf1);
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-.pf-pnl-label {
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--sc-text-dim, #868c97);
-  white-space: nowrap;
-}
-.pf-pnl-op,
-.pf-pnl-eq {
-  font-family: var(--font-mono, monospace);
-  font-size: 16px;
-  color: var(--sc-text-dim, #868c97);
-  padding: 0 4px 14px;
-  align-self: center;
-}
-.pf-pnl-eq { color: var(--sc-text, #e8ecf1); font-weight: 700; }
-.pf-pnl-net { margin-left: auto; }
-.pf-pnl-net .pf-pnl-num { font-size: 22px; }
-.pf-pnl-net.up .pf-pnl-num { color: #9aff00; }
-.pf-pnl-net.down .pf-pnl-num { color: #ff5c72; }
-.pf-pnl-est {
-  color: var(--sc-text-dim, #868c97);
-  font-size: 9px;
-  vertical-align: super;
-  cursor: help;
-}
-.pf-pnl-foot {
-  margin: 12px 0 0;
-  font-size: 10.5px;
-  line-height: 1.5;
-  color: var(--sc-text-dim, #868c97);
-}
-@media (max-width: 560px) {
-  .pf-pnl-net { margin-left: 0; }
-  .pf-pnl-op, .pf-pnl-eq { padding-bottom: 14px; }
-}
+/* Cards PnL lives in the header stat bar; a negative net turns red (Spent + a
+   positive net inherit the default green, matching the other stats). */
+.pf-total-num.pf-pnl-down { color: #ff5c72; }
 
 /* slabs LEFT, the recent-activity rail RIGHT — the same panel the inventory uses */
 .pf-cols {
