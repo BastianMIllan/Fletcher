@@ -63,6 +63,8 @@ export type PostStore = {
   byAuthor(author: string, opts: { limit: number; before?: number }): Post[];
   replies(parentId: string): Post[];
   toggleLike(id: string, wallet: string): { liked: boolean; count: number } | undefined;
+  /** Delete a post (author only) and its whole reply subtree. undefined = not found / not author. */
+  remove(id: string, byWallet: string): { removedIds: string[] } | undefined;
   lastPostAt(author: string): number;
 };
 
@@ -144,6 +146,30 @@ export function postStore(dataDir: string): PostStore {
       }
       persist();
       return { liked, count: p.likes.length };
+    },
+    remove(id, byWallet) {
+      const p = byId.get(id);
+      if (!p || p.author !== byWallet.toLowerCase()) return undefined; // gone, or not the author
+      // Collect the post + every descendant (replies, replies-to-replies, …).
+      const removed = new Set<string>([id]);
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const x of posts) {
+          if (x.parentId && removed.has(x.parentId) && !removed.has(x.id)) {
+            removed.add(x.id);
+            grew = true;
+          }
+        }
+      }
+      // If the deleted root was itself a reply, drop its parent's reply count.
+      if (p.parentId) {
+        const parent = byId.get(p.parentId);
+        if (parent) parent.replyCount = Math.max(0, parent.replyCount - 1);
+      }
+      posts = posts.filter((x) => !removed.has(x.id));
+      for (const rid of removed) byId.delete(rid);
+      persist();
+      return { removedIds: [...removed] };
     },
     lastPostAt(author) {
       const a = author.toLowerCase();

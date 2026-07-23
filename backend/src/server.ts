@@ -491,6 +491,18 @@ export async function route(
     if (!r) return { status: 404, body: { error: "post not found" } };
     return { status: 200, body: r };
   }
+  if (method === "POST" && path === "/post/delete") {
+    if (!posts) return { status: 503, body: { error: "posts aren't enabled yet" } };
+    const bd = (body ?? {}) as { wallet?: string; postId?: string };
+    const w = String(bd.wallet ?? "").toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(w)) return { status: 400, body: { error: "connect your wallet" } };
+    if (!bd.postId) return { status: 400, body: { error: "missing postId" } };
+    const existing = posts.get(String(bd.postId));
+    if (!existing) return { status: 404, body: { error: "post not found" } };
+    if (existing.author !== w) return { status: 403, body: { error: "you can only delete your own posts" } };
+    const r = posts.remove(String(bd.postId), w);
+    return { status: 200, body: { ok: true, removedIds: r?.removedIds ?? [] } };
+  }
   if (method === "GET" && path === "/feed") {
     if (!posts) return { status: 200, body: { posts: [] } };
     const q = new URLSearchParams(search ?? "");
