@@ -538,6 +538,117 @@ export async function fetchProfile(workerUrl: string, query: string): Promise<Pr
   }
 }
 
+// ---- social feed (posts, likes, replies, slab + user tagging) ----
+
+export type PostAuthor = { wallet: string; handle?: string; name?: string; avatar?: string };
+export type PostSlabView = { mint: string; name: string; image?: string; grade?: string; insuredUsd?: number };
+export type PostMentionView = { wallet: string; handle?: string; name?: string };
+
+export type FeedPost = {
+  id: string;
+  author: PostAuthor;
+  text: string;
+  slabs: PostSlabView[];
+  mentions: PostMentionView[];
+  parentId?: string;
+  at: number;
+  likeCount: number;
+  likedByMe: boolean;
+  replyCount: number;
+};
+
+/** The global timeline (newest first). `before` paginates by the oldest `at` you have. */
+export async function fetchFeed(
+  workerUrl: string,
+  opts: { viewer?: string; before?: number; limit?: number } = {}
+): Promise<{ posts: FeedPost[]; nextBefore?: number }> {
+  try {
+    const q = new URLSearchParams();
+    if (opts.viewer) q.set("viewer", opts.viewer);
+    if (opts.before) q.set("before", String(opts.before));
+    if (opts.limit) q.set("limit", String(opts.limit));
+    const r = await fetch(`${workerUrl}/feed?${q}`, { cache: "no-store" });
+    if (!r.ok) return { posts: [] };
+    return (await r.json()) as { posts: FeedPost[]; nextBefore?: number };
+  } catch {
+    return { posts: [] };
+  }
+}
+
+/** A single wallet's posts — the profile Posts tab. */
+export async function fetchProfilePosts(
+  workerUrl: string,
+  wallet: string,
+  opts: { viewer?: string; before?: number; limit?: number } = {}
+): Promise<{ posts: FeedPost[]; nextBefore?: number }> {
+  try {
+    const q = new URLSearchParams();
+    if (opts.viewer) q.set("viewer", opts.viewer);
+    if (opts.before) q.set("before", String(opts.before));
+    if (opts.limit) q.set("limit", String(opts.limit));
+    const r = await fetch(`${workerUrl}/posts/${encodeURIComponent(wallet)}?${q}`, { cache: "no-store" });
+    if (!r.ok) return { posts: [] };
+    return (await r.json()) as { posts: FeedPost[]; nextBefore?: number };
+  } catch {
+    return { posts: [] };
+  }
+}
+
+/** A post + its reply thread. */
+export async function fetchThread(
+  workerUrl: string,
+  id: string,
+  viewer?: string
+): Promise<{ post: FeedPost; replies: FeedPost[] } | null> {
+  try {
+    const q = viewer ? `?viewer=${encodeURIComponent(viewer)}` : "";
+    const r = await fetch(`${workerUrl}/post/${encodeURIComponent(id)}${q}`, { cache: "no-store" });
+    if (!r.ok) return null;
+    return (await r.json()) as { post: FeedPost; replies: FeedPost[] };
+  } catch {
+    return null;
+  }
+}
+
+/** Create a post or reply. No signature — the connected wallet is the identity.
+ *  `slabs` = tagged slab mints (only ones you own are kept); `mentions` = tagged user
+ *  identifiers (@handles or 0x wallets) resolved server-side. */
+export async function createPost(
+  workerUrl: string,
+  input: { wallet: string; text: string; slabs?: string[]; mentions?: string[]; parentId?: string }
+): Promise<{ ok: true; post: FeedPost } | { ok: false; error: string }> {
+  try {
+    const r = await fetch(`${workerUrl}/post`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    const d = (await r.json().catch(() => ({}))) as { post?: FeedPost; error?: string };
+    if (r.ok && d.post) return { ok: true, post: d.post };
+    return { ok: false, error: d.error ?? `post failed (${r.status})` };
+  } catch {
+    return { ok: false, error: "network error — try again" };
+  }
+}
+
+/** Toggle a like. Returns the new state + count. */
+export async function likePost(
+  workerUrl: string,
+  input: { wallet: string; postId: string }
+): Promise<{ liked: boolean; count: number } | null> {
+  try {
+    const r = await fetch(`${workerUrl}/post/like`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (!r.ok) return null;
+    return (await r.json()) as { liked: boolean; count: number };
+  } catch {
+    return null;
+  }
+}
+
 export type BattleSeatView = {
   idx: number;
   wallet: string;

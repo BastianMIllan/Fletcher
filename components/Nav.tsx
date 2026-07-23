@@ -160,6 +160,7 @@ function TelegramLogo({ size = 16 }: { size?: number }) {
 }
 
 const LINKS: [string, string][] = [
+  ["/feed", "Feed"], // the community social timeline
   ["/gacha", "Gacha"],
   ["/battles", "Battles"], // PvP slab battles — highest card takes all
   ["/market", "Market"],

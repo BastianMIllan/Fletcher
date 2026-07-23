@@ -6186,3 +6186,94 @@ body:has(.bt-page) .sc-footer {
      right under the rip button instead of below a long feed */
   .gacha-panel .gacha-recent { display: none; }
 }
+
+/* ============================================================
+   SOCIAL FEED — the community timeline, post cards, composer
+   ============================================================ */
+.feed-page { max-width: 620px; margin: 0 auto; padding: 26px 16px 80px; }
+.feed-head { margin-bottom: 18px; }
+.feed-head h1 { font-size: 26px; font-weight: 800; margin: 0; letter-spacing: -.01em; }
+.feed-head p { margin: 4px 0 0; font-size: 13.5px; color: var(--sc-text-dim, #868c97); }
+.thread-head { display: flex; align-items: center; gap: 12px; }
+.thread-back { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--sc-border-hi); background: transparent; color: var(--sc-text, #e8ecf1); cursor: pointer; }
+.thread-back:hover { background: var(--sc-surface); }
+
+.feed-compose { border: 1px solid var(--sc-border-hi); border-radius: 16px; background: var(--sc-surface-solid); padding: 14px 16px; margin-bottom: 16px; }
+.feed-empty { text-align: center; color: var(--sc-text-dim, #868c97); padding: 40px 0; font-size: 14px; }
+.feed-list { display: flex; flex-direction: column; }
+.feed-more { align-self: center; margin: 16px 0; padding: 9px 22px; border-radius: 999px; border: 1px solid var(--sc-border-hi); background: transparent; color: var(--sc-text, #e8ecf1); font-weight: 700; font-size: 13px; cursor: pointer; }
+.feed-more:hover { background: var(--sc-surface); }
+
+/* ---- post card ---- */
+.post-card { display: flex; gap: 12px; padding: 16px 4px; border-bottom: 1px solid var(--sc-border, rgba(255,255,255,.08)); }
+.post-card[role="link"] { cursor: pointer; }
+.post-card[role="link"]:hover { background: rgba(255,255,255,.015); }
+.post-avatar { flex: none; width: 44px; height: 44px; border-radius: 50%; overflow: hidden; background: var(--sc-surface); display: grid; place-items: center; text-decoration: none; }
+.post-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.post-avatar-fallback { font-weight: 800; color: #9aff00; font-size: 18px; }
+.post-body { flex: 1; min-width: 0; }
+.post-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 14px; }
+.post-name { font-weight: 700; color: var(--sc-text, #e8ecf1); text-decoration: none; }
+.post-name:hover { text-decoration: underline; }
+.post-handle, .post-dot, .post-time { color: var(--sc-text-dim, #868c97); font-size: 13px; }
+.post-text { margin: 4px 0 2px; font-size: 15px; line-height: 1.5; color: var(--sc-text, #e8ecf1); white-space: pre-wrap; word-break: break-word; }
+.post-mention { color: #9aff00; text-decoration: none; font-weight: 600; }
+.post-mention:hover { text-decoration: underline; }
+
+.post-slabs { display: grid; gap: 8px; margin: 10px 0 4px; border-radius: 14px; overflow: hidden; }
+.post-slabs.n1 { grid-template-columns: minmax(0, 240px); }
+.post-slabs.n2 { grid-template-columns: 1fr 1fr; }
+.post-slabs.n3, .post-slabs.n4 { grid-template-columns: 1fr 1fr; }
+.post-slab { position: relative; display: block; aspect-ratio: 3 / 4.2; border-radius: 12px; overflow: hidden; background: var(--sc-surface); border: 1px solid var(--sc-border-hi); }
+.post-slabs.n1 .post-slab { aspect-ratio: 4 / 3; }
+.post-slab img { width: 100%; height: 100%; object-fit: contain; background: #0b0e0b; }
+.post-slab-noart { position: absolute; inset: 0; display: grid; place-items: center; color: var(--sc-text-dim, #868c97); font-size: 22px; }
+.post-slab-meta { position: absolute; left: 6px; bottom: 6px; display: flex; gap: 5px; }
+.post-slab-grade, .post-slab-val { font-family: var(--font-mono, monospace); font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px; background: rgba(0,0,0,.72); }
+.post-slab-grade { color: #fff; border: 1px solid rgba(154,255,0,.4); }
+.post-slab-val { color: #9aff00; }
+
+.post-actions { display: flex; gap: 26px; margin-top: 10px; }
+.post-reply, .post-like { display: inline-flex; align-items: center; gap: 6px; background: none; border: 0; cursor: pointer; color: var(--sc-text-dim, #868c97); font-size: 13px; font-weight: 600; padding: 2px; }
+.post-reply:hover { color: #38e0ff; }
+.post-like:hover { color: #ff5c8a; }
+.post-like.on { color: #ff5c8a; }
+.post-like:disabled { cursor: default; opacity: .55; }
+
+/* ---- composer ---- */
+.composer-locked { color: var(--sc-text-dim, #868c97); font-size: 14px; text-align: center; padding: 6px 0; }
+.composer-row { position: relative; }
+.composer-input { width: 100%; resize: none; background: transparent; border: 0; outline: none; color: var(--sc-text, #e8ecf1); font: inherit; font-size: 16px; line-height: 1.45; padding: 4px 0; }
+.composer-input::placeholder { color: var(--sc-text-dim, #868c97); }
+.composer-mentions { position: absolute; left: 0; top: 100%; z-index: 20; min-width: 260px; max-width: 340px; background: var(--sc-surface-solid); border: 1px solid var(--sc-border-hi); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.5); overflow: hidden; }
+.composer-mention { display: flex; align-items: center; gap: 9px; width: 100%; padding: 9px 12px; background: none; border: 0; cursor: pointer; text-align: left; color: var(--sc-text, #e8ecf1); }
+.composer-mention:hover { background: var(--sc-surface); }
+.cm-av { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; flex: none; display: grid; place-items: center; background: var(--sc-surface); }
+.cm-av-fallback { font-weight: 800; color: #9aff00; font-size: 13px; }
+.cm-name { font-weight: 700; font-size: 13.5px; }
+.cm-handle { color: var(--sc-text-dim, #868c97); font-size: 12px; }
+.composer-slabpicker { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 2px; padding-top: 10px; border-top: 1px solid var(--sc-border, rgba(255,255,255,.08)); }
+.composer-slab { width: 48px; height: 64px; border-radius: 8px; overflow: hidden; border: 2px solid transparent; background: var(--sc-surface); cursor: pointer; padding: 0; }
+.composer-slab img { width: 100%; height: 100%; object-fit: contain; }
+.composer-slab.on { border-color: #9aff00; }
+.composer-slab-noart { display: grid; place-items: center; width: 100%; height: 100%; color: var(--sc-text-dim, #868c97); }
+.composer-err { color: #ff5c72; font-size: 12.5px; margin-top: 8px; }
+.composer-foot { display: flex; align-items: center; gap: 14px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--sc-border, rgba(255,255,255,.08)); }
+.composer-tool { position: relative; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 50%; border: 1px solid var(--sc-border-hi); background: transparent; color: #9aff00; cursor: pointer; }
+.composer-tool:hover, .composer-tool.on { background: rgba(154,255,0,.1); }
+.composer-tool-n { position: absolute; top: -4px; right: -4px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 999px; background: #9aff00; color: #0b0e0b; font-size: 9.5px; font-weight: 800; display: grid; place-items: center; }
+.composer-count { margin-left: auto; font-family: var(--font-mono, monospace); font-size: 12px; color: var(--sc-text-dim, #868c97); }
+.composer-count.warn { color: #ffb020; }
+.composer-post { padding: 8px 22px; border-radius: 999px; border: 0; background: var(--sc-grad); color: #0b0e0b; font-weight: 800; font-size: 14px; cursor: pointer; }
+.composer-post:disabled { opacity: .5; cursor: default; }
+
+@media (max-width: 640px) { .feed-page { padding: 18px 10px 72px; } .post-text { font-size: 14.5px; } }
+
+/* ---- profile Posts / Inventory tabs ---- */
+.pf-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--sc-border, rgba(255,255,255,.08)); margin: 18px 0 6px; }
+.pf-tab { position: relative; background: none; border: 0; padding: 12px 20px; font-size: 15px; font-weight: 700; color: var(--sc-text-dim, #868c97); cursor: pointer; }
+.pf-tab:hover { color: var(--sc-text, #e8ecf1); }
+.pf-tab.on { color: var(--sc-text, #e8ecf1); }
+.pf-tab.on::after { content: ""; position: absolute; left: 20px; right: 20px; bottom: -1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--sc-grad); }
+.pf-posts { margin-top: 14px; }
+.pf-posts .feed-compose { border-radius: 16px; }

@@ -22,6 +22,7 @@ import {
 } from "@/lib/rip-live";
 import { usd } from "@/lib/engine";
 import ActivityPanel from "@/components/ActivityPanel";
+import ProfilePosts from "@/components/ProfilePosts";
 
 /** Small cog — the single entry to profile settings. */
 function CogIcon({ size = 16 }: { size?: number }) {
@@ -99,6 +100,7 @@ export default function ProfilePage() {
   const [activity, setActivity] = useState<{ rips: RipStatus[]; sells: SellEvent[]; listings: MemberListing[] } | null>(null);
   const { user, walletConnected } = useScalpers();
   const [uploading, setUploading] = useState<"banner" | "avatar" | null>(null);
+  const [pfTab, setPfTab] = useState<"posts" | "inventory">("posts");
   const [uploadErr, setUploadErr] = useState<string | null>(null);
   const bannerInput = useRef<HTMLInputElement>(null);
   const avatarInput = useRef<HTMLInputElement>(null);
@@ -392,6 +394,18 @@ export default function ProfilePage() {
         />
       </div>
 
+      <div className="pf-tabs" role="tablist">
+        <button className={`pf-tab ${pfTab === "posts" ? "on" : ""}`} role="tab" aria-selected={pfTab === "posts"} onClick={() => setPfTab("posts")}>
+          Posts
+        </button>
+        <button className={`pf-tab ${pfTab === "inventory" ? "on" : ""}`} role="tab" aria-selected={pfTab === "inventory"} onClick={() => setPfTab("inventory")}>
+          Inventory{profile.slabs.length > 0 ? ` · ${profile.slabs.length}` : ""}
+        </button>
+      </div>
+
+      {pfTab === "posts" ? (
+        <ProfilePosts wallet={profile.wallet} isOwner={isOwner} />
+      ) : (
       <div className="pf-cols">
         <div className="pf-cols-main">
           {profile.slabs.length === 0 ? (
@@ -432,6 +446,7 @@ export default function ProfilePage() {
           />
         </div>
       </div>
+      )}
     </div>
   );
 }
