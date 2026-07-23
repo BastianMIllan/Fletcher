@@ -28,6 +28,8 @@ import { slabzReader, slabzKeeper } from "./slabz";
 import { xLinkStore, xBot } from "./xbot";
 import { profileStore } from "./profiles";
 import { postStore } from "./posts";
+import { followStore } from "./follows";
+import { notificationStore } from "./notifications";
 import type { LiveConfig } from "./wire.live";
 import { liveCc } from "./adapters/cc.live";
 import { LocalKeypairSigner } from "./adapters/signer";
@@ -474,7 +476,7 @@ async function main(): Promise<void> {
 
   // NOTE: the background TreasuryManager (rebalance + settlement cranks) slots in via
   // startServer({ manager }) once its sources are fully wired. The host runs RIP/SELL today.
-  await startServer({ worker, port: Number(process.env.PORT || "8080"), fromBlock, grail, hyper, slabz, xlinks, giveaway, acp, stakeRaffle, profiles: profileStore(dataDir), posts: postStore(dataDir), log });
+  await startServer({ worker, port: Number(process.env.PORT || "8080"), fromBlock, grail, hyper, slabz, xlinks, giveaway, acp, stakeRaffle, profiles: profileStore(dataDir), posts: postStore(dataDir), follows: followStore(dataDir), notifs: notificationStore(dataDir), log });
   writeCursor(chainHead); // boot catch-up is complete through chainHead — record it so a crash now doesn't re-replay from scratch
   log("SCALPERS worker host up");
 

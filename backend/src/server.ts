@@ -21,6 +21,8 @@ import { xLinkMessage, xUnlinkMessage, xTagVisibilityMessage, type XLinkStore } 
 import { maintenanceUntil, setMaintenance } from "./maintenance";
 import { pinProfileImage, cleanProfileText, type ProfileStore } from "./profiles";
 import { cleanPostText, mentionTokens, POST_SLABS_MAX, type PostStore, type Post, type PostSlab, type PostMention } from "./posts";
+import { type FollowStore } from "./follows";
+import { type NotificationStore } from "./notifications";
 import { createReferral, resolveReferral, referralByWallet } from "./referral";
 
 export type RouteResult = { status: number; body: unknown; headers?: Record<string, string> };
@@ -144,7 +146,9 @@ export async function route(
   profiles?: ProfileStore,
   stakeRaffle?: StakeRaffleProvider,
   search?: string,
-  posts?: PostStore
+  posts?: PostStore,
+  follows?: FollowStore,
+  notifs?: NotificationStore
 ): Promise<RouteResult> {
   // Indexers/wallets often probe with HEAD before GET (notably for /meta tokenURIs); a 404 on
   // HEAD makes them mark the URI dead. Node strips the body for HEAD responses automatically.
@@ -430,6 +434,16 @@ export async function route(
     const pFletcher = await worker.fletcherHoldings(pWallet).catch(() => undefined);
     // Public trading PnL (spent / realized / holding / net) — best-effort like $FLETCHER
     const pPnl = await worker.walletPnl(pWallet).catch(() => undefined);
+    // Follow graph: counts + this viewer's follow/bell state (viewer passed as ?viewer=).
+    const pViewer = new URLSearchParams(search ?? "").get("viewer")?.toLowerCase();
+    const pFollows = follows
+      ? {
+          followers: follows.followerCount(pWallet),
+          following: follows.followingCount(pWallet),
+          youFollow: pViewer ? follows.status(pViewer, pWallet).following : false,
+          youNotify: pViewer ? follows.status(pViewer, pWallet).notify : false,
+        }
+      : undefined;
     return {
       status: 200,
       body: {
@@ -442,11 +456,12 @@ export async function route(
           avatar: pMedia?.avatar,
           fletcher: pFletcher,
           pnl: pPnl,
+          follows: pFollows,
           slabs,
           valueUsd: slabs.reduce((s, x) => s + (x.insuredUsd || 0), 0),
         },
       },
-      headers: { "cache-control": "public, max-age=30" },
+      headers: { "cache-control": pViewer ? "no-store" : "public, max-age=30" },
     };
   }
   // ---- SOCIAL FEED — posts, likes, replies, slab + user tagging ----
@@ -479,6 +494,16 @@ export async function route(
     const explicit = Array.isArray(bp.mentions) ? bp.mentions.filter((m): m is string => typeof m === "string") : [];
     const mentions = resolvePostMentions([...mentionTokens(text), ...explicit], xlinks, profiles);
     const created = posts.create({ author: w, text, slabs, mentions, parentId });
+    // Notifications: @mentioned users; the parent author on a reply; else bell-followers on a new post.
+    if (notifs) {
+      for (const m of mentions) notifs.add({ user: m.wallet, type: "mention", from: w, postId: created.id });
+      if (parentId) {
+        const parent = posts.get(parentId);
+        if (parent) notifs.add({ user: parent.author, type: "reply", from: w, postId: created.id });
+      } else if (follows) {
+        for (const follower of follows.notifiersOf(w)) notifs.add({ user: follower, type: "post", from: w, postId: created.id });
+      }
+    }
     return { status: 200, body: { post: enrichPost(created, w, xlinks, profiles) } };
   }
   if (method === "POST" && path === "/post/like") {
@@ -489,6 +514,10 @@ export async function route(
     if (!bl.postId) return { status: 400, body: { error: "missing postId" } };
     const r = posts.toggleLike(String(bl.postId), w);
     if (!r) return { status: 404, body: { error: "post not found" } };
+    if (r.liked && notifs) {
+      const p = posts.get(String(bl.postId));
+      if (p) notifs.add({ user: p.author, type: "like", from: w, postId: p.id });
+    }
     return { status: 200, body: r };
   }
   if (method === "POST" && path === "/post/delete") {
@@ -535,6 +564,65 @@ export async function route(
     const replies = posts.replies(id).map((r) => enrichPost(r, viewer, xlinks, profiles));
     return { status: 200, body: { post: enrichPost(p, viewer, xlinks, profiles), replies } };
   }
+
+  // ---- FOLLOW GRAPH + NOTIFICATIONS ----
+  if (method === "POST" && path === "/follow") {
+    if (!follows) return { status: 503, body: { error: "follows aren't enabled yet" } };
+    const bf = (body ?? {}) as { wallet?: string; target?: string; notify?: boolean };
+    const w = String(bf.wallet ?? "").toLowerCase();
+    const t = String(bf.target ?? "").toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(w) || !/^0x[0-9a-f]{40}$/.test(t)) return { status: 400, body: { error: "bad wallet" } };
+    if (w === t) return { status: 400, body: { error: "you can't follow yourself" } };
+    const wasFollowing = follows.status(w, t).following;
+    follows.follow(w, t, bf.notify);
+    if (!wasFollowing && notifs) notifs.add({ user: t, type: "follow", from: w });
+    return { status: 200, body: follows.status(w, t) };
+  }
+  if (method === "POST" && path === "/unfollow") {
+    if (!follows) return { status: 503, body: { error: "follows aren't enabled yet" } };
+    const bf = (body ?? {}) as { wallet?: string; target?: string };
+    const w = String(bf.wallet ?? "").toLowerCase();
+    const t = String(bf.target ?? "").toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(w) || !/^0x[0-9a-f]{40}$/.test(t)) return { status: 400, body: { error: "bad wallet" } };
+    follows.unfollow(w, t);
+    return { status: 200, body: follows.status(w, t) };
+  }
+  if (method === "POST" && path === "/follow-notify") {
+    // Toggle the bell (post notifications) for someone you already follow.
+    if (!follows) return { status: 503, body: { error: "follows aren't enabled yet" } };
+    const bf = (body ?? {}) as { wallet?: string; target?: string; notify?: boolean };
+    const w = String(bf.wallet ?? "").toLowerCase();
+    const t = String(bf.target ?? "").toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(w) || !/^0x[0-9a-f]{40}$/.test(t)) return { status: 400, body: { error: "bad wallet" } };
+    follows.setNotify(w, t, !!bf.notify);
+    return { status: 200, body: follows.status(w, t) };
+  }
+  if (method === "GET" && path === "/follow-status") {
+    if (!follows) return { status: 200, body: { following: false, notify: false } };
+    const q = new URLSearchParams(search ?? "");
+    const w = (q.get("viewer") ?? "").toLowerCase();
+    const t = (q.get("target") ?? "").toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(w) || !/^0x[0-9a-f]{40}$/.test(t)) return { status: 200, body: { following: false, notify: false } };
+    return { status: 200, body: { ...follows.status(w, t), followerCount: follows.followerCount(t), followingCount: follows.followingCount(t) } };
+  }
+  if (method === "GET" && path === "/notifications") {
+    if (!notifs) return { status: 200, body: { notifications: [], unread: 0 } };
+    const q = new URLSearchParams(search ?? "");
+    const w = (q.get("wallet") ?? "").toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(w)) return { status: 400, body: { error: "wallet required" } };
+    const limit = Math.min(Math.max(1, Number(q.get("limit")) || 50), 100);
+    const rows = notifs.list(w, limit).map((n) => ({ ...n, actor: postAuthorInfo(n.from, xlinks, profiles) }));
+    return { status: 200, body: { notifications: rows, unread: notifs.unreadCount(w) }, headers: { "cache-control": "no-store" } };
+  }
+  if (method === "POST" && path === "/notifications/read") {
+    if (!notifs) return { status: 200, body: { ok: true } };
+    const bn = (body ?? {}) as { wallet?: string };
+    const w = String(bn.wallet ?? "").toLowerCase();
+    if (!/^0x[0-9a-f]{40}$/.test(w)) return { status: 400, body: { error: "bad wallet" } };
+    notifs.markAllRead(w);
+    return { status: 200, body: { ok: true } };
+  }
+
   if (method === "GET" && path === "/battles") {
     // Public lobby — open/running battles + recent results. Private battles never appear here.
     // Each row carries its creator; X-linked creators get their @handle too (unless hidden),
@@ -1193,7 +1281,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   return JSON.parse(raw);
 }
 
-export function createHandler(worker: Worker, log: (m: string) => void = () => {}, offers?: OffersProvider, grail?: GrailProvider, hyper?: HyperProvider, slabz?: SlabzProvider, xlinks?: XLinkStore, giveaway?: GiveawayProvider, acp?: AcpProvider, profiles?: ProfileStore, stakeRaffle?: StakeRaffleProvider, posts?: PostStore) {
+export function createHandler(worker: Worker, log: (m: string) => void = () => {}, offers?: OffersProvider, grail?: GrailProvider, hyper?: HyperProvider, slabz?: SlabzProvider, xlinks?: XLinkStore, giveaway?: GiveawayProvider, acp?: AcpProvider, profiles?: ProfileStore, stakeRaffle?: StakeRaffleProvider, posts?: PostStore, follows?: FollowStore, notifs?: NotificationStore) {
   // CORS: a request Origin is allowed if it's in the explicit CORS_ORIGIN list ("*" or a
   // comma-separated list) OR it matches a built-in pattern — any FLETCHER domain/subdomain,
   // any *.onrender.com preview, or localhost. This means NEW custom domains "just work" with
@@ -1226,7 +1314,7 @@ export function createHandler(worker: Worker, log: (m: string) => void = () => {
       let result: RouteResult;
       try {
         const body = await readJsonBody(req);
-        result = await route(worker, req.method ?? "GET", path, body, offers, grail, hyper, slabz, xlinks, giveaway, acp, profiles, stakeRaffle, search, posts);
+        result = await route(worker, req.method ?? "GET", path, body, offers, grail, hyper, slabz, xlinks, giveaway, acp, profiles, stakeRaffle, search, posts, follows, notifs);
       } catch (e) {
         log(`request error ${req.method} ${path}: ${String(e)}`);
         result = { status: e instanceof SyntaxError ? 400 : 500, body: { error: String(e) } };
@@ -1282,6 +1370,10 @@ export type ServeOpts = {
   profiles?: ProfileStore;
   /** Community posts store — the social feed (GET /feed, /posts/:wallet, /post/:id; POST /post, /post/like). */
   posts?: PostStore;
+  /** Follow graph (POST /follow, /unfollow; GET /follow-status). */
+  follows?: FollowStore;
+  /** Per-user notifications inbox (GET /notifications; POST /notifications/read). */
+  notifs?: NotificationStore;
   tickMs?: number;
   fromBlock?: number;
   log?: (m: string) => void;
@@ -1295,7 +1387,7 @@ export async function startServer(opts: ServeOpts): Promise<{ server: Server; st
   // legitimately block for minutes (e.g. waiting on a bridge fill). If that ran before listen(),
   // the host never bound its port and Render's port scan killed the deploy (seen live 2026-07-11).
   // Handlers only read stores, so serving during resume is safe.
-  const server = createServer(createHandler(opts.worker, log, opts.offers, opts.grail, opts.hyper, opts.slabz, opts.xlinks, opts.giveaway, opts.acp, opts.profiles, opts.stakeRaffle, opts.posts));
+  const server = createServer(createHandler(opts.worker, log, opts.offers, opts.grail, opts.hyper, opts.slabz, opts.xlinks, opts.giveaway, opts.acp, opts.profiles, opts.stakeRaffle, opts.posts, opts.follows, opts.notifs));
   await new Promise<void>((resolve) => server.listen(opts.port, resolve));
   log(`worker host listening on :${opts.port}`);
 
