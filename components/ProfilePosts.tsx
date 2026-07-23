@@ -3,7 +3,7 @@
 // The profile "Posts" tab: the owner's composer (when you're viewing your own profile) + this
 // wallet's posts, newest first, paginated. Same PostCard as the global feed.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ripLiveConfig, fetchProfilePosts, type FeedPost } from "@/lib/rip-live";
 import { useScalpers } from "@/components/providers";
@@ -17,16 +17,19 @@ export default function ProfilePosts({ wallet, isOwner }: { wallet: string; isOw
   const [nextBefore, setNextBefore] = useState<number | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [more, setMore] = useState(false);
-  const seen = useRef<Set<string>>(new Set());
 
   const load = useCallback(
     async (before?: number) => {
       const cfg = ripLiveConfig();
       if (!cfg) return;
       const r = await fetchProfilePosts(cfg.workerUrl, wallet, { viewer: user.address, before, limit: 25 });
-      const fresh = r.posts.filter((p) => !seen.current.has(p.id));
-      fresh.forEach((p) => seen.current.add(p.id));
-      setPosts((cur) => (before ? [...cur, ...fresh] : fresh));
+      // Replace on the initial/refresh load (idempotent under StrictMode's double effect);
+      // append+dedup only when paginating.
+      setPosts((cur) => {
+        if (!before) return r.posts;
+        const have = new Set(cur.map((p) => p.id));
+        return [...cur, ...r.posts.filter((p) => !have.has(p.id))];
+      });
       setNextBefore(r.nextBefore);
       setLoading(false);
       setMore(false);
@@ -36,7 +39,6 @@ export default function ProfilePosts({ wallet, isOwner }: { wallet: string; isOw
 
   useEffect(() => {
     setLoading(true);
-    seen.current = new Set();
     void load();
   }, [load]);
 
@@ -46,11 +48,7 @@ export default function ProfilePosts({ wallet, isOwner }: { wallet: string; isOw
         <div className="feed-compose">
           <PostComposer
             placeholder="Post to your profile…"
-            onPosted={(p) => {
-              if (seen.current.has(p.id)) return;
-              seen.current.add(p.id);
-              setPosts((cur) => [p, ...cur]);
-            }}
+            onPosted={(p) => setPosts((cur) => (cur.some((x) => x.id === p.id) ? cur : [p, ...cur]))}
           />
         </div>
       )}

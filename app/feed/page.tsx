@@ -3,7 +3,7 @@
 // THE FEED — the global social timeline. Compose at the top, everyone's posts below (newest
 // first, paginated). Clicking a post opens its thread. Real data, no seeds.
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { ripLiveConfig, fetchFeed, type FeedPost } from "@/lib/rip-live";
 import { useScalpers } from "@/components/providers";
@@ -17,16 +17,19 @@ export default function FeedPage() {
   const [nextBefore, setNextBefore] = useState<number | undefined>(undefined);
   const [loading, setLoading] = useState(true);
   const [more, setMore] = useState(false);
-  const seen = useRef<Set<string>>(new Set());
 
   const load = useCallback(
     async (before?: number) => {
       const cfg = ripLiveConfig();
       if (!cfg) return;
       const r = await fetchFeed(cfg.workerUrl, { viewer: user.address, before, limit: 25 });
-      const fresh = r.posts.filter((p) => !seen.current.has(p.id));
-      fresh.forEach((p) => seen.current.add(p.id));
-      setPosts((cur) => (before ? [...cur, ...fresh] : fresh));
+      // Replace on the initial/refresh load (idempotent under StrictMode's double effect);
+      // append+dedup only when paginating.
+      setPosts((cur) => {
+        if (!before) return r.posts;
+        const have = new Set(cur.map((p) => p.id));
+        return [...cur, ...r.posts.filter((p) => !have.has(p.id))];
+      });
       setNextBefore(r.nextBefore);
       setLoading(false);
       setMore(false);
@@ -36,16 +39,11 @@ export default function FeedPage() {
 
   useEffect(() => {
     setLoading(true);
-    seen.current = new Set();
     void load();
     // refresh when the viewer changes (like state is viewer-aware)
   }, [load]);
 
-  const onPosted = (p: FeedPost) => {
-    if (seen.current.has(p.id)) return;
-    seen.current.add(p.id);
-    setPosts((cur) => [p, ...cur]);
-  };
+  const onPosted = (p: FeedPost) => setPosts((cur) => (cur.some((x) => x.id === p.id) ? cur : [p, ...cur]));
 
   return (
     <div className="feed-page">
