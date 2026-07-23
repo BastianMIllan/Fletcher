@@ -161,7 +161,8 @@ function TelegramLogo({ size = 16 }: { size?: number }) {
 }
 
 const LINKS: [string, string][] = [
-  ["/feed", "Feed"], // the community social timeline
+  // /feed (the community social timeline) is UNLISTED while we polish the look — the page +
+  // routes still work by direct URL; re-add this entry when it's ready. Same as /stake.
   ["/gacha", "Gacha"],
   ["/battles", "Battles"], // PvP slab battles — highest card takes all
   ["/market", "Market"],
