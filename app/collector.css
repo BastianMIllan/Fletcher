@@ -6282,3 +6282,86 @@ body:has(.bt-page) .sc-footer {
 .post-del { margin-left: auto; display: inline-grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 50%; background: none; color: var(--sc-text-dim, #868c97); cursor: pointer; }
 .post-del:hover { color: #ff5c72; background: rgba(255,92,114,.1); }
 .post-del:disabled { opacity: .5; cursor: default; }
+
+/* ---- follow button + bell + counts ---- */
+.pf-followbtn { position: absolute; top: 12px; right: 12px; z-index: 2; }
+.follow-wrap { display: flex; align-items: center; gap: 8px; }
+.follow-btn {
+  padding: 8px 20px; border-radius: 999px; border: 0; cursor: pointer;
+  background: #fff; color: #0b0e0b; font-weight: 800; font-size: 14px; letter-spacing: .01em;
+  transition: background .12s ease, color .12s ease, box-shadow .12s ease;
+  box-shadow: 0 1px 8px rgba(0,0,0,.35);
+}
+.follow-btn:hover { background: #eaeaea; }
+.follow-btn:disabled { opacity: .55; cursor: default; }
+.follow-btn.following {
+  background: transparent; color: var(--sc-text, #e8ecf1);
+  border: 1px solid rgba(255,255,255,.35); box-shadow: none;
+}
+.follow-btn.following:hover { background: rgba(255,60,80,.14); border-color: #ff5c72; color: #ff5c72; }
+.bell-btn {
+  display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%;
+  border: 1px solid rgba(255,255,255,.35); background: rgba(0,0,0,.4); color: var(--sc-text, #e8ecf1);
+  cursor: pointer; transition: color .12s ease, border-color .12s ease, background .12s ease;
+}
+.bell-btn:hover { border-color: #9aff00; color: #9aff00; }
+.bell-btn.on { color: #9aff00; border-color: rgba(154,255,0,.55); background: rgba(154,255,0,.12); }
+.bell-btn:disabled { opacity: .6; cursor: default; }
+.pf-follow-counts { display: flex; gap: 18px; margin: 8px 0 2px; font-size: 14px; color: var(--sc-text-dim, #868c97); }
+.pf-follow-counts b { color: var(--sc-text, #e8ecf1); font-weight: 700; }
+
+/* ---- notification bell + dropdown ---- */
+.notif { position: relative; display: inline-flex; }
+.notif-btn { position: relative; }
+.notif-badge { position: absolute; top: -3px; right: -3px; min-width: 15px; height: 15px; padding: 0 3px; border-radius: 999px; background: #ff3b5c; color: #fff; font-size: 9px; font-weight: 800; display: grid; place-items: center; line-height: 1; }
+.notif-panel { position: absolute; top: calc(100% + 10px); right: 0; z-index: 60; width: 340px; max-width: calc(100vw - 24px); background: var(--sc-surface-solid); border: 1px solid var(--sc-border-hi); border-radius: 14px; box-shadow: 0 16px 44px rgba(0,0,0,.6); overflow: hidden; }
+.notif-head { padding: 13px 16px; font-weight: 800; font-size: 15px; border-bottom: 1px solid var(--sc-border, rgba(255,255,255,.08)); }
+.notif-empty { padding: 26px 16px; text-align: center; color: var(--sc-text-dim, #868c97); font-size: 13px; }
+.notif-list { max-height: 60vh; overflow-y: auto; }
+.notif-row { display: flex; align-items: center; gap: 10px; padding: 11px 16px; text-decoration: none; color: var(--sc-text, #e8ecf1); border-bottom: 1px solid var(--sc-border, rgba(255,255,255,.05)); }
+.notif-row:hover { background: var(--sc-surface); }
+.notif-row.unread { background: rgba(154,255,0,.06); }
+.notif-av { width: 34px; height: 34px; border-radius: 50%; object-fit: cover; flex: none; display: grid; place-items: center; background: var(--sc-surface); }
+.notif-av-fallback { font-weight: 800; color: #9aff00; font-size: 14px; }
+.notif-text { flex: 1; min-width: 0; font-size: 13.5px; line-height: 1.35; }
+.notif-text b { font-weight: 700; }
+.notif-time { color: var(--sc-text-dim, #868c97); font-size: 12px; flex: none; }
+
+/* ============================================================
+   FEED REDESIGN — framed center column + right rail (Twitter-like)
+   ============================================================ */
+.feed-shell { display: grid; grid-template-columns: minmax(0, 600px) 316px; gap: 26px; justify-content: center; max-width: 1000px; margin: 0 auto; padding: 0 16px 96px; align-items: start; }
+.feed-col { border-left: 1px solid var(--sc-border, rgba(255,255,255,.08)); border-right: 1px solid var(--sc-border, rgba(255,255,255,.08)); min-height: calc(100dvh - 76px); min-width: 0; }
+.feed-head-sticky { position: sticky; top: calc(76px + var(--sc-banner-h, 0px)); z-index: 6; padding: 13px 18px; background: color-mix(in srgb, var(--sc-bg, #08100a) 82%, transparent); backdrop-filter: blur(12px); border-bottom: 1px solid var(--sc-border, rgba(255,255,255,.08)); }
+.feed-head-sticky h1 { font-size: 20px; font-weight: 800; margin: 0; letter-spacing: -.01em; }
+.feed-head-sticky p { margin: 2px 0 0; font-size: 12.5px; color: var(--sc-text-dim, #868c97); }
+.feed-col .feed-compose { border: 0; border-bottom: 1px solid var(--sc-border, rgba(255,255,255,.08)); border-radius: 0; margin: 0; padding: 16px 18px; }
+.feed-col .feed-list { padding: 0; }
+.feed-col .post-card { padding: 16px 18px; border-bottom: 1px solid var(--sc-border, rgba(255,255,255,.08)); }
+.feed-rail { position: sticky; top: calc(90px + var(--sc-banner-h, 0px)); display: flex; flex-direction: column; gap: 16px; }
+
+/* composer: avatar beside the input (real-feed feel) */
+.composer-main { display: flex; gap: 12px; }
+.composer-avatar { flex: none; width: 44px; height: 44px; border-radius: 50%; object-fit: cover; background: var(--sc-surface); display: grid; place-items: center; }
+.composer-avatar-fallback { font-weight: 800; color: #9aff00; font-size: 18px; }
+.composer-main .composer-row { flex: 1; min-width: 0; }
+
+/* who to follow */
+.wtf { border: 1px solid var(--sc-border-hi); border-radius: 16px; background: var(--sc-surface-solid); overflow: hidden; }
+.wtf-head { padding: 15px 16px 12px; font-weight: 800; font-size: 18px; }
+.wtf-row { display: flex; align-items: center; gap: 10px; padding: 10px 16px; }
+.wtf-row:hover { background: var(--sc-surface); }
+.wtf-user { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; text-decoration: none; color: var(--sc-text, #e8ecf1); }
+.wtf-av { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex: none; display: grid; place-items: center; background: var(--sc-surface); }
+.wtf-av-fallback { font-weight: 800; color: #9aff00; }
+.wtf-who { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.wtf-name { font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wtf-handle, .wtf-slabs { font-size: 12px; color: var(--sc-text-dim, #868c97); }
+.wtf .follow-wrap { flex: none; }
+.wtf .follow-btn { padding: 6px 16px; font-size: 13px; box-shadow: none; }
+
+@media (max-width: 900px) {
+  .feed-shell { grid-template-columns: minmax(0, 1fr); max-width: 600px; gap: 0; }
+  .feed-rail { display: none; }
+  .feed-col { border-left: 0; border-right: 0; }
+}

@@ -475,6 +475,8 @@ export type ProfileView = {
   /** Public trading PnL. holdingUsd is CC insured value (an estimate), not a locked price.
    *  net = realized + holding − spent. */
   pnl?: { spentUsd: number; realizedUsd: number; holdingUsd: number; netUsd: number; packs: number; sales: number };
+  /** Follow graph: counts + the viewing wallet's follow/bell state (needs ?viewer=). */
+  follows?: { followers: number; following: number; youFollow: boolean; youNotify: boolean };
   slabs: ProfileSlab[];
   valueUsd: number;
 };
@@ -527,14 +529,84 @@ export async function fetchHolders(workerUrl: string): Promise<HolderRow[]> {
   }
 }
 
-/** Look a profile up by 0x wallet or @handle. Null = not found (unknown/hidden handle). */
-export async function fetchProfile(workerUrl: string, query: string): Promise<ProfileView | null> {
+/** Look a profile up by 0x wallet or @handle. Pass `viewer` to resolve youFollow/youNotify.
+ *  Null = not found (unknown/hidden handle). */
+export async function fetchProfile(workerUrl: string, query: string, viewer?: string): Promise<ProfileView | null> {
   try {
-    const r = await fetch(`${workerUrl}/profile/${encodeURIComponent(query.trim())}`, { cache: "no-store" });
+    const q = viewer ? `?viewer=${encodeURIComponent(viewer)}` : "";
+    const r = await fetch(`${workerUrl}/profile/${encodeURIComponent(query.trim())}${q}`, { cache: "no-store" });
     if (!r.ok) return null;
     return ((await r.json()) as { profile?: ProfileView }).profile ?? null;
   } catch {
     return null;
+  }
+}
+
+// ---- follow graph + notifications ----
+
+export type FollowState = { following: boolean; notify: boolean; followerCount?: number; followingCount?: number };
+
+export type NotificationView = {
+  id: string;
+  type: "follow" | "like" | "reply" | "mention" | "post";
+  from: string;
+  postId?: string;
+  at: number;
+  read: boolean;
+  actor: PostAuthor;
+};
+
+export async function followUser(
+  workerUrl: string,
+  input: { wallet: string; target: string; notify?: boolean }
+): Promise<FollowState | null> {
+  try {
+    const r = await fetch(`${workerUrl}/follow`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+    if (!r.ok) return null;
+    return (await r.json()) as FollowState;
+  } catch {
+    return null;
+  }
+}
+
+export async function unfollowUser(workerUrl: string, input: { wallet: string; target: string }): Promise<FollowState | null> {
+  try {
+    const r = await fetch(`${workerUrl}/unfollow`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+    if (!r.ok) return null;
+    return (await r.json()) as FollowState;
+  } catch {
+    return null;
+  }
+}
+
+export async function setFollowNotify(workerUrl: string, input: { wallet: string; target: string; notify: boolean }): Promise<FollowState | null> {
+  try {
+    const r = await fetch(`${workerUrl}/follow-notify`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(input) });
+    if (!r.ok) return null;
+    return (await r.json()) as FollowState;
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchNotifications(
+  workerUrl: string,
+  wallet: string
+): Promise<{ notifications: NotificationView[]; unread: number }> {
+  try {
+    const r = await fetch(`${workerUrl}/notifications?wallet=${encodeURIComponent(wallet)}`, { cache: "no-store" });
+    if (!r.ok) return { notifications: [], unread: 0 };
+    return (await r.json()) as { notifications: NotificationView[]; unread: number };
+  } catch {
+    return { notifications: [], unread: 0 };
+  }
+}
+
+export async function markNotificationsRead(workerUrl: string, wallet: string): Promise<void> {
+  try {
+    await fetch(`${workerUrl}/notifications/read`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ wallet }) });
+  } catch {
+    /* best effort */
   }
 }
 
