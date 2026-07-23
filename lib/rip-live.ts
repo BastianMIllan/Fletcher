@@ -631,6 +631,24 @@ export async function createPost(
   }
 }
 
+/** Delete your own post (and its reply subtree). Returns the removed ids, or null on failure. */
+export async function deletePost(
+  workerUrl: string,
+  input: { wallet: string; postId: string }
+): Promise<{ ok: boolean; removedIds: string[] } | null> {
+  try {
+    const r = await fetch(`${workerUrl}/post/delete`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+    });
+    if (!r.ok) return null;
+    return (await r.json()) as { ok: boolean; removedIds: string[] };
+  } catch {
+    return null;
+  }
+}
+
 /** Toggle a like. Returns the new state + count. */
 export async function likePost(
   workerUrl: string,

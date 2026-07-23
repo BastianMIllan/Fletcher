@@ -6277,3 +6277,8 @@ body:has(.bt-page) .sc-footer {
 .pf-tab.on::after { content: ""; position: absolute; left: 20px; right: 20px; bottom: -1px; height: 3px; border-radius: 3px 3px 0 0; background: var(--sc-grad); }
 .pf-posts { margin-top: 14px; }
 .pf-posts .feed-compose { border-radius: 16px; }
+
+/* post delete (author only) — sits at the right of the byline */
+.post-del { margin-left: auto; display: inline-grid; place-items: center; width: 28px; height: 28px; border: 0; border-radius: 50%; background: none; color: var(--sc-text-dim, #868c97); cursor: pointer; }
+.post-del:hover { color: #ff5c72; background: rgba(255,92,114,.1); }
+.post-del:disabled { opacity: .5; cursor: default; }

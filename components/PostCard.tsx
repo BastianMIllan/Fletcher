@@ -6,7 +6,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ripLiveConfig, likePost, type FeedPost } from "@/lib/rip-live";
+import { ripLiveConfig, likePost, deletePost, type FeedPost } from "@/lib/rip-live";
 import { useScalpers } from "@/components/providers";
 import { usd } from "@/lib/engine";
 
@@ -56,11 +56,26 @@ function renderText(text: string, mentions: FeedPost["mentions"]) {
   return parts;
 }
 
-export default function PostCard({ post, onOpen }: { post: FeedPost; onOpen?: (id: string) => void }) {
+export default function PostCard({ post, onOpen, onDelete }: { post: FeedPost; onOpen?: (id: string) => void; onDelete?: (removedIds: string[]) => void }) {
   const { user, walletConnected } = useScalpers();
   const [liked, setLiked] = useState(post.likedByMe);
   const [count, setCount] = useState(post.likeCount);
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+
+  const isAuthor = walletConnected && !!user.address && user.address.toLowerCase() === post.author.wallet.toLowerCase();
+
+  const handleDelete = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (!isAuthor || !user.address || deleting) return;
+    if (!window.confirm("Delete this post? This can't be undone.")) return;
+    const cfg = ripLiveConfig();
+    if (!cfg) return;
+    setDeleting(true);
+    const r = await deletePost(cfg.workerUrl, { wallet: user.address, postId: post.id });
+    if (r?.ok) onDelete?.(r.removedIds.length ? r.removedIds : [post.id]);
+    else setDeleting(false);
+  };
 
   const toggleLike = async () => {
     if (!walletConnected || !user.address || busy) return;
@@ -103,6 +118,13 @@ export default function PostCard({ post, onOpen }: { post: FeedPost; onOpen?: (i
           {post.author.handle && post.author.name && <span className="post-handle">@{post.author.handle}</span>}
           <span className="post-dot">·</span>
           <span className="post-time">{timeAgo(post.at)}</span>
+          {isAuthor && (
+            <button className="post-del" onClick={handleDelete} disabled={deleting} title="Delete post" aria-label="Delete post">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m2 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+              </svg>
+            </button>
+          )}
         </div>
 
         {post.text && <div className="post-text">{renderText(post.text, post.mentions)}</div>}

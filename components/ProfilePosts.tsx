@@ -59,7 +59,12 @@ export default function ProfilePosts({ wallet, isOwner }: { wallet: string; isOw
       ) : (
         <div className="feed-list">
           {posts.map((p) => (
-            <PostCard key={p.id} post={p} onOpen={(id) => router.push(`/post/${id}`)} />
+            <PostCard
+              key={p.id}
+              post={p}
+              onOpen={(id) => router.push(`/post/${id}`)}
+              onDelete={(ids) => setPosts((cur) => cur.filter((x) => !ids.includes(x.id)))}
+            />
           ))}
           {nextBefore && (
             <button className="feed-more" onClick={() => { setMore(true); void load(nextBefore); }} disabled={more}>
