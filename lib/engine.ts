@@ -105,6 +105,12 @@ export const MACHINES: Machine[] = [
   // PRIVATE_MACHINES (lib/collectorcrypt.ts) or the live overlay would freeze these fallbacks.
   { ...machine("pokemon_151", "151 & Friends Pack", 151, 160, "", "linear-gradient(150deg,#ff8ad4,#9b6bff 55%,#38e0ff)", "#ff8ad4", 1282, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
   { ...machine("pokemon_250", "Legendary Pokémon Pack", 250, 262, "👑", "linear-gradient(150deg,#9aff00,#ff7a3d 55%,#ff5cc8)", "#9aff00", 326, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
+  // Vintage 90s (CC ev90s_500, their name has a typo: "exclusive vintange 90's 500") — all
+  // 1996-1999 slabs: commons $286-495 insured, epics to $20k incl. 1st Ed Base Charizard.
+  // NO turbo and NO instant buyback on this machine (sell = marketplace listing only); both
+  // flags render in the panel + gate the turbo toggle and instant-sell CTAs. public:false on
+  // CC, so it's also in PRIVATE_MACHINES. buybackPct 0 is intentional (overlay preserves it).
+  { ...machine("ev90s_500", "Vintage 90s Pack", 500, 528, "", "linear-gradient(150deg,#e8c872,#a06a2c 55%,#4a3312)", "#e8c872", 442, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 0, noTurbo: true, noBuyback: true },
   { ...machine("pokemon_1000", "Grail Pokémon Pack", 1000, 1015, "💎", "linear-gradient(150deg,#38e0ff,#9b6bff 50%,#9aff00)", "#38e0ff", 41, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 93 },
   // Mythic — CC's top Pokémon pack ($2,500): grail-tier epics (Base Set Charizard, PSA 10
   // Lugia, CGC 10 Gengar). Public + stocked; numbers refresh live via listMachines().
@@ -176,6 +182,7 @@ const PACK_BY_SLUG: Record<string, string> = {
   water_100: "water",
   pokemon_151: "legendary", // no dedicated foil art yet — the $250 art is the closest tier
   pokemon_250: "legendary",
+  ev90s_500: "grail", // vintage — no dedicated foil art yet; grail is the closest tier
   pokemon_1000: "grail",
   onepiece_250: "grail",
   onepiece_1000: "grail",

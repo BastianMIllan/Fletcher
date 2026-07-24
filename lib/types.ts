@@ -52,7 +52,12 @@ export interface Machine {
   feeUsd: number; // flat FLETCHER markup
   priceUsd: number; // what the user pays = basePriceUsd + feeUsd
   evUsd: number; // CC `ev`
-  buybackPct: number; // CC `instantBuyback` (e.g. 85)
+  buybackPct: number; // CC `instantBuyback` (e.g. 85); 0 when noBuyback
+  // Machine-level policy flags (e.g. the vintage machine): no turbo rips, and no CC instant
+  // buyback on its cards — selling is by marketplace listing only. Both are DISPLAYED so the
+  // buyer knows before ripping; the UI also hides the turbo toggle and the instant-sell CTA.
+  noTurbo?: boolean;
+  noBuyback?: boolean;
   stock: number;
   odds: MachineOdds[];
   glyph: string;

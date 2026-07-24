@@ -24,9 +24,9 @@ const CC_API_KEY = process.env.CC_API_KEY ?? ""; // x-api-key (required for gach
 // CC marks creator-owned machines `public:false` — hidden from CC's own storefront, but still
 // sold keylessly to any address (generatePack returns a real tx; verified live). They must be
 // named here or the overlay below skips them and serves the frozen fallback numbers forever.
-// pokemon_151 ("151 & Friends") is also public:false on CC (verified live 2026-07-19) — sells
-// keylessly like the rest, just hidden from CC's own storefront.
-const PRIVATE_MACHINES = new Set(["espider_25", "espider_50", "pokemon_151"]);
+// pokemon_151 ("151 & Friends") and ev90s_500 (Vintage 90s) are also public:false on CC
+// (verified live) — they sell keylessly like the rest, just hidden from CC's own storefront.
+const PRIVATE_MACHINES = new Set(["espider_25", "espider_50", "pokemon_151", "ev90s_500"]);
 
 export async function listMachines(): Promise<Machine[]> {
   if (typeof window !== "undefined") return MACHINES; // client renders preloaded
@@ -65,7 +65,10 @@ function overlayLive(m: Machine, r: Record<string, any> | undefined): Machine {
     basePriceUsd: base,
     priceUsd: base + SCALPERS_FEE_USD,
     evUsd: Math.round(Number(r.ev) || m.evUsd),
-    buybackPct: Number(r.instantBuyback) || m.buybackPct,
+    // A noBuyback machine stays 0% no matter what CC's metadata claims — ev90s_500 reports
+    // instantBuyback:90 but its vintage cards are not buyback-eligible; advertising 90% here
+    // would promise a payout the sell flow can't deliver.
+    buybackPct: m.noBuyback ? 0 : Number(r.instantBuyback) || m.buybackPct,
     stock: stock || m.stock,
     odds: odds.some((x) => x.pct > 0) ? odds : m.odds,
   };

@@ -70,7 +70,11 @@ export default function InventoryDetail({
     const id = setInterval(() => setNow(Date.now()), 60_000);
     return () => clearInterval(id);
   }, []);
-  const bb = buybackStatus(card, now);
+  const bbTime = buybackStatus(card, now);
+  // A 0% card came from a noBuyback machine (vintage): CC will never buy it back, so the
+  // instant-sell column must read "not eligible" even inside the 72h window — never "$0.00".
+  const noBuyback = (card.buybackPct ?? 85) === 0;
+  const bb = noBuyback ? { ...bbTime, eligible: false, everEligible: false } : bbTime;
   const live = offers.filter((o) => !done[o.id]);
   const grade =
     card.grade || (card.gradeCompany && card.gradeNum ? `${card.gradeCompany} ${card.gradeNum}` : "—");
@@ -224,12 +228,14 @@ export default function InventoryDetail({
               ) : (
                 <>
                   <div className="inv-act-closed">
-                    {bb.everEligible ? "Buyback window closed" : "Not buyback-eligible"}
+                    {noBuyback ? "No instant buyback" : bb.everEligible ? "Buyback window closed" : "Not buyback-eligible"}
                   </div>
                   <div className="inv-act-note">
-                    {bb.everEligible
-                      ? "Past the 72h post-rip window — list it on the marketplace instead."
-                      : "Only pack pulls qualify for CC's buyback. List it on the marketplace instead."}
+                    {noBuyback
+                      ? "This machine's cards have no CC buyback. List it on the marketplace to sell."
+                      : bb.everEligible
+                        ? "Past the 72h post-rip window — list it on the marketplace instead."
+                        : "Only pack pulls qualify for CC's buyback. List it on the marketplace instead."}
                   </div>
                   <button className="sc-btn inv-act-btn" disabled aria-disabled>
                     Sell now

@@ -10,12 +10,16 @@ import TurboModal from "./TurboModal";
 
 export default function RipButton({ machine }: { machine: Machine }) {
   const { rip, phase, user, mounted, launched, walletConnected } = useScalpers();
-  const [turbo, setTurbo] = useState(false);
+  // Machine-level policy: the vintage machine has NO turbo — the toggle never renders and a
+  // rip can never send turbo:true, so a Common is always the real card, never a cash-out.
+  const [turboOn, setTurbo] = useState(false);
+  const turbo = machine.noTurbo ? false : turboOn;
   const [showTurboModal, setShowTurboModal] = useState(false);
   const avail = useAvailability(machine.slug);
 
   const broke = mounted && walletConnected && user.balanceUsdc < machine.priceUsd;
   // When the machine is low on inventory, only a Turbo rip can go through (Commons auto-sell).
+  // A noTurbo machine has no such escape hatch: low inventory simply blocks the rip.
   const blockedLow = avail.status === "low" && !turbo;
   const disabled = !launched || phase !== "idle" || !walletConnected || broke || blockedLow;
 
@@ -40,14 +44,15 @@ export default function RipButton({ machine }: { machine: Machine }) {
           style={{ flex: 1 }}
           disabled={disabled}
           onClick={onClick}
-          title={blockedLow ? "Low on inventory — turn on Turbo to open it now" : undefined}
+          title={blockedLow ? (machine.noTurbo ? "Low on inventory — check back soon" : "Low on inventory — turn on Turbo to open it now") : undefined}
         >
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
             {turbo ? "Turbo Open" : "Open Pack"} <UsdcLogo size={16} /> {usd(machine.priceUsd, 0)}
           </span>
         </button>
 
-        {/* Turbo toggle — mirrors Collector Crypt's own UX. */}
+        {/* Turbo toggle — mirrors Collector Crypt's own UX. Hidden on noTurbo machines. */}
+        {!machine.noTurbo && (
         <button
           type="button"
           onClick={() => setTurbo((t) => !t)}
@@ -92,14 +97,17 @@ export default function RipButton({ machine }: { machine: Machine }) {
             />
           </span>
         </button>
+        )}
       </div>
 
       {/* Live availability hint — never let the user click blind into a depleted machine. */}
       {avail.status === "low" && (
         <div style={{ fontSize: 12, color: "#f0883e", lineHeight: 1.4 }}>
-          {turbo
-            ? "● Low on inventory — Turbo on, a Common will be auto-sold for cash."
-            : "● Low on inventory right now. Turn on Turbo to open it, or try another pack."}
+          {machine.noTurbo
+            ? "● Low on inventory right now. This machine has no Turbo — try again later or try another pack."
+            : turbo
+              ? "● Low on inventory — Turbo on, a Common will be auto-sold for cash."
+              : "● Low on inventory right now. Turn on Turbo to open it, or try another pack."}
         </div>
       )}
       {avail.status === "live" && (

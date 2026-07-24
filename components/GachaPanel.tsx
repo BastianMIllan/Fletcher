@@ -87,8 +87,18 @@ export default function GachaPanel({
         </div>
         <div className="gacha-stat">
           <span>Instant buyback</span>
-          <b>{machine.buybackPct}% of value</b>
+          {machine.noBuyback ? (
+            <b style={{ color: "var(--sc-text-mute, #9aa3b2)" }}>None · sell by listing</b>
+          ) : (
+            <b>{machine.buybackPct}% of value</b>
+          )}
         </div>
+        {machine.noTurbo && (
+          <div className="gacha-stat">
+            <span>Turbo</span>
+            <b style={{ color: "var(--sc-text-mute, #9aa3b2)" }}>Not available</b>
+          </div>
+        )}
       </div>
 
       <div className="gacha-rarity">

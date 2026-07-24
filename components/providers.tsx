@@ -272,8 +272,10 @@ export function Providers({ children }: { children: React.ReactNode }) {
               // The REAL rip time, not "now" — Date.now() here restarted the 72h buyback
               // countdown on every refresh, displaying eligibility the worker would deny.
               acquiredAt: r.at ?? Date.now(),
-              // per-machine CC buyback (85 / 90 / 93) — a flat 85 under-quoted Grail rips
-              buybackPct: (r.machineSlug && getMachine(r.machineSlug)?.buybackPct) || 85,
+              // per-machine CC buyback (85 / 90 / 93) — a flat 85 under-quoted Grail rips.
+              // `?? 85`, NOT `|| 85`: a noBuyback machine's 0 is a real value that must
+              // survive (the vintage machine has no instant buyback at all).
+              buybackPct: (r.machineSlug ? getMachine(r.machineSlug)?.buybackPct : undefined) ?? 85,
               mirrorTokenId: r.mirror?.tokenId,
             } as Card;
           });

@@ -270,7 +270,9 @@ export default function RevealOverlay() {
             <div className="rt-line">
               {card.autoSoldUsd
                 ? `Instantly sold · ${usd(card.autoSoldUsd, 2)} paid in USDG`
-                : `Instant buyback ${usd(sellUsd, 2)} · ${ripMachine?.buybackPct ?? 85}% · paid in USDG`}
+                : ripMachine?.noBuyback
+                  ? "No instant buyback on this pack · sell by listing on the marketplace"
+                  : `Instant buyback ${usd(sellUsd, 2)} · ${ripMachine?.buybackPct ?? 85}% · paid in USDG`}
             </div>
             {!card.autoSoldUsd && (
               <div className="rt-hold">
