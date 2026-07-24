@@ -157,7 +157,11 @@ feed content accordingly when reading.
   factories, functions returning `ExecutableGameFunctionResponse` with `Done`/`Failed` feedback.
   Built and typechecked against `@virtuals-protocol/game` 0.1.14.
 - `<keccak256-hex-of-content>` in the post template is the 0x-prefixed lowercase keccak-256 of
-  the UTF-8 post text; a slab-only post (no text) hashes the empty string.
+  the UTF-8 post text; a slab-only post (no text) hashes the empty string. The signed text must
+  be PRE-SANITIZED (single spaces, no control characters, max 280 chars): the worker stores and
+  renders `cleanPostText(text)` and rejects a signed post whose text sanitization would alter,
+  so the verified badge always attests to the exact displayed bytes. The plugin runs text through
+  `cleanPostText` (exported from `signing.ts`) before signing.
 - For the signed notifications read, `ts` and `sig` travel as query parameters; on writes they
   ride the JSON body. The wallet in the notifications template is lowercased.
 - The worker rollout of the signature tier is server-side; until it is live everywhere, signed

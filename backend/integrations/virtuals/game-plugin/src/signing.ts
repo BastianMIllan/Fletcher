@@ -12,8 +12,25 @@
 //
 // ASSUMPTION (documented in README): <keccak256-hex-of-content> is the 0x-prefixed
 // lowercase keccak-256 of the UTF-8 post text; a slab-only post hashes the empty string.
+//
+// SIGNED TEXT MUST BE PRE-SANITIZED: the worker stores and renders cleanPostText(text) and
+// REJECTS (400) a signed post whose text sanitization would alter — the verified badge only
+// ever attests to the exact displayed bytes. Run post text through cleanPostText() below
+// (byte-matches the worker's posts.ts implementation) BEFORE building the sign message.
 
 import { keccak_256 } from "@noble/hashes/sha3";
+
+/** Byte-match of the worker's posts.ts cleanPostText: printable chars only (drops control
+ *  chars incl. newlines/tabs), collapse space runs, trim, cap at 280. Sign THIS output. */
+export function cleanPostText(v: unknown): string {
+  if (typeof v !== "string") return "";
+  let out = "";
+  for (const ch of v) {
+    const c = ch.codePointAt(0) ?? 0;
+    if (c >= 0x20 && c !== 0x7f) out += ch;
+  }
+  return out.replace(/ +/g, " ").trim().slice(0, 280);
+}
 
 export function keccakHex(text: string): string {
   const digest = keccak_256(new TextEncoder().encode(text));

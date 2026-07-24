@@ -11,6 +11,9 @@
 //   post           "FLETCHER: post <keccak256-hex-of-content> ts <ts>"
 //                  content = the exact `text` string sent in the request body ("" when absent),
 //                  hashed as UTF-8 bytes; hex is 0x-prefixed lowercase (ethers id(text)).
+//                  MUST be pre-sanitized: the worker stores/renders cleanPostText(text) and
+//                  rejects (400) a signed post whose text sanitization would alter, so the
+//                  verified badge always attests to the exact displayed bytes.
 //   like           "FLETCHER: social like <postId> ts <ts>"
 //   follow         "FLETCHER: social follow <targetWallet> ts <ts>"     (target lowercased)
 //   unfollow       "FLETCHER: social unfollow <targetWallet> ts <ts>"   (target lowercased)

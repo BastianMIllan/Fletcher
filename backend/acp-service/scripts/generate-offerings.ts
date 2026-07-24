@@ -40,10 +40,12 @@ type Machine = {
 type MachinesResponse = { machines: Machine[]; updatedAt: number };
 
 // THE deterministic name<->slug bridge. This exact pure function is duplicated in the seller
-// (acp-service/src/seller.ts) — the registry offering name is how a job maps back to a machine,
-// so the two copies MUST stay byte-identical. Names are unique because slugs/prices are.
+// (acp-service/src/catalog.ts) — the registry offering name is how a job maps back to a machine,
+// so the two copies MUST stay byte-identical (bodies verified by the money-math sim). The
+// NFC + trim canonicalization makes both sides derive identical bytes even though this script
+// reads RAW /machines rows while the seller reads parseMachine-trimmed ones.
 function offeringName(m: { name: string; priceUsd: number }): string {
-  return "Rip: " + m.name + " ($" + m.priceUsd + ")";
+  return "Rip: " + m.name.normalize("NFC").trim() + " ($" + m.priceUsd + ")";
 }
 
 // ---- PRICING MATH (who eats the ACP fee: WE do — verified in research-acp.md section 5) ----
@@ -57,6 +59,13 @@ function offeringName(m: { name: string; priceUsd: number }): string {
 // Caveat (research-acp.md): jobs where the buyer engages an evaluator are charged a FURTHER 5%
 // evaluatorFeeBP — those run ~5% under water on this pricing. Accepted for launch; flagged in
 // the checklist. The whole-dollar round-up is the only margin.
+// REJECT-AFTER-DELIVERY caveat (adversarial review T3-06): on evaluated jobs the buyer-chosen
+// evaluator can REJECT a validly delivered card. The mirror is already minted to the buyer
+// (irreversible) and the reject refunds the escrowed fee+margin — the seller loses the entire
+// margin AND the platform fee on top of the evaluator fee, repeatably. This pricing models
+// complete-with-evaluator only; the reject case is a known loss accepted for launch and
+// tracked in docs/AGENT-RISK-REGISTER.md (mitigation options: evaluated-job surcharge or
+// skip-evaluation-only high-value offerings).
 function priceValueFor(priceUsd: number): number {
   return Math.ceil((priceUsd * 1.001 + 0.25) / 0.95);
 }

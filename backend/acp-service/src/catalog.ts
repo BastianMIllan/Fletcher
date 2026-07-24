@@ -27,9 +27,14 @@ export type MachinesResponse = {
 };
 
 // The deterministic name<->slug bridge. Registry offering names must be unique;
-// this format is unique across the FLETCHER catalog.
+// this format is unique across the FLETCHER catalog. The name is CANONICALIZED here
+// (NFC + trim) so the registration script and the runtime seller derive the same bytes
+// even if the /machines feed ever carries stray whitespace or a decomposed accent —
+// generate-offerings.ts consumes RAW rows while the seller consumes parseMachine-trimmed
+// ones, and an offering registered under one byte string but looked up under another is
+// permanently unmapped (every funded job on it becomes a manual refund).
 export function offeringName(m: Pick<Machine, "name" | "priceUsd">): string {
-  return "Rip: " + m.name + " ($" + m.priceUsd + ")";
+  return "Rip: " + m.name.normalize("NFC").trim() + " ($" + m.priceUsd + ")";
 }
 
 function asRecord(v: unknown): Record<string, unknown> | undefined {

@@ -18,7 +18,7 @@
 // SAFETY: gated by ACP_ENABLED. Provider wallet is budget-isolated. A failed rip returns ok:false and
 // submits no deliverable (ACP refunds the buyer); the fronted USDG returns to the provider wallet.
 
-import { Contract, Wallet, keccak256, toUtf8Bytes } from "ethers";
+import { Contract, Wallet, keccak256, toUtf8Bytes, type Signer } from "ethers";
 import type { Worker } from "./worker";
 
 type Hex = `0x${string}`;
@@ -55,6 +55,11 @@ export type AcpFulfillResult = {
 export type AcpRipConfig = {
   worker: Worker;
   providerSigner: Wallet; // separate, budget-isolated ACP provider wallet (fronts the rips)
+  /** Nonce-managed signer for SENDING txs (approve/deposit). When the provider wallet IS the
+   *  treasury EOA this MUST be the treasury's own SelfHealingNonceManager instance — two
+   *  independent signers over one account collide on nonces and strand deposits (the treasury
+   *  side heals, the plain-Wallet side throws). Defaults to providerSigner (tests/legacy). */
+  sendSigner?: Signer;
   intakeAddress: string; // env INTAKE_ADDR
   usdcAddress: string; // env USDC (== USDG on Robinhood Chain)
   vaultRecipient: string; // env VAULT_ADDRESS (Solana CC vault / altRecipient)
@@ -89,15 +94,19 @@ export type AcpMarketQuote = {
 };
 
 export function acpRip(cfg: AcpRipConfig): {
-  startFulfill: (input: { jobId: string; recipient: Hex; machineSlug: string; turbo?: boolean; refundTo?: Hex }) => Promise<{ sagaId: Hex; started: boolean; error?: string }>;
+  startFulfill: (input: { jobId: string; recipient: Hex; machineSlug: string; turbo?: boolean; refundTo?: Hex; maxDepositMicro?: bigint }) => Promise<{ sagaId: Hex; started: boolean; error?: string }>;
   statusFulfill: (jobId: string) => Promise<AcpFulfillResult>;
   packPriceUsd: (machineSlug: string) => Promise<number>;
   costToFrontUsdc: (machineSlug: string) => Promise<bigint>;
   quoteMarketBuy: (cardMint: string) => Promise<AcpMarketQuote>;
-  startMarketBuy: (input: { jobId: string; recipient: Hex; cardMint: string; maxPriceUsd: number; refundTo?: Hex }) => Promise<{ sagaId: Hex; started: boolean; priceUsd?: number; error?: string }>;
+  startMarketBuy: (input: { jobId: string; recipient: Hex; cardMint: string; maxPriceUsd: number; refundTo?: Hex; maxDepositMicro?: bigint }) => Promise<{ sagaId: Hex; started: boolean; priceUsd?: number; error?: string }>;
 } {
-  const usdg = new Contract(cfg.usdcAddress, USDG_ABI, cfg.providerSigner);
-  const intake = new Contract(cfg.intakeAddress, INTAKE_DEPOSIT_ABI, cfg.providerSigner);
+  // Contracts bound to the NONCE-MANAGED send signer (see AcpRipConfig.sendSigner): concurrent
+  // deposits (50 simultaneous jobs) and treasury-shared-EOA deployments get sequential, healing
+  // nonces instead of collisions that strand a funded buyer's deposit.
+  const send = cfg.sendSigner ?? cfg.providerSigner;
+  const usdg = new Contract(cfg.usdcAddress, USDG_ABI, send);
+  const intake = new Contract(cfg.intakeAddress, INTAKE_DEPOSIT_ABI, send);
   const ccMarketUrl = cfg.ccMarketUrl ?? process.env.CC_MARKET_URL ?? "https://api.collectorcrypt.com";
 
   async function packPriceUsd(machineSlug: string): Promise<number> {
@@ -120,15 +129,46 @@ export function acpRip(cfg: AcpRipConfig): {
     return ccBase + bridgeFeeBuffer(ccBase);
   }
 
+  /** Deposit exactly `deposit` into Intake for `sagaId` — approve once, exactly-once via the
+   *  Intake.payer(sagaId) guard. A lost race (another retry's deposit landed first, ours
+   *  reverts "saga used") is SUCCESS: re-check payer before surfacing the error. */
+  async function fundSaga(sagaId: Hex, deposit: bigint): Promise<void> {
+    const funded = (await intake.getFunction("payer")(sagaId)) as string;
+    if (funded !== ZERO) return;
+    const allowance = (await usdg.getFunction("allowance")(cfg.providerSigner.address, cfg.intakeAddress)) as bigint;
+    if (allowance < deposit) await (await usdg.getFunction("approve")(cfg.intakeAddress, (1n << 256n) - 1n)).wait();
+    try {
+      await (await intake.getFunction("deposit")(sagaId, deposit)).wait();
+    } catch (e) {
+      const now = (await intake.getFunction("payer")(sagaId)) as string;
+      if (now === ZERO) throw e; // genuine failure — nothing landed
+      // concurrent retry won the deposit race; the saga is funded, which is all that matters
+    }
+  }
+
   /** Arm + fund the rip for a funded ACP job. Idempotent: safe to call twice for the same jobId. */
-  async function startFulfill(input: { jobId: string; recipient: Hex; machineSlug: string; turbo?: boolean; refundTo?: Hex }): Promise<{ sagaId: Hex; started: boolean; error?: string }> {
+  async function startFulfill(input: { jobId: string; recipient: Hex; machineSlug: string; turbo?: boolean; refundTo?: Hex; maxDepositMicro?: bigint }): Promise<{ sagaId: Hex; started: boolean; error?: string }> {
     const sagaId = sagaIdForJob(input.jobId);
 
-    // Idempotency: if this saga is already in flight, don't re-arm or re-fund.
+    // Idempotency: short-circuit ONLY when the saga exists AND its deposit actually landed
+    // on-chain. A crash between startRip (persists the saga) and Intake.deposit used to make
+    // every retry return started:true without ever depositing — the saga slept in
+    // await_deposit forever and the buyer's transferred pack cost stranded silently. A found
+    // saga with payer==0 now falls through: re-arm (same id — the engine overwrites, which
+    // re-syncs pricePaidUsdc with the deposit we are about to make) and fund it.
     const existing = await cfg.worker.ripStatus(sagaId);
-    if (existing.found) return { sagaId, started: true };
+    const alreadyFunded = ((await intake.getFunction("payer")(sagaId)) as string) !== ZERO;
+    if (existing.found && alreadyFunded) return { sagaId, started: true };
 
     const deposit = await costToFrontUsdc(input.machineSlug);
+    // NO-FLOAT CAP: on fund-transfer offerings the seller passes the EXACT micro-USDG the buyer
+    // transferred at funding. If CC's live price rose past it, depositing would silently front
+    // the difference from the provider wallet — refuse instead; the seller's started:false
+    // handler is the loud manual-refund ALERT path. (Float/legacy jobs omit the cap.)
+    if (input.maxDepositMicro !== undefined && deposit > input.maxDepositMicro) {
+      cfg.log(`acp: live pack cost ${deposit} exceeds the funded transfer ${input.maxDepositMicro} (${input.machineSlug}) — refusing to front the difference`);
+      return { sagaId, started: false, error: "live pack cost exceeds the funded transfer" };
+    }
     const bal = (await usdg.getFunction("balanceOf")(cfg.providerSigner.address)) as bigint;
     if (bal < deposit) {
       cfg.log(`acp: provider wallet underfunded — has ${bal} need ${deposit} (${input.machineSlug})`);
@@ -152,12 +192,7 @@ export function acpRip(cfg: AcpRipConfig): {
     });
 
     // Fund it — approve once, deposit exactly. Idempotent via Intake.payer(sagaId).
-    const funded = (await intake.getFunction("payer")(sagaId)) as string;
-    if (funded === ZERO) {
-      const allowance = (await usdg.getFunction("allowance")(cfg.providerSigner.address, cfg.intakeAddress)) as bigint;
-      if (allowance < deposit) await (await usdg.getFunction("approve")(cfg.intakeAddress, (1n << 256n) - 1n)).wait();
-      await (await intake.getFunction("deposit")(sagaId, deposit)).wait();
-    }
+    await fundSaga(sagaId, deposit);
     cfg.log(`acp: funded saga ${sagaId.slice(0, 10)}… (${input.machineSlug}) -> ${input.recipient}`);
     return { sagaId, started: true };
   }
@@ -283,14 +318,18 @@ export function acpRip(cfg: AcpRipConfig): {
    *  Same idempotency discipline (sagaId derived from jobId; Intake.payer double-deposit
    *  guard), same NO-FLOAT refund routing (refundTo = the buyer whose transferred funds
    *  covered the deposit). NEVER exceeds the buyer's maxPriceUsd. */
-  async function startMarketBuy(input: { jobId: string; recipient: Hex; cardMint: string; maxPriceUsd: number; refundTo?: Hex }): Promise<{ sagaId: Hex; started: boolean; priceUsd?: number; error?: string }> {
+  async function startMarketBuy(input: { jobId: string; recipient: Hex; cardMint: string; maxPriceUsd: number; refundTo?: Hex; maxDepositMicro?: bigint }): Promise<{ sagaId: Hex; started: boolean; priceUsd?: number; error?: string }> {
     const sagaId = sagaIdForJob(input.jobId);
 
-    // Idempotency across BOTH stores — a market buy runs as either saga kind.
+    // Idempotency across BOTH stores — a market buy runs as either saga kind. Same
+    // arm-without-deposit discipline as startFulfill: only short-circuit when the deposit
+    // actually landed; a found-but-unfunded saga (crash between arm and deposit) re-arms
+    // (engine start overwrites by id, re-syncing the armed amounts) and funds below.
+    const alreadyFunded = ((await intake.getFunction("payer")(sagaId)) as string) !== ZERO;
     const existingRip = await cfg.worker.ripStatus(sagaId);
-    if (existingRip.found) return { sagaId, started: true };
+    if (existingRip.found && alreadyFunded) return { sagaId, started: true };
     const existingMb = (await cfg.worker.memberBuyStatus(sagaId)) as { found?: boolean };
-    if (existingMb.found) return { sagaId, started: true };
+    if (existingMb.found && alreadyFunded) return { sagaId, started: true };
 
     // Re-resolve the LIVE price at fulfillment time — the quote the buyer saw may be stale.
     const q = await quoteMarketBuy(input.cardMint);
@@ -304,6 +343,13 @@ export function acpRip(cfg: AcpRipConfig): {
     // member: EXACT ask (settles on Robinhood, nothing bridges — the member-buy saga requires
     // deposit == ask == payout). cc: ask + the same bridge buffer as every rip.
     const deposit = q.source === "member" ? askBase : askBase + bridgeFeeBuffer(askBase);
+    // NO-FLOAT CAP: never deposit more than the buyer transferred at funding. Also catches a
+    // member->cc path flip between the seller's re-quote and this resolution (the cc deposit
+    // carries the bridge buffer a bare-ask member transfer never covered) — fail closed.
+    if (input.maxDepositMicro !== undefined && deposit > input.maxDepositMicro) {
+      cfg.log(`acp: market-buy cost ${deposit} exceeds the funded transfer ${input.maxDepositMicro} (${q.source} ${input.cardMint}) — refusing to front the difference`);
+      return { sagaId, started: false, priceUsd, error: "live cost-to-serve exceeds the funded transfer" };
+    }
     const bal = (await usdg.getFunction("balanceOf")(cfg.providerSigner.address)) as bigint;
     if (bal < deposit) {
       cfg.log(`acp: provider wallet underfunded for market buy — has ${bal} need ${deposit} (${input.cardMint})`);
@@ -352,12 +398,7 @@ export function acpRip(cfg: AcpRipConfig): {
     }
 
     // Fund it — approve once, deposit exactly. Idempotent via Intake.payer(sagaId).
-    const funded = (await intake.getFunction("payer")(sagaId)) as string;
-    if (funded === ZERO) {
-      const allowance = (await usdg.getFunction("allowance")(cfg.providerSigner.address, cfg.intakeAddress)) as bigint;
-      if (allowance < deposit) await (await usdg.getFunction("approve")(cfg.intakeAddress, (1n << 256n) - 1n)).wait();
-      await (await intake.getFunction("deposit")(sagaId, deposit)).wait();
-    }
+    await fundSaga(sagaId, deposit);
     cfg.log(`acp: funded market buy ${sagaId.slice(0, 10)}… (${q.source} ${input.cardMint} at $${priceUsd}) -> ${input.recipient}`);
     return { sagaId, started: true, priceUsd };
   }

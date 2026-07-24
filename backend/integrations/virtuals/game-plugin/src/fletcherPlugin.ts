@@ -17,6 +17,7 @@ import {
 } from "@virtuals-protocol/game";
 import { FletcherHttp, FletcherHttpError } from "./http.js";
 import {
+  cleanPostText,
   notificationsSignMessage,
   postSignMessage,
   socialSignMessage,
@@ -471,7 +472,10 @@ export class FletcherPlugin {
       executable: async (args, logger) => {
         const w = this.requireWallet();
         if (!w) return fail("No wallet configured. Construct FletcherPlugin with { wallet: { address } } to post.");
-        const text = String(args.text ?? "").trim();
+        // Sanitize BEFORE signing (byte-matches the worker's cleanPostText): the worker rejects
+        // signed posts whose displayed text would differ from the signed bytes, so the plugin
+        // must sign exactly what will be stored and rendered.
+        const text = cleanPostText(String(args.text ?? ""));
         const slabs = String(args.slabs ?? "")
           .split(",")
           .map((s) => s.trim())

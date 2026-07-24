@@ -442,18 +442,26 @@ async function main(): Promise<void> {
   // want a separate, budget-isolated wallet whose balance is a hard spend cap. Gated by ACP_ENABLED=1.
   const acp = (() => {
     if (process.env.ACP_ENABLED !== "1") return undefined;
-    const dedicated = !!process.env.ACP_PROVIDER_KEY;
     const providerSigner = new Wallet(process.env.ACP_PROVIDER_KEY || env("ROBINHOOD_PRIVATE_KEY"), provider);
+    // NONCE SAFETY: sends must go through a SelfHealingNonceManager, and when the provider
+    // wallet IS the treasury EOA it must be the treasury's OWN manager instance — a second
+    // independent signer over the same account races the treasury's sagas (mirror mints,
+    // payouts, sweeps) for nonces; the managed side heals, the plain-Wallet side throws, and
+    // the failed Intake.deposit strands a funded buyer's rip. A dedicated ACP wallet gets its
+    // own healing manager (50 concurrent jobs would otherwise self-collide on one pending nonce).
+    const dedicated = providerSigner.address.toLowerCase() !== wallet.address.toLowerCase();
+    const acpSendSigner = dedicated ? new SelfHealingNonceManager(providerSigner) : signer;
     const e = acpRip({
       worker,
       providerSigner,
+      sendSigner: acpSendSigner,
       intakeAddress: env("INTAKE_ADDR"),
       usdcAddress: env("USDC"),
       vaultRecipient: env("VAULT_ADDRESS"),
       ccGachaUrl: process.env.CC_GACHA || "https://gacha.collectorcrypt.com",
       log,
     });
-    log(`ACP: rip fulfillment armed (provider wallet ${providerSigner.address}${dedicated ? "" : " — treasury float"})`);
+    log(`ACP: rip fulfillment armed (provider wallet ${providerSigner.address}${dedicated ? " — dedicated, nonce-managed" : " — treasury float, shared nonce manager"})`);
     return e;
   })();
 

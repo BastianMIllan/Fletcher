@@ -184,22 +184,33 @@ function transferAmountUsd(priceUsd: number): number {
   return Number(costToServeMicro(priceUsd)) / 1_000_000;
 }
 
+// Fund-transfer micro by FULFILLMENT PATH: a MEMBER buy settles on Robinhood with deposit ==
+// the bare ask (nothing bridges — acp-rip.ts deposits askBase exactly), so the buyer transfers
+// exactly the ask; only a CC buy bridges and carries the $0.25 + 0.1% buffer. Charging the
+// buffer on member buys stranded $0.25-$0.55 of every member-path buyer's money in the
+// provider wallet ("none of the buyer's money strands" was false there).
+function transferMicroFor(source: "member" | "cc", priceUsd: number): bigint {
+  return source === "member" ? BigInt(Math.round(priceUsd * 1_000_000)) : costToServeMicro(priceUsd);
+}
+
 // Total quoted budget: cost-to-serve grossed up for the 5% on-chain platform fee, whole-dollar
 // round-up as margin — the same formula generate-offerings.ts uses for fixed offerings.
 function totalPriceUsd(priceUsd: number): number {
   return Math.ceil((priceUsd * 1.001 + 0.25) / 0.95);
 }
 
-type MarketQuoteResult = { ok: true; priceUsd: number } | { ok: false; reason: "unavailable" | "error"; error?: string };
+type MarketQuoteResult = { ok: true; priceUsd: number; source: "member" | "cc" } | { ok: false; reason: "unavailable" | "error"; error?: string };
 
-// POST /acp/market-quote — the worker owns the live member-marketplace price.
+// POST /acp/market-quote — the worker owns the live member-marketplace price. `source` decides
+// the transfer amount (member = bare ask, cc = ask + bridge buffer); an unknown source degrades
+// to "cc" — over-collecting a buffer is recoverable, silently fronting one is not.
 async function marketQuote(cardMint: string): Promise<MarketQuoteResult> {
   const q = await workerPost("/acp/market-quote", { cardMint });
   if (!q.httpOk) return { ok: false, reason: "error", error: String(q.error ?? "market-quote unreachable") };
   if (q.available !== true) return { ok: false, reason: "unavailable" };
   const priceUsd = typeof q.priceUsd === "number" && Number.isFinite(q.priceUsd) && q.priceUsd > 0 ? q.priceUsd : NaN;
   if (!(priceUsd > 0)) return { ok: false, reason: "error", error: "market-quote returned no usable price" };
-  return { ok: true, priceUsd };
+  return { ok: true, priceUsd, source: q.source === "member" ? "member" : "cc" };
 }
 
 // SLA-aware poll ceiling: honor the offering's slaMinutes, clamped to sane bounds.
@@ -255,8 +266,8 @@ async function fulfillMarketJob(session: JobSession, offering: AcpAgentOffering 
     await session.reject("card no longer available at fulfillment");
     return;
   }
-  if (costToServeMicro(q.priceUsd) > transferredMicro) {
-    console.error(`[fletcher-acp] ALERT job ${jobId}: live price for ${cardMint} moved to $${q.priceUsd} — cost-to-serve exceeds the transferred ${transferredMicro} micro-USDG; NOT buying; buyer ${recipient} must be manually refunded the transferred card cost`);
+  if (transferMicroFor(q.source, q.priceUsd) > transferredMicro) {
+    console.error(`[fletcher-acp] ALERT job ${jobId}: live price for ${cardMint} moved to $${q.priceUsd} (${q.source}) — cost-to-serve exceeds the transferred ${transferredMicro} micro-USDG; NOT buying; buyer ${recipient} must be manually refunded the transferred card cost`);
     await session.sendMessage(`The live price moved to $${q.priceUsd}, above what was funded, so the purchase was not made. The escrowed remainder refunds automatically; the transferred card cost will be returned to your wallet by support.`);
     await session.reject("live price moved above the funded amount");
     return;
@@ -266,12 +277,15 @@ async function fulfillMarketJob(session: JobSession, offering: AcpAgentOffering 
   // re-quote and that resolution the price can rise while staying under the buyer's max —
   // and the worker would then deposit MORE than the buyer transferred, silently fronting the
   // difference from the provider wallet. Cap the buy at the highest price the transferred
-  // amount actually covers: invert costToServeMicro (m + 250000 + m/1000 <= T), floored, and
-  // never below the just-verified live price (so a stable price can't false-reject on the
-  // inversion's integer loss). Always <= the buyer's own max.
+  // amount actually covers: on the CC path invert costToServeMicro (m + 250000 + m/1000 <= T),
+  // floored; on the member path the deposit is the bare ask, so the cap is the transferred
+  // amount itself. Never below the just-verified live price (so a stable price can't
+  // false-reject on the inversion's integer loss); always <= the buyer's own max. The worker
+  // ALSO enforces maxDepositMicro (belt-and-braces, and it catches a member->cc path flip).
   const affordableUsd = Number(((transferredMicro - 250_000n) * 1000n) / 1001n) / 1_000_000;
-  const buyMaxUsd = Math.min(maxPriceUsd, Math.max(q.priceUsd, affordableUsd));
-  const start = await workerPost("/acp/market-buy", { jobId, recipient, cardMint, maxPriceUsd: buyMaxUsd, refundTo: recipient });
+  const memberAffordableUsd = Number(transferredMicro) / 1_000_000;
+  const buyMaxUsd = Math.min(maxPriceUsd, Math.max(q.priceUsd, q.source === "member" ? memberAffordableUsd : affordableUsd));
+  const start = await workerPost("/acp/market-buy", { jobId, recipient, cardMint, maxPriceUsd: buyMaxUsd, refundTo: recipient, maxDepositMicro: transferredMicro.toString() });
   if (!start.started) {
     console.error(`[fletcher-acp] ALERT job ${jobId}: funded (fund-transfer) but market-buy failed to start (${String(start.error ?? "unknown")}) — buyer ${recipient} must be manually refunded the transferred card cost`);
     await session.sendMessage(`Could not start the purchase: ${String(start.error ?? "unknown")}. The escrowed remainder refunds automatically; the transferred card cost will be returned to your wallet by support.`);
@@ -363,16 +377,36 @@ async function main(): Promise<void> {
   // so the transfer request equals what the worker deposits to the saga — the buyer's
   // transferred money funds the rip exactly, none stranded.
 
+  // Strip the display-only price suffix from a current-format offering name:
+  // "Rip: Elite Pokémon Pack ($50)" -> "Rip: Elite Pokémon Pack".
+  const RIP_NAME_PREFIX = "Rip: ";
+  const stripPriceSuffix = (n: string): string => n.replace(/ \(\$[0-9.]+\)$/, "");
+
+  // Offering-name -> machine resolution, in order:
+  //   1. exact catalog-map hit (name and current live price both match);
+  //   2. PRICE-SUFFIX-TOLERANT match for current-format names: the "$<price>" inside a
+  //      registered name is DISPLAY ONLY. CC reprices machines continuously, so a job funded
+  //      against yesterday's "($50)" must still resolve to its machine — whose LIVE price then
+  //      drives the money, kept safe by the quote-time coverage guard and the worker's
+  //      maxDepositMicro cap. Ambiguity (two machines sharing a base name) resolves to
+  //      undefined -> the guarded unmapped-offering reject, never a guess;
+  //   3. the ACP_MACHINE legacy bridge — ONLY for the original pre-"Rip: " offering. It is
+  //      hard-gated away from current-format names: an unmapped "Rip: …" name must NEVER
+  //      silently reroute to the legacy machine (in simulation that ripped a $50 machine for a
+  //      $2,600 job and marked it delivered). ACP_LEGACY_OFFERING (optional) pins the exact
+  //      legacy offering name; unset, any non-"Rip: " name qualifies (the migration default).
   function machineForOffering(name: string | undefined): Machine | undefined {
     if (!name) return undefined;
     const mapped = machinesByOffering.get(name);
     if (mapped) return mapped;
-    // LEGACY BRIDGE: the original single offering was registered BEFORE the "Rip: <name> ($<price>)"
-    // name format existed, so it never matches the catalog map. While it remains the only approved
-    // offering, ACP_MACHINE (still set on Render) routes it to its original machine — live agent
-    // jobs keep working through the migration. Retire the env once the new offerings are approved.
+    if (name.startsWith(RIP_NAME_PREFIX)) {
+      const base = stripPriceSuffix(name);
+      const hits = [...machinesByOffering.entries()].filter(([k]) => stripPriceSuffix(k) === base).map(([, m]) => m);
+      return hits.length === 1 ? hits[0] : undefined;
+    }
     const legacy = process.env.ACP_MACHINE;
-    if (legacy) {
+    const legacyName = process.env.ACP_LEGACY_OFFERING;
+    if (legacy && (!legacyName || name === legacyName)) {
       for (const m of machinesByOffering.values()) if (m.slug === legacy) return m;
     }
     return undefined;
@@ -409,6 +443,133 @@ async function main(): Promise<void> {
     void refreshOfferings();
   }, REFRESH_MS);
   refreshTimer.unref?.();
+
+  // One funded-fulfillment drive per job per process. Absorbs the SDK's hydrate+live
+  // double-fire of job.funded (dispatch dedup is reference-equality only) and lets the
+  // rehydration-recovery branch below re-enter safely. In-memory on purpose: across restarts
+  // the WORKER is the durable idempotency (saga found + Intake.payer(sagaId) on-chain).
+  const fulfillmentStarted = new Set<string>();
+
+  // FUNDED -> fulfill via the worker, poll to terminal, then submit or reject. Shared by the
+  // job.funded system event and the rehydration-recovery path.
+  async function handleFunded(session: JobSession): Promise<void> {
+    const jobId = String(session.jobId);
+    if (fulfillmentStarted.has(jobId)) return;
+    fulfillmentStarted.add(jobId);
+    const recipient = session.job?.clientAddress; // the BUYER — the graded-card mirror mints to them
+    const name = session.job?.description;
+    const offering = name ? offeringsByName.get(name) : undefined;
+    // PHASE 2 — dynamic marketplace jobs route to the market-buy flow. Checked on the raw
+    // name (not the registry snapshot) and BEFORE machineForOffering, whose ACP_MACHINE
+    // legacy fallback would otherwise rip a gacha machine for a marketplace job.
+    if (name === DYNAMIC_OFFERING_NAME) {
+      await fulfillMarketJob(session, offering);
+      return;
+    }
+    const machine = machineForOffering(name);
+    if (!recipient) {
+      await session.reject("no buyer address on the job");
+      return;
+    }
+    if (!machine) {
+      // requiredFunds jobs already transferred the pack cost to the provider wallet at
+      // funding — a reject here returns only the escrowed remainder, so the transferred
+      // portion must go back manually. Log LOUDLY for the operator.
+      if (offering?.requiredFunds) {
+        console.error(`[fletcher-acp] ALERT job ${jobId}: funded (fund-transfer) but machine mapping lost — buyer ${recipient} must be manually refunded the transferred pack cost`);
+        await session.sendMessage("The machine behind this offering became unavailable. The escrowed remainder refunds automatically; the transferred pack cost will be returned to your wallet by support.");
+      } else {
+        await session.sendMessage("The machine behind this offering is no longer available. The escrow will refund you.");
+      }
+      await session.reject("offering lost its machine mapping before fulfillment");
+      return;
+    }
+    const turbo = effectiveTurbo(requirementFor(session), machine);
+
+    // NO-FLOAT: recover the EXACT transferred micro-USDG from the job's fund-request intent
+    // (restart-safe — never trust in-memory state across quote -> funded) and pass it as the
+    // worker's deposit cap. The seller's catalog price and the worker's live CC read are
+    // different epochs; if CC's price rose in between, the worker now REFUSES to deposit
+    // (started:false -> the loud manual-refund path below) instead of silently fronting the
+    // difference from the provider wallet.
+    let transferredMicro: bigint | undefined;
+    if (offering?.requiredFunds) {
+      const job = (await session.fetchJob().catch(() => null)) ?? session.job;
+      const raw = job?.getFundRequestIntent()?.rawAmount ?? null;
+      if (raw === null || raw <= 0n) {
+        console.error(`[fletcher-acp] ALERT job ${jobId}: funded (fund-transfer) but the transferred amount is unverifiable — NOT ripping; buyer ${recipient} must be manually refunded the transferred pack cost`);
+        await session.sendMessage("Could not verify the transferred amount for this job, so the rip was not started. The escrowed remainder refunds automatically; the transferred pack cost will be returned to your wallet by support.");
+        await session.reject("transferred amount unverifiable");
+        return;
+      }
+      transferredMicro = raw;
+    }
+
+    // NO-FLOAT: for fund-transfer jobs the rip's refund path routes to the BUYER's wallet
+    // (their transferred money returns to them on any failure), not the provider wallet.
+    const start = await workerPost("/acp/fulfill", {
+      jobId,
+      recipient,
+      machineSlug: machine.slug,
+      turbo,
+      ...(offering?.requiredFunds ? { refundTo: recipient, maxDepositMicro: String(transferredMicro) } : {}),
+    });
+    if (!start.started) {
+      if (offering?.requiredFunds) {
+        console.error(`[fletcher-acp] ALERT job ${jobId}: funded (fund-transfer) but fulfill failed to start (${String(start.error ?? "unknown")}) — buyer ${recipient} must be manually refunded the transferred pack cost`);
+        await session.sendMessage(`Could not start the rip: ${String(start.error ?? "unknown")}. The escrowed remainder refunds automatically; the transferred pack cost will be returned to your wallet by support.`);
+      } else {
+        await session.sendMessage(`Could not start the rip: ${String(start.error ?? "unknown")}`);
+      }
+      await session.reject("fulfillment failed to start");
+      return;
+    }
+    const pollMax = pollCeiling(offering);
+    console.log(`[fletcher-acp] job ${jobId}: rip started -> ${recipient} (machine ${machine.slug}, turbo ${turbo}, poll ceiling ${pollMax} x ${POLL_MS}ms), polling…`);
+
+    for (let i = 0; i < pollMax; i++) {
+      await new Promise((r) => setTimeout(r, POLL_MS));
+      const st = await workerPost("/acp/status", { jobId });
+      if (!st.terminal) continue;
+      const mirror = st.mirror as { txHash?: string; tokenId?: string } | undefined;
+      if (st.ok && mirror?.txHash) {
+        await session.submit(
+          JSON.stringify({
+            type: "graded-card",
+            chainId: CHAIN.id,
+            mintTx: mirror.txHash,
+            tokenId: mirror.tokenId,
+            card: st.card,
+            explorer: `https://robinhoodchain.blockscout.com/tx/${mirror.txHash}`,
+          })
+        );
+        console.log(`[fletcher-acp] job ${jobId}: delivered card (mint ${mirror.txHash})`);
+      } else if (st.ok) {
+        // ok:true without a mirror mint = the turbo auto-sold path (acp-rip.ts returns ok:true
+        // ONLY for card-delivered or cash-out). The buyer already received the USDG payout, so
+        // this MUST submit — rejecting here would refund the escrow on top of the cash payout
+        // (double payment). autoSoldUsd can be absent on odd CC responses; submit regardless.
+        const usd = typeof st.autoSoldUsd === "number" ? st.autoSoldUsd : null;
+        await session.submit(JSON.stringify({ type: "cash-buyback", usd, note: "pulled a Common; paid out as USDG to the buyer" }));
+        console.log(`[fletcher-acp] job ${jobId}: auto-sold Common ($${String(usd ?? "?")})`);
+      } else {
+        await session.sendMessage(`The rip did not produce a card (${String(st.state)}). The escrow will refund you.`);
+        await session.reject(String(st.error ?? "rip failed"));
+        console.log(`[fletcher-acp] job ${jobId}: rejected (${String(st.state)})`);
+      }
+      return;
+    }
+    // SLA exhausted with the rip still non-terminal. On a fund-transfer job the buyer's pack
+    // cost already moved to the seller wallet, and the saga may STILL complete (big machines
+    // queue behind CC — a late card lands AFTER this reject, alongside the escrow refund) or
+    // refund on its own. Either way this must be as loud as every other funded abort — the
+    // silent `reject("rip timed out")` here was the last quiet money edge on this path.
+    console.error(
+      `[fletcher-acp] ALERT job ${jobId}: ${offering?.requiredFunds ? "funded (fund-transfer) — transferred pack cost may be stranded or the card may land late; " : ""}rip did not reach terminal within the SLA (machine ${machine.slug}) — reconcile buyer ${recipient} manually against /acp/status`
+    );
+    await session.sendMessage("The rip did not complete within the SLA, so the job was closed. If the card arrives late or the rip fails, support will reconcile the transferred funds to your wallet.");
+    await session.reject("rip timed out");
+  }
 
   seller.on("entry", async (session: JobSession, entry: JobRoomEntry) => {
     try {
@@ -461,14 +622,16 @@ async function main(): Promise<void> {
             return;
           }
           const total = totalPriceUsd(q.priceUsd);
-          const transferUsd = transferAmountUsd(q.priceUsd);
+          // Transfer by path: member = bare ask (deposit == ask, nothing bridges), cc = ask +
+          // bridge buffer — exactly what the worker will deposit, so nothing strands.
+          const transferUsd = Number(transferMicroFor(q.source, q.priceUsd)) / 1_000_000;
           await session.setBudgetWithFundRequest(
             AssetToken.usdc(total, session.chainId),
             AssetToken.usdc(transferUsd, session.chainId),
             sellerAddressRaw as `0x${string}`
           );
           console.log(
-            `[fletcher-acp] job ${session.jobId}: quoted $${total} for "${offering.name}" (card ${cardMint} live $${q.priceUsd}; $${transferUsd} transfers at funding — no-float)`
+            `[fletcher-acp] job ${session.jobId}: quoted $${total} for "${offering.name}" (card ${cardMint} live $${q.priceUsd} via ${q.source}; $${transferUsd} transfers at funding — no-float)`
           );
           return;
         }
@@ -481,6 +644,17 @@ async function main(): Promise<void> {
         if (machine.priceUsd > MAX_JOB_USD) {
           await session.sendMessage(`This tier is not yet enabled for agents (pack price $${machine.priceUsd} exceeds the current agent cap of $${MAX_JOB_USD}).`);
           await session.reject("price above agent cap");
+          return;
+        }
+        // PRICE-STALENESS COVERAGE GUARD: the registered priceValue must still cover the LIVE
+        // cost-to-serve plus the 5% on-chain platform fee — priceValue * 0.95 >= cost, the same
+        // invariant generate-offerings.ts priced at registration. A CC reprice past the
+        // whole-dollar margin would otherwise make every job on this offering fee-negative (and
+        // on fund-transfer jobs quote a transfer the escrow remainder cannot cover).
+        const budgetMicro = BigInt(Math.round(offering.priceValue * 1_000_000));
+        if ((budgetMicro * 95n) / 100n < costToServeMicro(machine.priceUsd)) {
+          await session.sendMessage(`This offering's registered price is stale against the live pack price ($${machine.priceUsd}). It will be re-registered shortly — please try again later.`);
+          await session.reject("registered price stale vs live pack cost");
           return;
         }
         // Phase 1: fixed-price offerings — quote the registered price.
@@ -513,92 +687,19 @@ async function main(): Promise<void> {
 
       // 2) FUNDED -> fulfill the rip via the worker, poll to terminal, then submit or reject.
       if (entry.kind === "system" && entry.event.type === "job.funded") {
-        const jobId = String(session.jobId);
-        const recipient = session.job?.clientAddress; // the BUYER — the graded-card mirror mints to them
-        const name = session.job?.description;
-        const offering = name ? offeringsByName.get(name) : undefined;
-        // PHASE 2 — dynamic marketplace jobs route to the market-buy flow. Checked on the raw
-        // name (not the registry snapshot) and BEFORE machineForOffering, whose ACP_MACHINE
-        // legacy fallback would otherwise rip a gacha machine for a marketplace job.
-        if (name === DYNAMIC_OFFERING_NAME) {
-          await fulfillMarketJob(session, offering);
-          return;
-        }
-        const machine = machineForOffering(name);
-        if (!recipient) {
-          await session.reject("no buyer address on the job");
-          return;
-        }
-        if (!machine) {
-          // requiredFunds jobs already transferred the pack cost to the provider wallet at
-          // funding — a reject here returns only the escrowed remainder, so the transferred
-          // portion must go back manually. Log LOUDLY for the operator.
-          if (offering?.requiredFunds) {
-            console.error(`[fletcher-acp] ALERT job ${jobId}: funded (fund-transfer) but machine mapping lost — buyer ${recipient} must be manually refunded the transferred pack cost`);
-            await session.sendMessage("The machine behind this offering became unavailable. The escrowed remainder refunds automatically; the transferred pack cost will be returned to your wallet by support.");
-          } else {
-            await session.sendMessage("The machine behind this offering is no longer available. The escrow will refund you.");
-          }
-          await session.reject("offering lost its machine mapping before fulfillment");
-          return;
-        }
-        const turbo = effectiveTurbo(requirementFor(session), machine);
+        await handleFunded(session);
+        return;
+      }
 
-        // NO-FLOAT: for fund-transfer jobs the rip's refund path routes to the BUYER's wallet
-        // (their transferred money returns to them on any failure), not the provider wallet.
-        const start = await workerPost("/acp/fulfill", {
-          jobId,
-          recipient,
-          machineSlug: machine.slug,
-          turbo,
-          ...(offering?.requiredFunds ? { refundTo: recipient } : {}),
-        });
-        if (!start.started) {
-          if (offering?.requiredFunds) {
-            console.error(`[fletcher-acp] ALERT job ${jobId}: funded (fund-transfer) but fulfill failed to start (${String(start.error ?? "unknown")}) — buyer ${recipient} must be manually refunded the transferred pack cost`);
-            await session.sendMessage(`Could not start the rip: ${String(start.error ?? "unknown")}. The escrowed remainder refunds automatically; the transferred pack cost will be returned to your wallet by support.`);
-          } else {
-            await session.sendMessage(`Could not start the rip: ${String(start.error ?? "unknown")}`);
-          }
-          await session.reject("fulfillment failed to start");
-          return;
-        }
-        const pollMax = pollCeiling(offering);
-        console.log(`[fletcher-acp] job ${jobId}: rip started -> ${recipient} (machine ${machine.slug}, turbo ${turbo}, poll ceiling ${pollMax} x ${POLL_MS}ms), polling…`);
-
-        for (let i = 0; i < pollMax; i++) {
-          await new Promise((r) => setTimeout(r, POLL_MS));
-          const st = await workerPost("/acp/status", { jobId });
-          if (!st.terminal) continue;
-          const mirror = st.mirror as { txHash?: string; tokenId?: string } | undefined;
-          if (st.ok && mirror?.txHash) {
-            await session.submit(
-              JSON.stringify({
-                type: "graded-card",
-                chainId: CHAIN.id,
-                mintTx: mirror.txHash,
-                tokenId: mirror.tokenId,
-                card: st.card,
-                explorer: `https://robinhoodchain.blockscout.com/tx/${mirror.txHash}`,
-              })
-            );
-            console.log(`[fletcher-acp] job ${jobId}: delivered card (mint ${mirror.txHash})`);
-          } else if (st.ok) {
-            // ok:true without a mirror mint = the turbo auto-sold path (acp-rip.ts returns ok:true
-            // ONLY for card-delivered or cash-out). The buyer already received the USDG payout, so
-            // this MUST submit — rejecting here would refund the escrow on top of the cash payout
-            // (double payment). autoSoldUsd can be absent on odd CC responses; submit regardless.
-            const usd = typeof st.autoSoldUsd === "number" ? st.autoSoldUsd : null;
-            await session.submit(JSON.stringify({ type: "cash-buyback", usd, note: "pulled a Common; paid out as USDG to the buyer" }));
-            console.log(`[fletcher-acp] job ${jobId}: auto-sold Common ($${String(usd ?? "?")})`);
-          } else {
-            await session.sendMessage(`The rip did not produce a card (${String(st.state)}). The escrow will refund you.`);
-            await session.reject(String(st.error ?? "rip failed"));
-            console.log(`[fletcher-acp] job ${jobId}: rejected (${String(st.state)})`);
-          }
-          return;
-        }
-        await session.reject("rip timed out");
+      // 2b) REHYDRATION RECOVERY. On restart the SDK fires ONLY the LAST entry of each active
+      // job — a funded job whose trailing entry is a buyer chat message would otherwise never
+      // re-enter fulfillment: the transferred money moved, no rip runs, and nothing alerts
+      // until the job expires. Any message on a still-funded session re-drives the funded
+      // handler; the fulfillmentStarted latch + the worker's found+payer idempotency make the
+      // re-entry safe (a live in-flight job is latched, a truly abandoned one resumes).
+      if (entry.kind === "message" && session.status === "funded") {
+        await handleFunded(session);
+        return;
       }
 
       // Terminal states — keep listening for more jobs (do NOT stop the seller).

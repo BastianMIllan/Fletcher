@@ -77,13 +77,29 @@ export type StakeRaffleProvider = {
  *  running acp-node-v2) calls these to turn a funded ACP job into a real pack rip. Token-gated by
  *  ACP_FULFILL_TOKEN — served at POST /acp/fulfill (arm+fund) and POST /acp/status (poll to terminal). */
 export type AcpProvider = {
-  startFulfill: (input: { jobId: string; recipient: `0x${string}`; machineSlug: string; turbo?: boolean; refundTo?: `0x${string}` }) => Promise<{ sagaId: string; started: boolean; error?: string }>;
+  startFulfill: (input: { jobId: string; recipient: `0x${string}`; machineSlug: string; turbo?: boolean; refundTo?: `0x${string}`; maxDepositMicro?: bigint }) => Promise<{ sagaId: string; started: boolean; error?: string }>;
   statusFulfill: (jobId: string) => Promise<{ ok: boolean; terminal: boolean; state: string; sagaId: string; card?: unknown; mirror?: unknown; autoSoldUsd?: number; error?: string }>;
   /** MARKET BUY (dynamic offering "buy a listed graded card") — POST /acp/market-quote reads the
    *  LIVE ask; POST /acp/market-buy funds + fulfills at it. Optional so an older provider build
    *  still satisfies the type. Member-path buys report through statusFulfill like everything else. */
   quoteMarketBuy?: (cardMint: string) => Promise<{ available: boolean; priceUsd?: number; source?: "member" | "cc"; name?: string; image?: string; error?: string }>;
-  startMarketBuy?: (input: { jobId: string; recipient: `0x${string}`; cardMint: string; maxPriceUsd: number; refundTo?: `0x${string}` }) => Promise<{ sagaId: string; started: boolean; priceUsd?: number; error?: string }>;
+  startMarketBuy?: (input: { jobId: string; recipient: `0x${string}`; cardMint: string; maxPriceUsd: number; refundTo?: `0x${string}`; maxDepositMicro?: bigint }) => Promise<{ sagaId: string; started: boolean; priceUsd?: number; error?: string }>;
+};
+
+// ---- ACP route input hygiene (the seller service is trusted, but the token wall is not a
+// substitute for typed inputs: malformed values here become saga ids, burn-address refunds,
+// or forced-turbo rips deep in the money path) ----
+/** jobId must be a non-empty string (arrays/objects would collapse to one shared sagaId via
+ *  keccak256(`acp:${jobId}`) template coercion — two buyers, one saga, one card). */
+const validAcpJobId = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 256;
+/** 0x address that is NOT the zero address (a zero refundTo burns a buyer's refund; a zero
+ *  recipient wastes a bridge round-trip before the mirror mint reverts). */
+const validAcpAddress = (v: unknown): v is string => typeof v === "string" && /^0x[0-9a-fA-F]{40}$/.test(v) && !/^0x0{40}$/.test(v);
+/** Optional fund-transfer cap: integer micro-USDG as a decimal string (JSON has no bigint). */
+const parseMaxDepositMicro = (v: unknown): bigint | null | undefined => {
+  if (v === undefined) return undefined; // absent — float/legacy job, no cap
+  if (typeof v !== "string" || !/^[0-9]{1,15}$/.test(v)) return null; // malformed — reject
+  return BigInt(v);
 };
 
 const startedAt = Date.now();
@@ -492,8 +508,17 @@ export async function route(
     if (bp.sig !== undefined || bp.ts !== undefined) {
       // Template: "FLETCHER: post <keccak256-hex-of-content> ts <ts>" — content is the exact
       // `text` string sent in the body ("" when absent), hashed as UTF-8 (ethers id()).
+      //
+      // VERIFIED POSTS MUST SIGN THE DISPLAYED BYTES: the stored/rendered text is
+      // cleanPostText(text), so a signed text that sanitization would ALTER is rejected —
+      // otherwise the verified badge attests to bytes nobody can see or re-verify from the
+      // feed. Callers pre-sanitize (collapse spaces, strip control chars, <=280) and sign that.
+      const rawText = typeof bp.text === "string" ? bp.text : "";
+      if (cleanPostText(rawText) !== rawText) {
+        return { status: 400, body: { error: "signed posts must send pre-sanitized text (single spaces, no control characters, max 280 chars) — sign exactly the text that will be displayed" } };
+      }
       const { id } = await import("ethers");
-      const contentHash = id(typeof bp.text === "string" ? bp.text : "");
+      const contentHash = id(rawText);
       const authPost = await verifySig(w, postSigMessage(contentHash, bp.ts), bp.ts, bp.sig);
       if (authPost) return { status: 401, body: { error: authPost } };
       postSigned = true;
@@ -846,20 +871,31 @@ export async function route(
   if (method === "POST" && path === "/acp/fulfill") {
     // ACP seller service -> arm + fund a rip for a FUNDED ACP job. Token-gated (ACP_FULFILL_TOKEN).
     // Idempotent (sagaId is derived from jobId); returns fast, then poll /acp/status.
-    const b = (body ?? {}) as { token?: string; jobId?: string; recipient?: string; machineSlug?: string; turbo?: boolean; refundTo?: string };
+    const b = (body ?? {}) as { token?: string; jobId?: unknown; recipient?: unknown; machineSlug?: unknown; turbo?: unknown; refundTo?: unknown; maxDepositMicro?: unknown };
     const expected = process.env.ACP_FULFILL_TOKEN;
     if (!expected || b.token !== expected) return { status: 401, body: { error: "unauthorized" } };
     if (!acp) return { status: 400, body: { error: "acp not configured" } };
-    if (!b.jobId || !/^0x[0-9a-fA-F]{40}$/.test(String(b.recipient)) || !b.machineSlug) {
-      return { status: 400, body: { error: "need jobId, recipient (0x address), machineSlug" } };
+    if (!validAcpJobId(b.jobId) || !validAcpAddress(b.recipient)) {
+      return { status: 400, body: { error: "need jobId (string, <=256 chars), recipient (non-zero 0x address), machineSlug" } };
+    }
+    // Same slug shape /machine-stock/ enforces — CC machine codes only, never free text.
+    if (typeof b.machineSlug !== "string" || !/^[a-z0-9_]{1,40}$/i.test(b.machineSlug)) {
+      return { status: 400, body: { error: "machineSlug must match ^[a-z0-9_]{1,40}$" } };
+    }
+    // turbo must be a REAL boolean or absent: any truthy non-boolean (the string "false") would
+    // survive `turbo ?? defaultTurbo` in cc.live.ts and force a turbo cash-out the buyer never chose.
+    if (b.turbo !== undefined && typeof b.turbo !== "boolean") {
+      return { status: 400, body: { error: "turbo must be a boolean when provided" } };
     }
     // Optional NO-FLOAT refund routing: when the buyer's money funded the rip (fund-transfer
     // offering), refunds go to the buyer's wallet instead of the provider wallet.
-    if (b.refundTo !== undefined && !/^0x[0-9a-fA-F]{40}$/.test(String(b.refundTo))) {
-      return { status: 400, body: { error: "refundTo must be a 0x address when provided" } };
+    if (b.refundTo !== undefined && !validAcpAddress(b.refundTo)) {
+      return { status: 400, body: { error: "refundTo must be a non-zero 0x address when provided" } };
     }
+    const maxDepositMicro = parseMaxDepositMicro(b.maxDepositMicro);
+    if (maxDepositMicro === null) return { status: 400, body: { error: "maxDepositMicro must be a decimal micro-USDG string when provided" } };
     try {
-      const r = await acp.startFulfill({ jobId: b.jobId, recipient: b.recipient as `0x${string}`, machineSlug: b.machineSlug, turbo: b.turbo, refundTo: b.refundTo as `0x${string}` | undefined });
+      const r = await acp.startFulfill({ jobId: b.jobId, recipient: b.recipient as `0x${string}`, machineSlug: b.machineSlug, turbo: b.turbo, refundTo: b.refundTo as `0x${string}` | undefined, maxDepositMicro });
       return { status: r.started ? 200 : 400, body: r as unknown as Record<string, unknown> };
     } catch (e) {
       return { status: 500, body: { error: String((e as { message?: string })?.message ?? e).slice(0, 200) } };
@@ -867,11 +903,11 @@ export async function route(
   }
   if (method === "POST" && path === "/acp/status") {
     // ACP seller service -> poll a rip to terminal, then submit (ok) or reject the ACP job. Token-gated.
-    const b = (body ?? {}) as { token?: string; jobId?: string };
+    const b = (body ?? {}) as { token?: string; jobId?: unknown };
     const expected = process.env.ACP_FULFILL_TOKEN;
     if (!expected || b.token !== expected) return { status: 401, body: { error: "unauthorized" } };
     if (!acp) return { status: 400, body: { error: "acp not configured" } };
-    if (!b.jobId) return { status: 400, body: { error: "need jobId" } };
+    if (!validAcpJobId(b.jobId)) return { status: 400, body: { error: "need jobId (string, <=256 chars)" } };
     try {
       const r = await acp.statusFulfill(b.jobId);
       return { status: 200, body: r as unknown as Record<string, unknown> };
@@ -899,19 +935,25 @@ export async function route(
     // ACP seller service -> arm + fund a MARKET BUY for a FUNDED ACP job. Token-gated, idempotent
     // (sagaId derived from jobId); rejects when the live ask exceeds the buyer's maxPriceUsd.
     // Poll the SAME /acp/status to terminal (member-path buys report through it too).
-    const b = (body ?? {}) as { token?: string; jobId?: string; recipient?: string; cardMint?: string; maxPriceUsd?: number; refundTo?: string };
+    const b = (body ?? {}) as { token?: string; jobId?: unknown; recipient?: unknown; cardMint?: string; maxPriceUsd?: number; refundTo?: unknown; maxDepositMicro?: unknown };
     const expected = process.env.ACP_FULFILL_TOKEN;
     if (!expected || b.token !== expected) return { status: 401, body: { error: "unauthorized" } };
     if (!acp?.startMarketBuy) return { status: 400, body: { error: "acp market buys not configured" } };
-    if (!b.jobId || !/^0x[0-9a-fA-F]{40}$/.test(String(b.recipient)) || !b.cardMint || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(b.cardMint))) {
-      return { status: 400, body: { error: "need jobId, recipient (0x address), cardMint (Solana base58 address)" } };
+    if (!validAcpJobId(b.jobId) || !validAcpAddress(b.recipient) || !b.cardMint || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(b.cardMint))) {
+      return { status: 400, body: { error: "need jobId (string, <=256 chars), recipient (non-zero 0x address), cardMint (Solana base58 address)" } };
     }
-    if (!(Number(b.maxPriceUsd) > 0)) return { status: 400, body: { error: "need maxPriceUsd > 0" } };
-    if (b.refundTo !== undefined && !/^0x[0-9a-fA-F]{40}$/.test(String(b.refundTo))) {
-      return { status: 400, body: { error: "refundTo must be a 0x address when provided" } };
+    // FINITE, positive cap only: JSON 1e309 parses to Infinity, and Infinity here would disable
+    // the buyer's price-cap rail entirely (`priceUsd > Infinity` is never true in acp-rip.ts).
+    if (!(Number.isFinite(Number(b.maxPriceUsd)) && Number(b.maxPriceUsd) > 0)) {
+      return { status: 400, body: { error: "need finite maxPriceUsd > 0" } };
     }
+    if (b.refundTo !== undefined && !validAcpAddress(b.refundTo)) {
+      return { status: 400, body: { error: "refundTo must be a non-zero 0x address when provided" } };
+    }
+    const maxDepositMicroMb = parseMaxDepositMicro(b.maxDepositMicro);
+    if (maxDepositMicroMb === null) return { status: 400, body: { error: "maxDepositMicro must be a decimal micro-USDG string when provided" } };
     try {
-      const r = await acp.startMarketBuy({ jobId: b.jobId, recipient: b.recipient as `0x${string}`, cardMint: b.cardMint, maxPriceUsd: Number(b.maxPriceUsd), refundTo: b.refundTo as `0x${string}` | undefined });
+      const r = await acp.startMarketBuy({ jobId: b.jobId, recipient: b.recipient as `0x${string}`, cardMint: b.cardMint, maxPriceUsd: Number(b.maxPriceUsd), refundTo: b.refundTo as `0x${string}` | undefined, maxDepositMicro: maxDepositMicroMb });
       return { status: r.started ? 200 : 400, body: r as unknown as Record<string, unknown> };
     } catch (e) {
       return { status: 500, body: { error: String((e as { message?: string })?.message ?? e).slice(0, 200) } };
@@ -1383,10 +1425,27 @@ async function verifySig(user: string | undefined, message: string, ts?: number,
   }
 }
 
-async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+/** Thrown by readJsonBody when a request body exceeds its cap — mapped to HTTP 413. */
+class BodyTooLargeError extends Error {}
+
+// Body caps: every route is small JSON except /profile-media, whose base64 banner legitimately
+// runs to ~5.8MB (4MB decoded * 4/3 + envelope — profiles.ts re-checks the decoded size). The
+// /ws path already capped at 1024; without THIS cap any unauthenticated POST (e.g. /support,
+// /post) could buffer an arbitrarily large body into memory before the first handler ran.
+const BODY_CAP_DEFAULT = 256 * 1024;
+const BODY_CAP_MEDIA = 8 * 1024 * 1024;
+
+async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<unknown> {
   if (req.method === "GET" || req.method === "HEAD") return undefined;
+  const declared = Number(req.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > maxBytes) throw new BodyTooLargeError(`body exceeds ${maxBytes} bytes`);
   const chunks: Buffer[] = [];
-  for await (const c of req) chunks.push(c as Buffer);
+  let total = 0;
+  for await (const c of req) {
+    total += (c as Buffer).length;
+    if (total > maxBytes) throw new BodyTooLargeError(`body exceeds ${maxBytes} bytes`); // breaking the loop destroys the stream
+    chunks.push(c as Buffer);
+  }
   const raw = Buffer.concat(chunks).toString("utf8").trim();
   if (!raw) return undefined;
   return JSON.parse(raw);
@@ -1424,11 +1483,11 @@ export function createHandler(worker: Worker, log: (m: string) => void = () => {
       }
       let result: RouteResult;
       try {
-        const body = await readJsonBody(req);
+        const body = await readJsonBody(req, path === "/profile-media" ? BODY_CAP_MEDIA : BODY_CAP_DEFAULT);
         result = await route(worker, req.method ?? "GET", path, body, offers, grail, hyper, slabz, xlinks, giveaway, acp, profiles, stakeRaffle, search, posts, follows, notifs);
       } catch (e) {
         log(`request error ${req.method} ${path}: ${String(e)}`);
-        result = { status: e instanceof SyntaxError ? 400 : 500, body: { error: String(e) } };
+        result = { status: e instanceof BodyTooLargeError ? 413 : e instanceof SyntaxError ? 400 : 500, body: { error: String(e) } };
       }
       // Route-level headers (cache-control, retry-after, public CORS for /meta) come LAST so
       // they can override the default CORS where the route deliberately serves everyone.

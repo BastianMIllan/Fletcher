@@ -83,15 +83,28 @@ const costToServeMicro = buildFn(sellerSrc, "costToServeMicro", "seller.ts");
 const transferAmountUsd = buildFn(sellerSrc, "transferAmountUsd", "seller.ts", { costToServeMicro });
 const totalPriceUsd = buildFn(sellerSrc, "totalPriceUsd", "seller.ts");
 
+// --- seller.ts transferMicroFor (FIX ACP-MM-4): member = bare ask, cc = ask + buffer ---
+const tmf = extractFnBody(sellerSrc, "transferMicroFor", "seller.ts");
+assert.equal(tmf.params[0], "source", "transferMicroFor first param drifted");
+const transferMicroFor = new Function("costToServeMicro", `return function transferMicroFor(source, priceUsd) {\n${tmf.body}\n};`)(costToServeMicro);
+
 // --- seller.ts D2 "affordable" inversion (inline expression in fulfillMarketJob) ---
 const affordableMatch = sellerSrc.match(/const affordableUsd = ([^;]+);/);
 assert.ok(affordableMatch, "EXTRACTION FAILED: affordableUsd expression not found in seller.ts");
 const affordable = new Function("transferredMicro", `return (${affordableMatch[1]});`);
-// and the buyMax composition line, byte-level:
-assertSourceLine(sellerSrc, "const buyMaxUsd = Math.min(maxPriceUsd, Math.max(q.priceUsd, affordableUsd));", "seller.ts");
+// member-path cap: the whole transferred amount is spendable ask (deposit == bare ask):
+assertSourceLine(sellerSrc, "const memberAffordableUsd = Number(transferredMicro) / 1_000_000;", "seller.ts");
+const memberAffordable = (transferredMicro) => Number(transferredMicro) / 1_000_000;
+// and the buyMax composition line, byte-level (source-aware since the ACP-MM-4 fix):
+assertSourceLine(sellerSrc, 'const buyMaxUsd = Math.min(maxPriceUsd, Math.max(q.priceUsd, q.source === "member" ? memberAffordableUsd : affordableUsd));', "seller.ts");
 const buyMaxUsdOf = (maxPriceUsd, qPriceUsd, affordableUsd) => Math.min(maxPriceUsd, Math.max(qPriceUsd, affordableUsd));
-// and the funded-time re-quote cap, byte-level:
-assertSourceLine(sellerSrc, "if (costToServeMicro(q.priceUsd) > transferredMicro) {", "seller.ts");
+// and the funded-time re-quote cap, byte-level (source-aware since the ACP-MM-4 fix):
+assertSourceLine(sellerSrc, "if (transferMicroFor(q.source, q.priceUsd) > transferredMicro) {", "seller.ts");
+// and the seller passes the transferred amount to the worker as the hard deposit cap:
+assertSourceLine(sellerSrc, "maxDepositMicro: transferredMicro.toString()", "seller.ts");
+assertSourceLine(sellerSrc, 'refundTo: recipient, maxDepositMicro: String(transferredMicro)', "seller.ts");
+// quote-time coverage guard (FIX ACP-MM-6): priceValue*0.95 must still cover the LIVE cost:
+assertSourceLine(sellerSrc, "if ((budgetMicro * 95n) / 100n < costToServeMicro(machine.priceUsd)) {", "seller.ts");
 
 // --- generate-offerings.ts ---
 const priceValueFor = buildFn(genoffSrc, "priceValueFor", "generate-offerings.ts");
@@ -124,6 +137,13 @@ const ccDepositMicro = (priceUsd) => {
 };
 // packPriceUsd slug-tier fallback, byte-level (evidence for the drift demo):
 assertSourceLine(acpripSrc, 'const n = Number(machineSlug.split("_").pop());', "acp-rip.ts");
+// WORKER DEPOSIT CAP (FIX ACP-MM-2 / T3-01): both startFulfill and startMarketBuy refuse to
+// deposit more than the buyer transferred — no-float enforced at the last money boundary:
+assertSourceLine(acpripSrc, "if (input.maxDepositMicro !== undefined && deposit > input.maxDepositMicro) {", "acp-rip.ts");
+assertSourceLine(acpripSrc, 'error: "live pack cost exceeds the funded transfer"', "acp-rip.ts");
+assertSourceLine(acpripSrc, 'error: "live cost-to-serve exceeds the funded transfer"', "acp-rip.ts");
+// ARM-WITHOUT-DEPOSIT FIX (T3-10): idempotency short-circuits only when the deposit LANDED:
+assertSourceLine(acpripSrc, "if (existing.found && alreadyFunded) return { sagaId, started: true };", "acp-rip.ts");
 
 // --- cap predicates: both sides must use strict `>` on the machine pack price ---
 assertSourceLine(sellerSrc, "if (machine.priceUsd > MAX_JOB_USD) {", "seller.ts");
@@ -347,6 +367,78 @@ runProperty("Pd2 inversion sound for arbitrary T", "T sweep 250,001..3,003,250,0
   }
 });
 
+// Pb3 — MEMBER-PATH TRANSFER round-trips exactly (FIX ACP-MM-4): the bare-ask transfer the
+// seller now quotes for member listings must land exactly round(p*1e6) raw units.
+runProperty("Pb3 member transfer AssetToken round-trip exact", "every cent + adversarial + live catalog", function* () {
+  for (const c of centPrices()) {
+    const p = c / 100;
+    const want = transferMicroFor("member", p);
+    let raw;
+    try {
+      raw = AssetToken.usdc(Number(want) / 1_000_000, CHAIN_ID).rawAmount;
+    } catch (e) {
+      yield { p, error: `AssetToken.usdc THREW: ${String(e).slice(0, 80)}` };
+      continue;
+    }
+    yield raw === want && want === BigInt(c) * 10_000n ? null : { p, raw: String(raw), want: String(want) };
+  }
+  for (const p of ALL_SPOT) {
+    const want = transferMicroFor("member", p);
+    let raw;
+    try {
+      raw = AssetToken.usdc(Number(want) / 1_000_000, CHAIN_ID).rawAmount;
+    } catch (e) {
+      yield { p, error: `AssetToken.usdc THREW: ${String(e).slice(0, 80)}` };
+      continue;
+    }
+    yield raw === want ? null : { p, raw: String(raw), want: String(want) };
+  }
+});
+
+// Pb4 — transferMicroFor("cc", p) must equal costToServeMicro(p) (the cc path is unchanged).
+runProperty("Pb4 transferMicroFor cc == costToServeMicro", "every cent", function* () {
+  for (const c of centPrices()) {
+    const p = c / 100;
+    yield transferMicroFor("cc", p) === costToServeMicro(p) ? null : { p };
+  }
+});
+
+// Pd3 — MEMBER-PATH NO-STRAND + NO-FLOAT (FIX ACP-MM-4): with T = bare-ask transfer, the
+// worker's member deposit equals T exactly (zero strand, zero float) at the quoted price, and
+// the member affordable cap never lets a repriced ask exceed T.
+runProperty("Pd3 member deposit == transferred (no strand, no float)", "every cent + adversarial + live catalog", function* () {
+  for (const c of centPrices()) {
+    const p = c / 100;
+    const T = transferMicroFor("member", p);
+    const dep = memberDepositMicro(p);
+    if (dep !== T) {
+      yield { p, T: String(T), deposit: String(dep), why: "member deposit != transferred" };
+      continue;
+    }
+    const cap = memberAffordable(T);
+    yield memberDepositMicro(cap) <= T ? null : { p, T: String(T), cap, why: "member affordable cap leaks float" };
+  }
+  for (const p of ALL_SPOT) {
+    const T = transferMicroFor("member", p);
+    yield memberDepositMicro(p) === T ? null : { p, T: String(T), deposit: String(memberDepositMicro(p)) };
+  }
+});
+
+// Pc3 — COVERAGE GUARD never false-rejects a same-epoch quote (FIX ACP-MM-6): with
+// priceValue = priceValueFor(p) and the LIVE price still p, the guard must pass — it only
+// fires on genuine staleness (live cost drifted past the registered whole-dollar margin).
+runProperty("Pc3 coverage guard: no same-epoch false reject", "every cent + adversarial", function* () {
+  for (const c of centPrices()) {
+    const p = c / 100;
+    const budgetMicro = BigInt(Math.round(priceValueFor(p) * 1_000_000));
+    yield (budgetMicro * 95n) / 100n >= costToServeMicro(p) ? null : { p, priceValue: priceValueFor(p), why: "guard would reject its own registration price" };
+  }
+  for (const p of ADVERSARIAL) {
+    const budgetMicro = BigInt(Math.round(priceValueFor(p) * 1_000_000));
+    yield (budgetMicro * 95n) / 100n >= costToServeMicro(p) ? null : { p, priceValue: priceValueFor(p) };
+  }
+});
+
 // Pe — TOTAL ORDER + CAP BOUNDARY.
 runProperty("Pe monotonicity of totalPriceUsd / costToServeMicro", "every cent", function* () {
   let prevTotal = -Infinity;
@@ -410,132 +502,128 @@ runProperty("Pf2 hostile names: distinct (name, price-string) pairs never collid
 });
 
 // ---------------------------------------------------------------------------
-// DEFECT DEMOS — executable demonstrations of behavioral money gaps that the
-// per-function properties cannot express. Each prints concrete numbers.
+// FIX-VERIFICATION DEMOS — the behavioral money gaps this suite originally REPRODUCED
+// (D1-D4) are now fixed; each re-runs its scenario against the shipped source and ASSERTS
+// the fixed outcome via runProperty (a regression flips the suite red). Demo tables keep
+// printing the concrete numbers, with the pre-fix column for contrast.
 
 const demos = [];
 
-// D1 — MEMBER-PATH MARKET BUY OVERCHARGE / STRAND.
-// Seller quotes+transfers costToServeMicro(p) = ask + $0.25 + 0.1% for EVERY market buy
-// (marketQuote drops the `source` field, seller.ts:193-203), but the worker deposits only the
-// bare ask on the member path (acp-rip.ts market-buy deposit split). The delta never reaches
-// the saga and never refunds — it strands in the provider wallet on every member-path buy.
+// D1 — MEMBER-PATH STRAND: FIXED (ACP-MM-4). The seller now quotes transferMicroFor(source)
+// (member = bare ask), so transfer == deposit and nothing strands. Asserted in Pd3 and here.
 {
   const rows = [];
   for (const p of [5, 25, 100, 151.401, 300]) {
-    const transferred = costToServeMicro(p);
+    const transferredNow = transferMicroFor("member", p);
     const deposited = memberDepositMicro(p);
-    rows.push({ listUsd: p, transferredMicro: String(transferred), memberDepositMicro: String(deposited), strandedMicro: String(transferred - deposited), strandedUsd: Number(transferred - deposited) / 1e6 });
+    const transferredBefore = costToServeMicro(p); // the pre-fix buffered transfer
+    rows.push({ listUsd: p, transferredMicro: String(transferredNow), memberDepositMicro: String(deposited), strandedMicro: String(transferredNow - deposited), preFixStrandMicro: String(transferredBefore - deposited) });
   }
-  demos.push({ id: "D1 member-path strand", rows });
+  demos.push({ id: "D1 member-path strand: FIXED (strand now 0; pre-fix column for contrast)", rows });
 }
+runProperty("D1fix member transfer == member deposit", "spot + live catalog prices", function* () {
+  for (const p of [5, 25, 100, 151.401, 300, ...livePrices]) {
+    yield transferMicroFor("member", p) === memberDepositMicro(p) ? null : { p };
+  }
+});
 
-// D2 — FIXED-RIP PRICE-INPUT DRIFT (formula identical, INPUT not).
-// Seller transfers costToServeMicro(catalog priceUsd) — a <=10-min-old /machines snapshot.
-// Worker deposits costToFrontUsdc(LIVE CC price at fulfill time) and falls back to the slug
-// tier number when CC is unreachable. Same formula (Pa passes), different price input:
-//   live > catalog  -> provider wallet silently fronts the difference (no-float violation)
-//   live < catalog  -> buyer's transferred money strands in the provider wallet
+// D2 — FIXED-RIP PRICE-INPUT DRIFT: GUARDED (ACP-MM-2 / T3-01). The seller now sends the
+// transferred amount as maxDepositMicro and the worker refuses any deposit above it (cap
+// lines asserted at the top). Upward drift -> loud started:false into the seller's
+// manual-refund ALERT path, never a silent front. Downward drift deposits less and leaves a
+// house-kept residual (documented: register T3-08).
 {
+  const capRefuses = (transferred, deposit) => deposit > transferred; // the worker's cap predicate
   const rows = [];
   for (const [catalogP, liveP, why] of [
-    [50, 52, "CC repriced +$2 between catalog sync and fulfill"],
-    [50, 49, "CC repriced -$1"],
-    [80, 80, "no drift (control)"],
-    [151, 151.99, "sub-dollar reprice"],
-    [500, 500, "CC fetch FAILS -> slug tier fallback ev90s_500 -> 500 (lucky match today)"],
-    [80, 85, "CC repriced; if CC fetch fails, sealed_80 slug fallback pays 80 while transfer was built on 80 but CC charges 85 on Solana"],
+    [50, 52, "CC repriced +$2 -> worker REFUSES (no float)"],
+    [50, 49, "CC repriced -$1 -> deposits less; residual documented (T3-08)"],
+    [80, 80, "no drift (control) -> deposits exactly"],
+    [151, 151.99, "sub-dollar rise -> worker REFUSES"],
+    [2500, 2650, "the $150-float tabletop scenario -> worker REFUSES"],
   ]) {
     const transferred = costToServeMicro(catalogP);
-    const deposited = workerCostToFrontMicro(liveP);
-    const delta = deposited - transferred;
-    rows.push({ catalogUsd: catalogP, liveUsd: liveP, transferredMicro: String(transferred), depositedMicro: String(deposited), providerFrontsMicro: String(delta > 0n ? delta : 0n), buyerStrandMicro: String(delta < 0n ? -delta : 0n), note: why });
+    const liveCost = workerCostToFrontMicro(liveP);
+    rows.push({ catalogUsd: catalogP, liveUsd: liveP, transferredMicro: String(transferred), liveCostMicro: String(liveCost), outcome: capRefuses(transferred, liveCost) ? "REFUSED (loud manual path)" : "deposited (<= transferred)", note: why });
   }
-  demos.push({ id: "D2 fixed-rip price-input drift", rows });
+  demos.push({ id: "D2 fixed-rip drift: GUARDED by maxDepositMicro", rows });
 }
+runProperty("D2fix worker cap trips on ANY up-drift", "every cent, +1 cent live rise", function* () {
+  for (const c of centPrices()) {
+    const transferred = costToServeMicro(c / 100);
+    const rose = workerCostToFrontMicro((c + 1) / 100);
+    yield rose > transferred ? null : { p: c / 100, why: "1-cent rise did not exceed the transfer (cap could front)" };
+  }
+});
 
-// D3 — PRICE-EMBEDDED OFFERING NAMES BREAK THE BRIDGE ON ANY CC REPRICE.
-// offeringName embeds the LIVE priceUsd; the worker overlays CC's live price every 30s.
-// A registered offering "Rip: Elite Pokémon Pack ($50)" stops matching the catalog map the
-// moment CC reprices to $52 — machineForOffering() returns undefined. At QUOTE time that is a
-// clean reject; on a FUNDED fund-transfer job (quote at t0, funded at t0+minutes, catalog
-// refresh in between) it is the ALERT manual-refund path: buyer money moved, no rip.
-{
-  const t0 = new Map([[offeringNameSeller({ name: "Elite Pokémon Pack", priceUsd: 50 }), { slug: "pokemon_50", priceUsd: 50 }]]);
-  const t1 = new Map([[offeringNameSeller({ name: "Elite Pokémon Pack", priceUsd: 52 }), { slug: "pokemon_50", priceUsd: 52 }]]);
-  const jobDescription = offeringNameSeller({ name: "Elite Pokémon Pack", priceUsd: 50 }); // registered name, on the funded job
-  demos.push({
-    id: "D3 reprice breaks name<->machine bridge",
-    rows: [
-      { phase: "quote (t0 catalog)", lookup: jobDescription, found: String(t0.has(jobDescription)) },
-      { phase: "funded (t1 catalog, CC repriced 50->52)", lookup: jobDescription, found: String(t1.has(jobDescription)), consequence: "requiredFunds job -> machine mapping lost -> ALERT manual refund of transferred pack cost" },
-    ],
-  });
-}
+// D3 — PRICE-EMBEDDED NAMES: FIXED (ACP-MM-3). machineForOffering now resolves current-format
+// names by their price-stripped prefix, so a CC reprice no longer unmaps a quoted/funded job;
+// the LIVE price then drives the money under the coverage guard + worker deposit cap. The
+// shipped resolution logic is asserted line-by-line and mirrored below.
+assertSourceLine(sellerSrc, 'const RIP_NAME_PREFIX = "Rip: ";', "seller.ts");
+assertSourceLine(sellerSrc, "if (name.startsWith(RIP_NAME_PREFIX)) {", "seller.ts");
+assertSourceLine(sellerSrc, "return hits.length === 1 ? hits[0] : undefined;", "seller.ts");
+// legacy bridge still present but HARD-GATED away from current-format names (ACP-MM-1):
+assertSourceLine(sellerSrc, "const legacy = process.env.ACP_MACHINE;", "seller.ts");
+assertSourceLine(sellerSrc, "const legacyName = process.env.ACP_LEGACY_OFFERING;", "seller.ts");
+assertSourceLine(sellerSrc, "if (legacy && (!legacyName || name === legacyName)) {", "seller.ts");
+assertSourceLine(sellerSrc, "for (const m of machinesByOffering.values()) if (m.slug === legacy) return m;", "seller.ts");
+const stripPriceSuffix = (n) => n.replace(/ \(\$[0-9.]+\)$/, "");
+const mirrorMachineForOffering = (catalogMap, name, legacyEnv, legacyNameEnv) => {
+  if (!name) return undefined;
+  const mapped = catalogMap.get(name);
+  if (mapped) return mapped;
+  if (name.startsWith("Rip: ")) {
+    const base = stripPriceSuffix(name);
+    const hits = [...catalogMap.entries()].filter(([k]) => stripPriceSuffix(k) === base).map(([, m]) => m);
+    return hits.length === 1 ? hits[0] : undefined;
+  }
+  if (legacyEnv && (!legacyNameEnv || name === legacyNameEnv)) {
+    for (const m of catalogMap.values()) if (m.slug === legacyEnv) return m;
+  }
+  return undefined;
+};
+runProperty("D3fix reprice keeps the name<->machine bridge", "quote epoch t0 ($50) vs funded epoch t1 ($52)", function* () {
+  const nameAt50 = offeringNameSeller({ name: "Elite Pack X", priceUsd: 50 }); // registered pre-reprice
+  const t1 = new Map([[offeringNameSeller({ name: "Elite Pack X", priceUsd: 52 }), { slug: "pokemon_50", priceUsd: 52 }]]);
+  const resolved = mirrorMachineForOffering(t1, nameAt50, undefined, undefined);
+  yield resolved?.slug === "pokemon_50" ? null : { nameAt50, resolved: String(resolved?.slug), why: "stale-price name no longer resolves" };
+});
 
-// D3b — THE ACP_MACHINE LEGACY BRIDGE TURNS "unmapped" INTO "WRONG MACHINE".
-// machineForOffering() falls back to the ACP_MACHINE slug for ANY name that misses the map —
-// not just the one legacy pre-format offering it was built for (seller.ts machineForOffering:
-// "const legacy = process.env.ACP_MACHINE; if (legacy) ... return m"). While ACP_MACHINE stays
-// set (the comment says it is still set on Render), a fixed offering whose name went unmapped
-// (D3 reprice, D4 trim/unicode drift) silently routes to the LEGACY machine instead of the
-// manual-refund guard:
-//   - at QUOTE time: buyer is quoted the REGISTERED priceValue of the offering they chose
-//     (e.g. $2,739 for the $2,500 Mythic tier) but the transfer/rip is built from the legacy
-//     machine (e.g. pokemon_50, $50). Job "succeeds" — buyer paid $2,739 for a $50 rip.
-//   - at FUNDED time (map changed between quote and funded): transfer was sized for the real
-//     machine ($2,502.75+) but the worker rips the legacy $50 machine; the difference sits in
-//     the provider wallet with the job marked delivered — no ALERT, no refund path fires.
-{
-  assertSourceLine(sellerSrc, "const legacy = process.env.ACP_MACHINE;", "seller.ts");
-  assertSourceLine(sellerSrc, "for (const m of machinesByOffering.values()) if (m.slug === legacy) return m;", "seller.ts");
+// D3b — ACP_MACHINE MISROUTE: FIXED (ACP-MM-1). A stale CURRENT-format name resolves to its
+// TRUE machine via the prefix (never the legacy machine); only a genuine pre-format legacy
+// name (optionally pinned by ACP_LEGACY_OFFERING) may use the bridge; ambiguity fails closed.
+runProperty("D3bfix legacy bridge cannot capture current-format names", "live catalog + stale names", function* () {
   const catalogMap = new Map(liveMachines.map((m) => [offeringNameSeller(m), m]));
-  const machineForOffering = (name, legacyEnv) => {
-    const mapped = catalogMap.get(name);
-    if (mapped) return mapped;
-    if (legacyEnv) for (const m of catalogMap.values()) if (m.slug === legacyEnv) return m;
-    return undefined;
-  };
-  const mythic = liveMachines.find((m) => m.slug === "pokemon_2500");
-  const staleName = offeringNameSeller({ name: mythic.name, priceUsd: mythic.priceUsd + 100 }); // registered before a reprice
-  const withoutLegacy = machineForOffering(staleName, undefined);
-  const withLegacy = machineForOffering(staleName, "pokemon_50");
-  const transferredForReal = costToServeMicro(mythic.priceUsd + 100);
-  const depositedForLegacy = withLegacy ? workerCostToFrontMicro(withLegacy.priceUsd) : 0n;
-  demos.push({
-    id: "D3b ACP_MACHINE fallback misroutes unmapped offerings",
-    rows: [
-      { scenario: "ACP_MACHINE unset", fundedLookup: staleName, resolvedSlug: String(withoutLegacy?.slug), outcome: "manual-refund ALERT (guarded)" },
-      {
-        scenario: "ACP_MACHINE=pokemon_50 (still set on Render)",
-        fundedLookup: staleName,
-        resolvedSlug: String(withLegacy?.slug),
-        transferredMicro: String(transferredForReal),
-        depositedMicro: String(depositedForLegacy),
-        buyerStrandMicro: String(transferredForReal - depositedForLegacy),
-        outcome: "SILENT: rips the wrong machine, job submits as delivered",
-      },
-    ],
-  });
-}
+  const mythic = liveMachines.find((m) => m.slug === "pokemon_2500") ?? liveMachines[0];
+  const staleName = offeringNameSeller({ name: mythic.name, priceUsd: mythic.priceUsd + 100 });
+  const got = mirrorMachineForOffering(catalogMap, staleName, "pokemon_50", undefined);
+  yield got?.slug === mythic.slug ? null : { staleName, resolved: String(got?.slug), want: mythic.slug, why: "stale Rip-name misrouted" };
+  const legacyGot = mirrorMachineForOffering(catalogMap, "Rip a graded-card pack", "pokemon_50", undefined);
+  yield legacyGot?.slug === "pokemon_50" ? null : { resolved: String(legacyGot?.slug), why: "legacy bridge broken for pre-format names" };
+  const pinned = mirrorMachineForOffering(catalogMap, "Some other offering", "pokemon_50", "Rip a graded-card pack");
+  yield pinned === undefined ? null : { resolved: String(pinned?.slug), why: "ACP_LEGACY_OFFERING pin did not gate the bridge" };
+  const dupMap = new Map([
+    [offeringNameSeller({ name: "Twin Pack", priceUsd: 50 }), { slug: "twin_a", priceUsd: 50 }],
+    [offeringNameSeller({ name: "Twin Pack", priceUsd: 100 }), { slug: "twin_b", priceUsd: 100 }],
+  ]);
+  const ambiguous = mirrorMachineForOffering(dupMap, offeringNameSeller({ name: "Twin Pack", priceUsd: 75 }), "pokemon_50", undefined);
+  yield ambiguous === undefined ? null : { resolved: String(ambiguous?.slug), why: "ambiguous base name guessed a machine" };
+});
 
-// D4 — REGISTRATION/RUNTIME NAME DRIFT ON WHITESPACE (trim asymmetry).
-// catalog.ts parseMachine TRIMS name; generate-offerings.ts uses the raw JSON name. A machine
-// whose /machines name carries leading/trailing whitespace registers under one name and maps
-// at runtime under another -> every job on it funds, then hits the manual-refund ALERT path.
-{
-  const raw = { slug: "pokemon_50", name: "Elite Pokémon Pack ", priceUsd: 50 }; // trailing space
-  const registered = offeringNameScript(raw); // script: raw name
-  const runtime = offeringNameSeller({ name: raw.name.trim(), priceUsd: raw.priceUsd }); // seller: parseMachine trims
-  demos.push({
-    id: "D4 trim asymmetry (script raw vs seller trimmed)",
-    rows: [{ registered: JSON.stringify(registered), runtimeKey: JSON.stringify(runtime), match: String(registered === runtime) }],
-  });
-  // NFC/NFD unicode forms are distinct map keys too (both sides treat them verbatim):
-  const nfc = offeringNameSeller({ name: "Elite Pokémon Pack", priceUsd: 50 });
-  const nfd = offeringNameSeller({ name: "Elite Pokémon Pack", priceUsd: 50 });
-  demos.push({ id: "D4b NFC vs NFD offering names", rows: [{ nfcEqualsNfd: String(nfc === nfd), visuallyIdentical: "yes" }] });
-}
+// D4 — REGISTRATION/RUNTIME NAME HYGIENE: FIXED (ACP-MM-5). offeringName canonicalizes
+// (NFC + trim) in BOTH byte-identical copies, so raw-vs-trimmed inputs and NFC-vs-NFD
+// accent forms derive the same registered bytes.
+runProperty("D4fix offeringName canonicalization (trim + NFC)", "whitespace + unicode drift", function* () {
+  const rawName = "Elite Pack Y "; // trailing space, as a hostile /machines row could carry
+  const registered = offeringNameScript({ slug: "pokemon_50", name: rawName, priceUsd: 50 }); // script: raw in
+  const runtime = offeringNameSeller({ name: rawName.trim(), priceUsd: 50 }); // seller: parseMachine-trimmed in
+  yield registered === runtime ? null : { registered, runtime, why: "trim drift" };
+  const accented = "Elite Pokémon Pack"; // e-acute base name
+  const nfc = offeringNameSeller({ name: accented.normalize("NFC"), priceUsd: 50 });
+  const nfd = offeringNameSeller({ name: accented.normalize("NFD"), priceUsd: 50 }); // combining-accent form
+  yield nfc === nfd ? null : { nfc: JSON.stringify(nfc), nfd: JSON.stringify(nfd), why: "unicode form drift" };
+});
 
 // D5 — parseUnits INPUT SAFETY: which USD numbers would BRICK a quote (throw) vs round.
 // (Sub-1e-7 numbers stringify scientific; parseUnits rejects the 'e'.)
