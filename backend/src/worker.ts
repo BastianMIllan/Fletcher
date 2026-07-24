@@ -891,12 +891,22 @@ export class Worker {
     return meta;
   }
 
-  /** Public deploy config the frontend needs (escrow/approval target + contract). */
-  workerConfig(): { treasury: string; mirror: string; mover: string } {
+  /** Public deploy config the frontend needs (escrow/approval target + contract), plus the
+   *  deposit rail (intake/usdg/chainId/vaultRecipient) so browserless agents can self-serve
+   *  rips without reading frontend env. All addresses are already public on-chain. */
+  workerConfig(): { treasury: string; mirror: string; mover: string; intake: string; usdg: string; chainId: number; vaultRecipient?: string } {
     // mover = the address users grant setApprovalForAll to. The SettlementDesk (a verified
     // contract) when deployed — NEVER the treasury EOA (wallet-security tools rightly flag
     // EOA approvals as a drainer pattern).
-    return { treasury: this.cfg.treasury, mirror: this.cfg.mirror.address, mover: this.cfg.desk ?? this.cfg.treasury };
+    return {
+      treasury: this.cfg.treasury,
+      mirror: this.cfg.mirror.address,
+      mover: this.cfg.desk ?? this.cfg.treasury,
+      intake: this.cfg.intake.address,
+      usdg: this.cfg.usdc, // USDG on Robinhood Chain (the LiveConfig field predates the rename)
+      chainId: 4663,
+      ...(process.env.VAULT_ADDRESS ? { vaultRecipient: process.env.VAULT_ADDRESS } : {}),
+    };
   }
 
   // ---------------------------------------------------------------------------

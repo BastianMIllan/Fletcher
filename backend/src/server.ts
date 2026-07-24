@@ -24,6 +24,7 @@ import { cleanPostText, mentionTokens, POST_SLABS_MAX, type PostStore, type Post
 import { type FollowStore } from "./follows";
 import { type NotificationStore } from "./notifications";
 import { createReferral, resolveReferral, referralByWallet } from "./referral";
+import { listMachinesLive } from "./machines";
 
 export type RouteResult = { status: number; body: unknown; headers?: Record<string, string> };
 /** Read-only snapshot provider for the Offers inbox (the bid-watcher's `current()`). */
@@ -164,6 +165,11 @@ export async function route(
     if (!expected || b.token !== expected) return { status: 401, body: { error: "unauthorized" } };
     const until = setMaintenance(typeof b.minutes === "number" ? b.minutes : 2);
     return { status: 200, body: { maintenanceUntil: until } };
+  }
+  if (method === "GET" && path === "/machines") {
+    // Full machine catalog with the live CC overlay (price/EV/odds/stock/buyback). Public,
+    // 30s-cached in the module — this is what agents + the ACP seller/offerings enumerate.
+    return { status: 200, body: await listMachinesLive(), headers: { "cache-control": "public, max-age=30" } };
   }
   if (method === "GET" && path === "/config") {
     // Public deploy config the frontend needs: the escrow/approval target (treasury) and the
