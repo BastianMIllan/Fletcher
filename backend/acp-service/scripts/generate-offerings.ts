@@ -168,14 +168,14 @@ const DYNAMIC_OFFERING_NAME = "Buy a listed graded card (dynamic price)";
 function buildDynamicMarketOffering(): OfferingSpec {
   return {
     name: DYNAMIC_OFFERING_NAME,
+    // Virtuals caps offering descriptions at 500 chars; keep this under it.
     description:
-      "Buy a SPECIFIC graded card listed on the FLETCHER member marketplace (real PSA/BGS/CGC slabs, " +
-      "Robinhood Chain 4663). Send {cardMint, maxPriceUsd}; browse live listings first via the free " +
-      "'FLETCHER member marketplace listings (live)' resource. The registered $1 price is NOMINAL — " +
-      "the seller quotes the card's LIVE listing price (plus fees) on your job; fund the quote to buy, " +
-      "or walk away and the job expires with no money moved. The card's MirrorCard ERC-721 mints " +
-      "straight to your wallet. Card-or-refund guaranteed: if the purchase fails the job is rejected " +
-      "and escrow refunds you.",
+      "Buy a specific graded card listed on the FLETCHER member marketplace (real PSA/BGS/CGC slabs, " +
+      "Robinhood Chain 4663). Send {cardMint, maxPriceUsd}; find cardMint in the free live " +
+      "'member marketplace listings' resource. The $1 price is nominal: the seller quotes the card's " +
+      "live price plus fees on your job; fund the quote to buy, or walk away with no money moved. " +
+      "The MirrorCard ERC-721 mints to your wallet. Card-or-refund guaranteed: a failed buy refunds " +
+      "your escrow.",
     priceType: "fixed",
     priceValue: 1,
     requiredFunds: true,

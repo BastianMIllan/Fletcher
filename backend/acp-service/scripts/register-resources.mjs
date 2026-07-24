@@ -29,8 +29,9 @@ const args = new Set(process.argv.slice(2));
 const DRY = args.has("--dry-run");
 
 const WORKER_URL = (process.env.WORKER_URL ?? "https://fletcher-worker.onrender.com").replace(/\/+$/, "");
-// docs/AGENTS.md as served raw from the public repo (master branch).
-const AGENTS_MD_RAW = "https://raw.githubusercontent.com/BastianMIllan/Fletcher-backend/master/docs/AGENTS.md";
+// docs/AGENTS.md served as raw markdown by the public worker (GET /agents.md). Keeps the backend
+// repo private — a raw.githubusercontent URL 404s while the repo is private.
+const AGENTS_MD_RAW = `${WORKER_URL}/agents.md`;
 
 const RESOURCES = [
   {

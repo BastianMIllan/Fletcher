@@ -26,6 +26,26 @@ import { type NotificationStore } from "./notifications";
 import { socialAuth, postSigMessage, socialActionMessage, notificationsSigMessage, UNSIGNED_POST_COOLDOWN_MS, SIGNED_POST_COOLDOWN_MS } from "./social-auth";
 import { createReferral, resolveReferral, referralByWallet } from "./referral";
 import { listMachinesLive } from "./machines";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+// Public copy of docs/AGENTS.md so the ACP "agent integration docs" resource can point at the
+// worker instead of a raw.githubusercontent URL (which 404s while the backend repo stays private).
+// Read once from the repo (dist/ sits beside docs/ at runtime), cached; degrades to a stub.
+let agentsMdCache: string | undefined;
+function agentsMarkdown(): string {
+  if (agentsMdCache !== undefined) return agentsMdCache;
+  for (const p of [join(__dirname, "..", "docs", "AGENTS.md"), join(process.cwd(), "docs", "AGENTS.md")]) {
+    try {
+      agentsMdCache = readFileSync(p, "utf8");
+      return agentsMdCache;
+    } catch {
+      /* try the next candidate path */
+    }
+  }
+  agentsMdCache = "# FLETCHER agent integration\n\nMachine catalog: GET /machines. Member listings: GET /member-listings. Platform: https://fletcher.cards\n";
+  return agentsMdCache;
+}
 
 export type RouteResult = { status: number; body: unknown; headers?: Record<string, string> };
 /** Read-only snapshot provider for the Offers inbox (the bid-watcher's `current()`). */
@@ -194,6 +214,11 @@ export async function route(
     // Full machine catalog with the live CC overlay (price/EV/odds/stock/buyback). Public,
     // 30s-cached in the module — this is what agents + the ACP seller/offerings enumerate.
     return { status: 200, body: await listMachinesLive(), headers: { "cache-control": "public, max-age=30" } };
+  }
+  if (method === "GET" && (path === "/agents.md" || path === "/agents")) {
+    // Public agent-integration docs (docs/AGENTS.md) served as raw markdown, so the ACP
+    // agent-docs resource resolves without exposing the repo. Cached, no secrets.
+    return { status: 200, body: agentsMarkdown(), headers: { "content-type": "text/markdown; charset=utf-8", "cache-control": "public, max-age=300" } };
   }
   if (method === "GET" && path === "/config") {
     // Public deploy config the frontend needs: the escrow/approval target (treasury) and the
@@ -1491,8 +1516,11 @@ export function createHandler(worker: Worker, log: (m: string) => void = () => {
       }
       // Route-level headers (cache-control, retry-after, public CORS for /meta) come LAST so
       // they can override the default CORS where the route deliberately serves everyone.
+      const ct = result.headers?.["content-type"];
       res.writeHead(result.status, { "content-type": "application/json", ...cors, ...result.headers });
-      res.end(JSON.stringify(result.body));
+      // A route that sets its own non-JSON content-type and returns a string body (e.g. /agents.md
+      // markdown) is sent raw; everything else is JSON-serialized as before.
+      res.end(typeof result.body === "string" && ct && ct !== "application/json" ? result.body : JSON.stringify(result.body));
     })();
   };
 }
