@@ -248,7 +248,7 @@ async function main(): Promise<void> {
     lines.push("");
     lines.push(`REGISTER LATER — above MAX_JOB_USD $${maxJobUsd} (${later.length}):`);
     for (const o of later) {
-      lines.push(`  [ ] ${o.name}  | slug ${o._meta.machineSlug} | CC $${o._meta.ccPriceUsd} -> price $${o.priceValue} | SLA ${o.slaMinutes}min | needs cap raise + provider float >= $${o._meta.costToServeUsd}`);
+      lines.push(`  [ ] ${o.name}  | slug ${o._meta.machineSlug} | CC $${o._meta.ccPriceUsd} -> price $${o.priceValue} | SLA ${o.slaMinutes}min | needs MAX_JOB_USD raise (no capital required — no-float)`);
     }
   }
   console.log(lines.join("\n"));
