@@ -23,6 +23,7 @@ import { pinProfileImage, cleanProfileText, type ProfileStore } from "./profiles
 import { cleanPostText, mentionTokens, POST_SLABS_MAX, type PostStore, type Post, type PostSlab, type PostMention } from "./posts";
 import { type FollowStore } from "./follows";
 import { type NotificationStore } from "./notifications";
+import { socialAuth, postSigMessage, socialActionMessage, notificationsSigMessage, UNSIGNED_POST_COOLDOWN_MS, SIGNED_POST_COOLDOWN_MS } from "./social-auth";
 import { createReferral, resolveReferral, referralByWallet } from "./referral";
 import { listMachinesLive } from "./machines";
 
@@ -128,6 +129,8 @@ function enrichPost(p: Post, viewer: string | undefined, xlinks?: XLinkStore, pr
     likeCount: p.likes.length,
     likedByMe: v ? p.likes.includes(v) : false,
     replyCount: p.replyCount,
+    // Additive: true only when the post was created with a valid signature (absent otherwise).
+    verified: socialAuth().isVerifiedPost(p.id) || undefined,
   };
 }
 
@@ -472,15 +475,30 @@ export async function route(
   }
   // ---- SOCIAL FEED — posts, likes, replies, slab + user tagging ----
   if (method === "POST" && path === "/post") {
-    // No signature — the connected wallet's claim IS the identity (same as chat/profiles).
+    // Signature OPTIONAL — the connected wallet's claim IS the identity (same as chat/profiles),
+    // but a valid EIP-191 signature marks the post verified:true and the wallet verified from
+    // then on (see social-auth.ts). A supplied-but-invalid signature is a hard 401 — a signing
+    // client must never silently fall back to the unverified tier.
     if (!posts) return { status: 503, body: { error: "posts aren't enabled yet" } };
-    const bp = (body ?? {}) as { wallet?: string; text?: string; slabs?: unknown; mentions?: unknown; parentId?: string };
+    const bp = (body ?? {}) as { wallet?: string; text?: string; slabs?: unknown; mentions?: unknown; parentId?: string; ts?: number; sig?: string };
     const w = String(bp.wallet ?? "").toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(w)) return { status: 400, body: { error: "connect your wallet to post" } };
+    let postSigned = false;
+    if (bp.sig !== undefined || bp.ts !== undefined) {
+      // Template: "FLETCHER: post <keccak256-hex-of-content> ts <ts>" — content is the exact
+      // `text` string sent in the body ("" when absent), hashed as UTF-8 (ethers id()).
+      const { id } = await import("ethers");
+      const contentHash = id(typeof bp.text === "string" ? bp.text : "");
+      const authPost = await verifySig(w, postSigMessage(contentHash, bp.ts), bp.ts, bp.sig);
+      if (authPost) return { status: 401, body: { error: authPost } };
+      postSigned = true;
+    }
     const text = cleanPostText(bp.text);
     const slabMints = Array.isArray(bp.slabs) ? bp.slabs.filter((s): s is string => typeof s === "string").slice(0, POST_SLABS_MAX) : [];
     if (!text && slabMints.length === 0) return { status: 400, body: { error: "write something or tag a slab" } };
-    if (Date.now() - posts.lastPostAt(w) < 10_000) return { status: 429, body: { error: "you're posting too fast — give it a few seconds" } };
+    // Two-tier anti-spam: signed posters keep the original interval; unsigned get a stricter one.
+    const cooldownMs = postSigned ? SIGNED_POST_COOLDOWN_MS : UNSIGNED_POST_COOLDOWN_MS;
+    if (Date.now() - posts.lastPostAt(w) < cooldownMs) return { status: 429, body: { error: "you're posting too fast — give it a few seconds" } };
     let parentId: string | undefined;
     if (bp.parentId) {
       if (!posts.get(String(bp.parentId))) return { status: 404, body: { error: "that post no longer exists" } };
@@ -500,6 +518,7 @@ export async function route(
     const explicit = Array.isArray(bp.mentions) ? bp.mentions.filter((m): m is string => typeof m === "string") : [];
     const mentions = resolvePostMentions([...mentionTokens(text), ...explicit], xlinks, profiles);
     const created = posts.create({ author: w, text, slabs, mentions, parentId });
+    if (postSigned) socialAuth().markVerifiedPost(created.id, w); // before enrichPost so the response row shows verified:true
     // Notifications: @mentioned users; the parent author on a reply; else bell-followers on a new post.
     if (notifs) {
       for (const m of mentions) notifs.add({ user: m.wallet, type: "mention", from: w, postId: created.id });
@@ -514,10 +533,15 @@ export async function route(
   }
   if (method === "POST" && path === "/post/like") {
     if (!posts) return { status: 503, body: { error: "posts aren't enabled yet" } };
-    const bl = (body ?? {}) as { wallet?: string; postId?: string };
+    const bl = (body ?? {}) as { wallet?: string; postId?: string; ts?: number; sig?: string };
     const w = String(bl.wallet ?? "").toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(w)) return { status: 400, body: { error: "connect your wallet to like" } };
     if (!bl.postId) return { status: 400, body: { error: "missing postId" } };
+    // OPTIONAL signature ("FLETCHER: social like <postId> ts <ts>") — invalid always rejects.
+    if (bl.sig !== undefined || bl.ts !== undefined) {
+      const authLike = await verifySig(w, socialActionMessage("like", String(bl.postId), bl.ts), bl.ts, bl.sig);
+      if (authLike) return { status: 401, body: { error: authLike } };
+    }
     const r = posts.toggleLike(String(bl.postId), w);
     if (!r) return { status: 404, body: { error: "post not found" } };
     if (r.liked && notifs) {
@@ -528,14 +552,22 @@ export async function route(
   }
   if (method === "POST" && path === "/post/delete") {
     if (!posts) return { status: 503, body: { error: "posts aren't enabled yet" } };
-    const bd = (body ?? {}) as { wallet?: string; postId?: string };
+    const bd = (body ?? {}) as { wallet?: string; postId?: string; ts?: number; sig?: string };
     const w = String(bd.wallet ?? "").toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(w)) return { status: 400, body: { error: "connect your wallet" } };
     if (!bd.postId) return { status: 400, body: { error: "missing postId" } };
+    // A VERIFIED wallet (ever posted signed) REQUIRES a signature to delete — no impersonated
+    // deletes on wallets that opted in. Never-signed wallets keep the frictionless claim.
+    // Template: "FLETCHER: social delete <postId> ts <ts>". Invalid always rejects.
+    if (socialAuth().isVerifiedWallet(w) || bd.sig !== undefined || bd.ts !== undefined) {
+      const authDel = await verifySig(w, socialActionMessage("delete", String(bd.postId), bd.ts), bd.ts, bd.sig);
+      if (authDel) return { status: 401, body: { error: authDel } };
+    }
     const existing = posts.get(String(bd.postId));
     if (!existing) return { status: 404, body: { error: "post not found" } };
     if (existing.author !== w) return { status: 403, body: { error: "you can only delete your own posts" } };
     const r = posts.remove(String(bd.postId), w);
+    if (r?.removedIds.length) socialAuth().forgetPosts(r.removedIds);
     return { status: 200, body: { ok: true, removedIds: r?.removedIds ?? [] } };
   }
   if (method === "GET" && path === "/feed") {
@@ -574,11 +606,16 @@ export async function route(
   // ---- FOLLOW GRAPH + NOTIFICATIONS ----
   if (method === "POST" && path === "/follow") {
     if (!follows) return { status: 503, body: { error: "follows aren't enabled yet" } };
-    const bf = (body ?? {}) as { wallet?: string; target?: string; notify?: boolean };
+    const bf = (body ?? {}) as { wallet?: string; target?: string; notify?: boolean; ts?: number; sig?: string };
     const w = String(bf.wallet ?? "").toLowerCase();
     const t = String(bf.target ?? "").toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(w) || !/^0x[0-9a-f]{40}$/.test(t)) return { status: 400, body: { error: "bad wallet" } };
     if (w === t) return { status: 400, body: { error: "you can't follow yourself" } };
+    // OPTIONAL signature ("FLETCHER: social follow <targetWallet> ts <ts>", target lowercased).
+    if (bf.sig !== undefined || bf.ts !== undefined) {
+      const authF = await verifySig(w, socialActionMessage("follow", t, bf.ts), bf.ts, bf.sig);
+      if (authF) return { status: 401, body: { error: authF } };
+    }
     const wasFollowing = follows.status(w, t).following;
     follows.follow(w, t, bf.notify);
     if (!wasFollowing && notifs) notifs.add({ user: t, type: "follow", from: w });
@@ -586,10 +623,15 @@ export async function route(
   }
   if (method === "POST" && path === "/unfollow") {
     if (!follows) return { status: 503, body: { error: "follows aren't enabled yet" } };
-    const bf = (body ?? {}) as { wallet?: string; target?: string };
+    const bf = (body ?? {}) as { wallet?: string; target?: string; ts?: number; sig?: string };
     const w = String(bf.wallet ?? "").toLowerCase();
     const t = String(bf.target ?? "").toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(w) || !/^0x[0-9a-f]{40}$/.test(t)) return { status: 400, body: { error: "bad wallet" } };
+    // OPTIONAL signature ("FLETCHER: social unfollow <targetWallet> ts <ts>", target lowercased).
+    if (bf.sig !== undefined || bf.ts !== undefined) {
+      const authU = await verifySig(w, socialActionMessage("unfollow", t, bf.ts), bf.ts, bf.sig);
+      if (authU) return { status: 401, body: { error: authU } };
+    }
     follows.unfollow(w, t);
     return { status: 200, body: follows.status(w, t) };
   }
@@ -616,15 +658,30 @@ export async function route(
     const q = new URLSearchParams(search ?? "");
     const w = (q.get("wallet") ?? "").toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(w)) return { status: 400, body: { error: "wallet required" } };
+    // A VERIFIED wallet's inbox is no longer world-readable: it REQUIRES the signed variant
+    // (?ts=&sig= query params, template "FLETCHER: notifications <wallet> ts <ts>", wallet
+    // lowercased). Never-signed wallets keep the frictionless read. Invalid always rejects.
+    const nTsRaw = q.get("ts");
+    const nTs = nTsRaw !== null ? Number(nTsRaw) : undefined;
+    const nSig = q.get("sig") ?? undefined;
+    if (socialAuth().isVerifiedWallet(w) || nSig !== undefined || nTs !== undefined) {
+      const authN = await verifySig(w, notificationsSigMessage(w, nTs), nTs, nSig);
+      if (authN) return { status: 401, body: { error: authN } };
+    }
     const limit = Math.min(Math.max(1, Number(q.get("limit")) || 50), 100);
     const rows = notifs.list(w, limit).map((n) => ({ ...n, actor: postAuthorInfo(n.from, xlinks, profiles) }));
     return { status: 200, body: { notifications: rows, unread: notifs.unreadCount(w) }, headers: { "cache-control": "no-store" } };
   }
   if (method === "POST" && path === "/notifications/read") {
     if (!notifs) return { status: 200, body: { ok: true } };
-    const bn = (body ?? {}) as { wallet?: string };
+    const bn = (body ?? {}) as { wallet?: string; ts?: number; sig?: string };
     const w = String(bn.wallet ?? "").toLowerCase();
     if (!/^0x[0-9a-f]{40}$/.test(w)) return { status: 400, body: { error: "bad wallet" } };
+    // Same policy as GET /notifications: verified wallets require the signed variant.
+    if (socialAuth().isVerifiedWallet(w) || bn.sig !== undefined || bn.ts !== undefined) {
+      const authNR = await verifySig(w, notificationsSigMessage(w, bn.ts), bn.ts, bn.sig);
+      if (authNR) return { status: 401, body: { error: authNR } };
+    }
     notifs.markAllRead(w);
     return { status: 200, body: { ok: true } };
   }
