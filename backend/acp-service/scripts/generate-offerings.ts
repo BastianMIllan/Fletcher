@@ -109,13 +109,14 @@ type OfferingSpec = {
   requirements: Record<string, unknown>;
   deliverable: string;
   _meta: {
-    machineSlug: string;
+    machineSlug: string; // "" for the dynamic marketplace offering (no machine behind it)
     category: string;
     ccPriceUsd: number;
     evUsd: number;
     netAfterPlatformFeeUsd: number; // priceValue * 0.95 (what the escrow releases to us)
     costToServeUsd: number; // ccPrice * 1.001 + 0.25 (pack + bridge buffer; transfers from the buyer at funding)
     registerLater: boolean; // above MAX_JOB_USD — generate now, register when the cap is raised
+    dynamic?: boolean; // PHASE 2: live-quoted marketplace offering (nominal priceValue)
   };
 };
 
@@ -143,6 +144,68 @@ function buildOffering(m: Machine, maxJobUsd: number): OfferingSpec {
       netAfterPlatformFeeUsd: Math.round(priceValue * 0.95 * 100) / 100,
       costToServeUsd: Math.round((m.priceUsd * 1.001 + 0.25) * 100) / 100,
       registerLater: m.priceUsd > maxJobUsd,
+    },
+  };
+}
+
+// ---- PHASE 2: the ONE dynamic marketplace offering ----
+// Registered priceValue is NOMINAL ($1): the seller quotes the card's LIVE member-marketplace
+// price per job via setBudgetWithFundRequest (SDK-legal — setBudget is unconstrained; the
+// buyer consents by funding the quoted amount or walking away). requiredFunds is ON, same
+// no-float discipline as the rips. The name MUST stay byte-identical to
+// DYNAMIC_OFFERING_NAME in src/seller.ts — it is how a job routes to the market-buy flow.
+const DYNAMIC_OFFERING_NAME = "Buy a listed graded card (dynamic price)";
+
+function buildDynamicMarketOffering(): OfferingSpec {
+  return {
+    name: DYNAMIC_OFFERING_NAME,
+    description:
+      "Buy a SPECIFIC graded card listed on the FLETCHER member marketplace (real PSA/BGS/CGC slabs, " +
+      "Robinhood Chain 4663). Send {cardMint, maxPriceUsd}; browse live listings first via the free " +
+      "'FLETCHER member marketplace listings (live)' resource. The registered $1 price is NOMINAL — " +
+      "the seller quotes the card's LIVE listing price (plus fees) on your job; fund the quote to buy, " +
+      "or walk away and the job expires with no money moved. The card's MirrorCard ERC-721 mints " +
+      "straight to your wallet. Card-or-refund guaranteed: if the purchase fails the job is rejected " +
+      "and escrow refunds you.",
+    priceType: "fixed",
+    priceValue: 1,
+    requiredFunds: true,
+    slaMinutes: 30,
+    requirements: {
+      type: "object",
+      properties: {
+        cardMint: {
+          type: "string",
+          minLength: 32,
+          maxLength: 44,
+          pattern: "^[1-9A-HJ-NP-Za-km-z]+$",
+          description: "Base58 Solana mint address of the listed card (the cardMint field from the live listings resource).",
+        },
+        maxPriceUsd: {
+          type: "number",
+          exclusiveMinimum: 0,
+          description: "Your price ceiling in USD. If the live listing price is above this, the job is rejected before any money moves.",
+        },
+      },
+      required: ["cardMint", "maxPriceUsd"],
+      additionalProperties: false,
+    },
+    deliverable:
+      `JSON deliverable: {"type":"graded-card","chainId":4663,"mintTx":"0x...","tokenId":"...",` +
+      `"card":{"mint":"<Solana mint>","name":"<graded card name>","image":"<url>","rarity":"...","insuredUsd":N},` +
+      `"explorer":"https://robinhoodchain.blockscout.com/tx/..."} — the MirrorCard ERC-721 of the exact card you ` +
+      `named, minted to YOUR wallet, 1:1 backed by the real graded slab (PSA/BGS/CGC) held in custody; sellable, ` +
+      `listable, or redeemable for physical shipping on fletcher.cards. There is no turbo/cash outcome on ` +
+      `marketplace buys. If the purchase fails, the job is rejected and the ACP escrow refunds you automatically.`,
+    _meta: {
+      machineSlug: "",
+      category: "Marketplace",
+      ccPriceUsd: 0, // live-quoted per job — no fixed CC price
+      evUsd: 0,
+      netAfterPlatformFeeUsd: 0, // computed per job from the live quote
+      costToServeUsd: 0, // computed per job from the live quote
+      registerLater: false, // register with the fixed set; MAX_JOB_USD is enforced per job at quote time
+      dynamic: true,
     },
   };
 }
@@ -189,11 +252,12 @@ async function main(): Promise<void> {
   const { data, source } = await loadMachines();
   const machines = (data.machines ?? []).filter((m) => m.slug && m.name && m.priceUsd > 0);
   if (machines.length === 0) throw new Error(`no machines in ${source}`);
-  if (machines.length > 40) {
-    console.error(`WARNING: ${machines.length} machines but the registry caps 40 offerings per agent — trim before registering.`);
-  }
 
-  const offerings = machines.map((m) => buildOffering(m, maxJobUsd));
+  // Fixed per-machine offerings + the ONE dynamic marketplace offering (Phase 2).
+  const offerings = [...machines.map((m) => buildOffering(m, maxJobUsd)), buildDynamicMarketOffering()];
+  if (offerings.length > 40) {
+    console.error(`WARNING: ${offerings.length} offerings (${machines.length} machines + 1 dynamic) but the registry caps 40 per agent — trim before registering.`);
+  }
   const names = new Set(offerings.map((o) => o.name));
   if (names.size !== offerings.length) throw new Error("offering names are not unique — the name<->slug bridge would break");
 
@@ -205,10 +269,11 @@ async function main(): Promise<void> {
   );
 
   // ---- human checklist ----
-  const now = offerings.filter((o) => !o._meta.registerLater);
+  const dynamicOfferings = offerings.filter((o) => o._meta.dynamic);
+  const now = offerings.filter((o) => !o._meta.registerLater && !o._meta.dynamic);
   const later = offerings.filter((o) => o._meta.registerLater);
   const lines: string[] = [];
-  lines.push(`FLETCHER x ACP — OFFERING REGISTRATION CHECKLIST (${offerings.length} offerings from ${machines.length} machines)`);
+  lines.push(`FLETCHER x ACP — OFFERING REGISTRATION CHECKLIST (${offerings.length} offerings: ${machines.length} machines + ${dynamicOfferings.length} dynamic)`);
   lines.push(`source: ${source}`);
   lines.push(`written: ${outPath}`);
   lines.push("");
@@ -231,7 +296,17 @@ async function main(): Promise<void> {
   lines.push(`  - The seller refuses jobs above MAX_JOB_USD ($${maxJobUsd}) — with no-float this cap is an`);
   lines.push("    operational/SLA risk dial, not a capital requirement; raise it after a sandbox test of a");
   lines.push("    fund-transfer job passes end-to-end.");
+  lines.push("  - DYNAMIC offering: priceValue $1 is NOMINAL — the seller live-quotes each job from the");
+  lines.push("    member marketplace via setBudgetWithFundRequest. Requires the worker endpoints");
+  lines.push("    POST /acp/market-quote + /acp/market-buy to be DEPLOYED before registering it.");
   lines.push("");
+  if (dynamicOfferings.length > 0) {
+    lines.push(`DYNAMIC MARKETPLACE OFFERING (${dynamicOfferings.length}) — PHASE 2, register with the fixed set:`);
+    for (const o of dynamicOfferings) {
+      lines.push(`  [ ] ${o.name}  | priceValue $${o.priceValue} NOMINAL (live-quoted per job, cap $${maxJobUsd}) | SLA ${o.slaMinutes}min | requiredFunds ON | needs worker /acp/market-quote + /acp/market-buy live`);
+    }
+    lines.push("");
+  }
   lines.push(`REGISTER NOW (${now.length}):`);
   for (const o of now) {
     const turbo = "turbo" in (o.requirements.properties as Record<string, unknown>) ? "turbo optional" : "no turbo";

@@ -2332,8 +2332,21 @@ export class Worker {
       mirrorTokenId: inst.ctx.mirrorTokenId.toString(),
       at: inst.ctx.startedAt,
       card: inst.ctx.card,
+      // The Robinhood tx that moved the mirror to the buyer (set from MIRROR_TRANSFERRED; always
+      // present on "completed"). The ACP market-buy deliverable needs a real tx hash — without
+      // this the seller can't distinguish a delivered member buy from a no-card outcome.
+      transferTx: inst.ctx.transfer?.txHash,
       error: inst.ctx.error,
     };
+  }
+
+  /** Member-listing entry for a card in ANY status (undefined = never member-listed). The ACP
+   *  market-buy quote uses this as a SELF-BUY guard: a mint tracked "live" or "delisted" is a
+   *  card WE custody, so a CC-marketplace listing for it is (or just was) the treasury's own —
+   *  never buyable. sold_* entries are NOT ours anymore (CC-filled; the buyer may relist). */
+  memberListingFor(cardMint: string): MemberListing | undefined {
+    this.loadListings();
+    return this.listings.get(cardMint);
   }
 
   /** ALL of a user's member listings (any status) — the inventory uses sold_* to drop cards

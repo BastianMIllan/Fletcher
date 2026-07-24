@@ -122,11 +122,202 @@ function effectiveTurbo(req: RipRequirement, machine: Machine): boolean {
   return req.turbo ?? DEFAULT_TURBO;
 }
 
+// ---------------------------------------------------------------------------
+// PHASE 2 — DYNAMIC MARKETPLACE OFFERING ("Buy a listed graded card").
+//
+// ONE registry offering whose registered priceValue is NOMINAL ($1): the buyer names a
+// specific listed card ({ cardMint, maxPriceUsd }) and the seller quotes the card's LIVE
+// member-marketplace price per job. SDK-legal (setBudget is unconstrained; the buyer
+// consents by funding the quoted amount — on-chain fund(jobId, expectedBudget) reverts on
+// mismatch — or by walking away). Same NO-FLOAT discipline as the rips: registered
+// requiredFunds:true, quoted via setBudgetWithFundRequest, so the card cost moves from the
+// buyer at funding and a failed buy refunds THEM via the saga's refundTo.
+//
+// MUST stay byte-identical to the copy in scripts/generate-offerings.ts — the registry
+// offering name is how a job routes to the market flow (same lockstep rule as offeringName).
+const DYNAMIC_OFFERING_NAME = "Buy a listed graded card (dynamic price)";
+
+type MarketRequirement = { cardMint: string; maxPriceUsd: number };
+type ParsedMarketRequirement = { ok: true; req: MarketRequirement } | { ok: false; error: string };
+
+// Solana mint addresses are base58, 32-44 chars (no 0, O, I, l).
+const BASE58_MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+
+// UNTRUSTED buyer input — the SDK's ajv validation is client-side only, so re-validate here.
+function parseMarketRequirement(raw: string): ParsedMarketRequirement {
+  let j: unknown;
+  try {
+    j = JSON.parse(raw);
+  } catch {
+    return { ok: false, error: "requirement is not JSON" };
+  }
+  if (!j || typeof j !== "object" || Array.isArray(j)) return { ok: false, error: "requirement must be a JSON object" };
+  const rec = j as Record<string, unknown>;
+  const cardMint = typeof rec.cardMint === "string" ? rec.cardMint.trim() : "";
+  if (!BASE58_MINT_RE.test(cardMint)) return { ok: false, error: "cardMint must be a base58 Solana mint address (32-44 chars)" };
+  const maxPriceUsd = rec.maxPriceUsd;
+  if (typeof maxPriceUsd !== "number" || !Number.isFinite(maxPriceUsd) || maxPriceUsd <= 0) {
+    return { ok: false, error: "maxPriceUsd must be a finite number greater than 0" };
+  }
+  return { ok: true, req: { cardMint, maxPriceUsd } };
+}
+
+// Recover the market requirement from session history (same restart-safe pattern as requirementFor).
+function marketRequirementFor(session: JobSession): ParsedMarketRequirement {
+  for (let i = session.entries.length - 1; i >= 0; i--) {
+    const e = session.entries[i];
+    if (e.kind === "message" && e.contentType === "requirement") return parseMarketRequirement(e.content);
+  }
+  return { ok: false, error: "no requirement message found on the job" };
+}
+
+// Cost-to-serve a marketplace buy in integer micro-USDG: card price + $0.25 + 0.1% bridge
+// buffer — byte-matches the worker's costToFrontUsdc (src/acp-rip.ts) so the fund-transfer
+// amount equals what the buy saga deposits; none of the buyer's money strands.
+function costToServeMicro(priceUsd: number): bigint {
+  const micro = BigInt(Math.round(priceUsd * 1_000_000));
+  return micro + 250_000n + micro / 1000n;
+}
+
+// The fund-transfer amount in USD (what moves from the buyer at funding).
+function transferAmountUsd(priceUsd: number): number {
+  return Number(costToServeMicro(priceUsd)) / 1_000_000;
+}
+
+// Total quoted budget: cost-to-serve grossed up for the 5% on-chain platform fee, whole-dollar
+// round-up as margin — the same formula generate-offerings.ts uses for fixed offerings.
+function totalPriceUsd(priceUsd: number): number {
+  return Math.ceil((priceUsd * 1.001 + 0.25) / 0.95);
+}
+
+type MarketQuoteResult = { ok: true; priceUsd: number } | { ok: false; reason: "unavailable" | "error"; error?: string };
+
+// POST /acp/market-quote — the worker owns the live member-marketplace price.
+async function marketQuote(cardMint: string): Promise<MarketQuoteResult> {
+  const q = await workerPost("/acp/market-quote", { cardMint });
+  if (!q.httpOk) return { ok: false, reason: "error", error: String(q.error ?? "market-quote unreachable") };
+  if (q.available !== true) return { ok: false, reason: "unavailable" };
+  const priceUsd = typeof q.priceUsd === "number" && Number.isFinite(q.priceUsd) && q.priceUsd > 0 ? q.priceUsd : NaN;
+  if (!(priceUsd > 0)) return { ok: false, reason: "error", error: "market-quote returned no usable price" };
+  return { ok: true, priceUsd };
+}
+
 // SLA-aware poll ceiling: honor the offering's slaMinutes, clamped to sane bounds.
 function pollCeiling(offering: AcpAgentOffering | undefined): number {
   const sla = offering && Number.isFinite(offering.slaMinutes) ? offering.slaMinutes : SLA_FLOOR_MIN;
   const mins = Math.min(SLA_CEIL_MIN, Math.max(SLA_FLOOR_MIN, sla));
   return Math.ceil((mins * 60_000) / POLL_MS);
+}
+
+// ---------------------------------------------------------------------------
+// PHASE 2 — funded-time fulfillment of a dynamic marketplace job.
+//
+// By the time this runs, the card cost has ALREADY transferred from the buyer to the
+// provider wallet (fund-transfer), so every abort before the buy saga starts is the loud
+// manual-refund ALERT path (a reject only returns the escrowed remainder). Once the saga
+// starts, its card-or-refund guarantee with refundTo=buyer covers the transferred money.
+async function fulfillMarketJob(session: JobSession, offering: AcpAgentOffering | undefined): Promise<void> {
+  const jobId = String(session.jobId);
+  const recipient = session.job?.clientAddress; // the BUYER — the card's mirror mints to them
+  if (!recipient) {
+    await session.reject("no buyer address on the job");
+    return;
+  }
+  const parsed = marketRequirementFor(session);
+  if (!parsed.ok) {
+    console.error(`[fletcher-acp] ALERT job ${jobId}: funded (fund-transfer) but the market requirement is unrecoverable (${parsed.error}) — buyer ${recipient} must be manually refunded the transferred card cost`);
+    await session.sendMessage("Could not recover the card request for this job. The escrowed remainder refunds automatically; the transferred card cost will be returned to your wallet by support.");
+    await session.reject("market requirement unrecoverable at fulfillment");
+    return;
+  }
+  const { cardMint, maxPriceUsd } = parsed.req;
+
+  // The EXACT amount that moved from the buyer at funding — read from the job's fund-request
+  // intent (restart-safe: never trust in-memory state across quote -> funded). rawAmount is
+  // raw token units, i.e. micro-USDG.
+  const job = (await session.fetchJob().catch(() => null)) ?? session.job;
+  const transferredMicro = job?.getFundRequestIntent()?.rawAmount ?? null;
+  if (transferredMicro === null || transferredMicro <= 0n) {
+    console.error(`[fletcher-acp] ALERT job ${jobId}: funded (fund-transfer) but the transferred amount is unverifiable — NOT buying; buyer ${recipient} must be manually refunded the transferred card cost`);
+    await session.sendMessage("Could not verify the transferred amount for this job, so the purchase was not made. The escrowed remainder refunds automatically; the transferred card cost will be returned to your wallet by support.");
+    await session.reject("transferred amount unverifiable");
+    return;
+  }
+
+  // RE-QUOTE at funded time: the listing can sell or reprice between quote and funding. If the
+  // live cost-to-serve now exceeds what the buyer transferred, do NOT buy — buying would leave
+  // the provider wallet fronting the difference (float), which this offering never does.
+  const q = await marketQuote(cardMint);
+  if (!q.ok) {
+    const why = q.reason === "unavailable" ? "no longer listed" : String(q.error ?? "quote error");
+    console.error(`[fletcher-acp] ALERT job ${jobId}: funded (fund-transfer) but card ${cardMint} is not quotable (${why}) — NOT buying; buyer ${recipient} must be manually refunded the transferred card cost`);
+    await session.sendMessage("The card is no longer available at a quotable price, so the purchase was not made. The escrowed remainder refunds automatically; the transferred card cost will be returned to your wallet by support.");
+    await session.reject("card no longer available at fulfillment");
+    return;
+  }
+  if (costToServeMicro(q.priceUsd) > transferredMicro) {
+    console.error(`[fletcher-acp] ALERT job ${jobId}: live price for ${cardMint} moved to $${q.priceUsd} — cost-to-serve exceeds the transferred ${transferredMicro} micro-USDG; NOT buying; buyer ${recipient} must be manually refunded the transferred card cost`);
+    await session.sendMessage(`The live price moved to $${q.priceUsd}, above what was funded, so the purchase was not made. The escrowed remainder refunds automatically; the transferred card cost will be returned to your wallet by support.`);
+    await session.reject("live price moved above the funded amount");
+    return;
+  }
+
+  // NO-FLOAT CAP: the worker re-resolves the live price AGAIN at buy time. Between this
+  // re-quote and that resolution the price can rise while staying under the buyer's max —
+  // and the worker would then deposit MORE than the buyer transferred, silently fronting the
+  // difference from the provider wallet. Cap the buy at the highest price the transferred
+  // amount actually covers: invert costToServeMicro (m + 250000 + m/1000 <= T), floored, and
+  // never below the just-verified live price (so a stable price can't false-reject on the
+  // inversion's integer loss). Always <= the buyer's own max.
+  const affordableUsd = Number(((transferredMicro - 250_000n) * 1000n) / 1001n) / 1_000_000;
+  const buyMaxUsd = Math.min(maxPriceUsd, Math.max(q.priceUsd, affordableUsd));
+  const start = await workerPost("/acp/market-buy", { jobId, recipient, cardMint, maxPriceUsd: buyMaxUsd, refundTo: recipient });
+  if (!start.started) {
+    console.error(`[fletcher-acp] ALERT job ${jobId}: funded (fund-transfer) but market-buy failed to start (${String(start.error ?? "unknown")}) — buyer ${recipient} must be manually refunded the transferred card cost`);
+    await session.sendMessage(`Could not start the purchase: ${String(start.error ?? "unknown")}. The escrowed remainder refunds automatically; the transferred card cost will be returned to your wallet by support.`);
+    await session.reject("market buy failed to start");
+    return;
+  }
+  const pollMax = pollCeiling(offering);
+  console.log(`[fletcher-acp] job ${jobId}: market buy started -> ${recipient} (card ${cardMint}, live $${q.priceUsd}, poll ceiling ${pollMax} x ${POLL_MS}ms), polling…`);
+
+  for (let i = 0; i < pollMax; i++) {
+    await new Promise((r) => setTimeout(r, POLL_MS));
+    const st = await workerPost("/acp/status", { jobId }); // same saga-status rail as the rips
+    if (!st.terminal) continue;
+    const mirror = st.mirror as { txHash?: string; tokenId?: string } | undefined;
+    if (st.ok && mirror?.txHash) {
+      await session.submit(
+        JSON.stringify({
+          type: "graded-card",
+          chainId: CHAIN.id,
+          mintTx: mirror.txHash,
+          tokenId: mirror.tokenId,
+          card: st.card,
+          explorer: `https://robinhoodchain.blockscout.com/tx/${mirror.txHash}`,
+        })
+      );
+      console.log(`[fletcher-acp] job ${jobId}: delivered marketplace card (mint ${mirror.txHash})`);
+    } else if (st.ok) {
+      // A bought card can NEVER auto-sell (the turbo Common cash-out is gacha-only), so ok:true
+      // without a mirror mint is a contract violation, not a payout — reject. The escrow
+      // remainder refunds; the transferred money follows the saga's card-or-refund guarantee.
+      console.error(`[fletcher-acp] ALERT job ${jobId}: market-buy status ok WITHOUT a mirror mint (state ${String(st.state)}) — treating as failure; investigate the saga`);
+      await session.sendMessage("The purchase did not produce a card mint. The escrowed remainder refunds automatically; the transferred funds return via the buy saga's refund guarantee.");
+      await session.reject("market buy ok without mirror mint");
+    } else {
+      await session.sendMessage(`The purchase did not complete (${String(st.state)}). The transferred funds return to your wallet via the buy saga's refund path; the escrowed remainder refunds automatically.`);
+      await session.reject(String(st.error ?? "market buy failed"));
+      console.log(`[fletcher-acp] job ${jobId}: market buy rejected (${String(st.state)})`);
+    }
+    return;
+  }
+  // Funded (fund-transfer) money already moved, so a timeout must be as loud as every other
+  // funded abort: the saga may still complete (late card) or refund via its own guarantee —
+  // either way the operator must reconcile this job by hand against /acp/status.
+  console.error(`[fletcher-acp] ALERT job ${jobId}: funded (fund-transfer) but the market buy did not reach terminal within the SLA — saga may still complete or refund on its own; reconcile buyer ${recipient} (card ${cardMint}) manually`);
+  await session.sendMessage("The purchase did not complete within the SLA, so the job was closed. If the card arrives late or the buy fails, support will reconcile the transferred funds to your wallet.");
+  await session.reject("market buy timed out");
 }
 
 async function main(): Promise<void> {
@@ -167,13 +358,10 @@ async function main(): Promise<void> {
     }
   }
 
-  // Mirror of the worker's costToFrontUsdc (src/acp-rip.ts): pack price + $0.25 + 0.1% bridge
-  // buffer, computed in integer micro-USDG so the transfer request equals what /acp/fulfill
-  // deposits to the saga — the buyer's transferred money funds the rip exactly, none stranded.
-  function transferAmountUsd(priceUsd: number): number {
-    const micro = BigInt(Math.round(priceUsd * 1_000_000));
-    return Number(micro + 250_000n + micro / 1000n) / 1_000_000;
-  }
+  // transferAmountUsd / costToServeMicro (module level) mirror the worker's costToFrontUsdc
+  // (src/acp-rip.ts): pack price + $0.25 + 0.1% bridge buffer, computed in integer micro-USDG
+  // so the transfer request equals what the worker deposits to the saga — the buyer's
+  // transferred money funds the rip exactly, none stranded.
 
   function machineForOffering(name: string | undefined): Machine | undefined {
     if (!name) return undefined;
@@ -233,6 +421,57 @@ async function main(): Promise<void> {
           await session.reject("unsupported offering");
           return;
         }
+        // PHASE 2 — dynamic marketplace offering: quote the LIVE listing price instead of a
+        // machine's fixed price. Must branch BEFORE machineForOffering (its ACP_MACHINE legacy
+        // fallback would otherwise map this offering to a gacha machine).
+        if (offering.name === DYNAMIC_OFFERING_NAME) {
+          if (!offering.requiredFunds) {
+            // Misregistration guard: dynamic buys are only safe no-float (the card cost must
+            // move from the buyer at funding). Never quote a float version.
+            await session.sendMessage("This offering is misconfigured on our side. Please try again later.");
+            await session.reject("dynamic offering must be registered requiredFunds:true");
+            return;
+          }
+          const parsed = parseMarketRequirement(entry.content);
+          if (!parsed.ok) {
+            await session.sendMessage(`Please send a valid requirement: {"cardMint":"<base58 Solana mint from ${WORKER_URL}/member-listings>","maxPriceUsd":<number>}. Problem: ${parsed.error}.`);
+            await session.reject("malformed market requirement");
+            return;
+          }
+          const { cardMint, maxPriceUsd } = parsed.req;
+          const q = await marketQuote(cardMint);
+          if (!q.ok) {
+            if (q.reason === "unavailable") {
+              await session.sendMessage(`Card ${cardMint} is not listed on the FLETCHER member marketplace right now. Live listings: ${WORKER_URL}/member-listings`);
+              await session.reject("card not listed right now");
+            } else {
+              await session.sendMessage(`Could not price the listing right now (${String(q.error)}). Please try again later.`);
+              await session.reject("market quote failed");
+            }
+            return;
+          }
+          if (q.priceUsd > maxPriceUsd) {
+            await session.sendMessage(`Card ${cardMint} is live at $${q.priceUsd}, above your maxPriceUsd of $${maxPriceUsd}. Open a new job with a higher max if you still want it.`);
+            await session.reject("live price above buyer max");
+            return;
+          }
+          if (q.priceUsd > MAX_JOB_USD) {
+            await session.sendMessage(`This listing ($${q.priceUsd}) is not yet enabled for agents (exceeds the current agent cap of $${MAX_JOB_USD}).`);
+            await session.reject("price above agent cap");
+            return;
+          }
+          const total = totalPriceUsd(q.priceUsd);
+          const transferUsd = transferAmountUsd(q.priceUsd);
+          await session.setBudgetWithFundRequest(
+            AssetToken.usdc(total, session.chainId),
+            AssetToken.usdc(transferUsd, session.chainId),
+            sellerAddressRaw as `0x${string}`
+          );
+          console.log(
+            `[fletcher-acp] job ${session.jobId}: quoted $${total} for "${offering.name}" (card ${cardMint} live $${q.priceUsd}; $${transferUsd} transfers at funding — no-float)`
+          );
+          return;
+        }
         const machine = machineForOffering(name);
         if (!machine) {
           await session.sendMessage(`Offering "${offering.name}" is temporarily unavailable (no live machine behind it right now). Please try again later.`);
@@ -278,6 +517,13 @@ async function main(): Promise<void> {
         const recipient = session.job?.clientAddress; // the BUYER — the graded-card mirror mints to them
         const name = session.job?.description;
         const offering = name ? offeringsByName.get(name) : undefined;
+        // PHASE 2 — dynamic marketplace jobs route to the market-buy flow. Checked on the raw
+        // name (not the registry snapshot) and BEFORE machineForOffering, whose ACP_MACHINE
+        // legacy fallback would otherwise rip a gacha machine for a marketplace job.
+        if (name === DYNAMIC_OFFERING_NAME) {
+          await fulfillMarketJob(session, offering);
+          return;
+        }
         const machine = machineForOffering(name);
         if (!recipient) {
           await session.reject("no buyer address on the job");

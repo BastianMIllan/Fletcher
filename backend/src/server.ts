@@ -79,6 +79,11 @@ export type StakeRaffleProvider = {
 export type AcpProvider = {
   startFulfill: (input: { jobId: string; recipient: `0x${string}`; machineSlug: string; turbo?: boolean; refundTo?: `0x${string}` }) => Promise<{ sagaId: string; started: boolean; error?: string }>;
   statusFulfill: (jobId: string) => Promise<{ ok: boolean; terminal: boolean; state: string; sagaId: string; card?: unknown; mirror?: unknown; autoSoldUsd?: number; error?: string }>;
+  /** MARKET BUY (dynamic offering "buy a listed graded card") — POST /acp/market-quote reads the
+   *  LIVE ask; POST /acp/market-buy funds + fulfills at it. Optional so an older provider build
+   *  still satisfies the type. Member-path buys report through statusFulfill like everything else. */
+  quoteMarketBuy?: (cardMint: string) => Promise<{ available: boolean; priceUsd?: number; source?: "member" | "cc"; name?: string; image?: string; error?: string }>;
+  startMarketBuy?: (input: { jobId: string; recipient: `0x${string}`; cardMint: string; maxPriceUsd: number; refundTo?: `0x${string}` }) => Promise<{ sagaId: string; started: boolean; priceUsd?: number; error?: string }>;
 };
 
 const startedAt = Date.now();
@@ -870,6 +875,44 @@ export async function route(
     try {
       const r = await acp.statusFulfill(b.jobId);
       return { status: 200, body: r as unknown as Record<string, unknown> };
+    } catch (e) {
+      return { status: 500, body: { error: String((e as { message?: string })?.message ?? e).slice(0, 200) } };
+    }
+  }
+  if (method === "POST" && path === "/acp/market-quote") {
+    // ACP seller service -> LIVE price + path for a specific listed card (read-only; the seller
+    // quotes the buyer from this BEFORE requesting funds). Token-gated (ACP_FULFILL_TOKEN).
+    const b = (body ?? {}) as { token?: string; cardMint?: string };
+    const expected = process.env.ACP_FULFILL_TOKEN;
+    if (!expected || b.token !== expected) return { status: 401, body: { error: "unauthorized" } };
+    if (!acp?.quoteMarketBuy) return { status: 400, body: { error: "acp market buys not configured" } };
+    if (!b.cardMint || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(b.cardMint)) {
+      return { status: 400, body: { error: "need cardMint (Solana base58 address)" } };
+    }
+    try {
+      return { status: 200, body: (await acp.quoteMarketBuy(b.cardMint)) as unknown as Record<string, unknown> };
+    } catch (e) {
+      return { status: 500, body: { error: String((e as { message?: string })?.message ?? e).slice(0, 200) } };
+    }
+  }
+  if (method === "POST" && path === "/acp/market-buy") {
+    // ACP seller service -> arm + fund a MARKET BUY for a FUNDED ACP job. Token-gated, idempotent
+    // (sagaId derived from jobId); rejects when the live ask exceeds the buyer's maxPriceUsd.
+    // Poll the SAME /acp/status to terminal (member-path buys report through it too).
+    const b = (body ?? {}) as { token?: string; jobId?: string; recipient?: string; cardMint?: string; maxPriceUsd?: number; refundTo?: string };
+    const expected = process.env.ACP_FULFILL_TOKEN;
+    if (!expected || b.token !== expected) return { status: 401, body: { error: "unauthorized" } };
+    if (!acp?.startMarketBuy) return { status: 400, body: { error: "acp market buys not configured" } };
+    if (!b.jobId || !/^0x[0-9a-fA-F]{40}$/.test(String(b.recipient)) || !b.cardMint || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(String(b.cardMint))) {
+      return { status: 400, body: { error: "need jobId, recipient (0x address), cardMint (Solana base58 address)" } };
+    }
+    if (!(Number(b.maxPriceUsd) > 0)) return { status: 400, body: { error: "need maxPriceUsd > 0" } };
+    if (b.refundTo !== undefined && !/^0x[0-9a-fA-F]{40}$/.test(String(b.refundTo))) {
+      return { status: 400, body: { error: "refundTo must be a 0x address when provided" } };
+    }
+    try {
+      const r = await acp.startMarketBuy({ jobId: b.jobId, recipient: b.recipient as `0x${string}`, cardMint: b.cardMint, maxPriceUsd: Number(b.maxPriceUsd), refundTo: b.refundTo as `0x${string}` | undefined });
+      return { status: r.started ? 200 : 400, body: r as unknown as Record<string, unknown> };
     } catch (e) {
       return { status: 500, body: { error: String((e as { message?: string })?.message ?? e).slice(0, 200) } };
     }
