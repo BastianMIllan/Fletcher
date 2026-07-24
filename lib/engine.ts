@@ -141,6 +141,22 @@ export const MACHINES: Machine[] = [
     category: "Sports",
     buybackPct: 90,
   },
+  // CC's 12 per-sport machines (launched 2026-07-22): Football / Soccer / Baseball / Basketball,
+  // each in $50 / $100 / $250. Numbers refresh live via listMachines(); these are fallbacks from
+  // the live rows at add time. The three $50s marked public:false on CC (football/baseball/
+  // basketball) are in PRIVATE_MACHINES; soccer_50 is public and runs a 90% buyback (CC's data).
+  { ...machine("football_50", "Football Pack", 50, 55, "", "linear-gradient(150deg,#b5651d,#5c2e0d)", "#b5651d", 591, odds(0.8, 0.15, 0.04, 0.01)), category: "Sports" },
+  { ...machine("football_100", "Football Elite Pack", 100, 105, "", "linear-gradient(150deg,#b5651d,#5c2e0d)", "#b5651d", 600, odds(0.75, 0.2, 0.04, 0.01)), category: "Sports", buybackPct: 90 },
+  { ...machine("football_250", "Football Legendary Pack", 250, 262, "", "linear-gradient(150deg,#b5651d,#5c2e0d)", "#b5651d", 411, odds(0.75, 0.2, 0.04, 0.01)), category: "Sports", buybackPct: 90 },
+  { ...machine("soccer_50", "Soccer Pack", 50, 52, "", "linear-gradient(150deg,#22c55e,#0a5c2e)", "#22c55e", 259, odds(0.8, 0.15, 0.04, 0.01)), category: "Sports", buybackPct: 90 },
+  { ...machine("soccer_100", "Soccer Elite Pack", 100, 104, "", "linear-gradient(150deg,#22c55e,#0a5c2e)", "#22c55e", 239, odds(0.75, 0.2, 0.04, 0.01)), category: "Sports", buybackPct: 90 },
+  { ...machine("soccer_250", "Soccer Legendary Pack", 250, 263, "", "linear-gradient(150deg,#22c55e,#0a5c2e)", "#22c55e", 177, odds(0.75, 0.2, 0.04, 0.01)), category: "Sports", buybackPct: 90 },
+  { ...machine("baseball_50", "Baseball Pack", 50, 55, "", "linear-gradient(150deg,#e23b3b,#7a1f1f)", "#e23b3b", 723, odds(0.8, 0.15, 0.04, 0.01)), category: "Sports" },
+  { ...machine("baseball_100", "Baseball Elite Pack", 100, 105, "", "linear-gradient(150deg,#e23b3b,#7a1f1f)", "#e23b3b", 684, odds(0.75, 0.2, 0.04, 0.01)), category: "Sports", buybackPct: 90 },
+  { ...machine("baseball_250", "Baseball Legendary Pack", 250, 261, "", "linear-gradient(150deg,#e23b3b,#7a1f1f)", "#e23b3b", 383, odds(0.75, 0.2, 0.04, 0.01)), category: "Sports", buybackPct: 90 },
+  { ...machine("basketball_50", "Basketball Pack", 50, 56, "", "linear-gradient(150deg,#ff7a3d,#8a3d12)", "#ff7a3d", 472, odds(0.8, 0.15, 0.04, 0.01)), category: "Sports" },
+  { ...machine("basketball_100", "Basketball Elite Pack", 100, 105, "", "linear-gradient(150deg,#ff7a3d,#8a3d12)", "#ff7a3d", 527, odds(0.75, 0.2, 0.04, 0.01)), category: "Sports", buybackPct: 90 },
+  { ...machine("basketball_250", "Basketball Legendary Pack", 250, 262, "", "linear-gradient(150deg,#ff7a3d,#8a3d12)", "#ff7a3d", 301, odds(0.75, 0.2, 0.04, 0.01)), category: "Sports", buybackPct: 90 },
   // Marvel — CC's two comic gachas (espider_25 / espider_50): graded slabs and comics
   // (1973 Amazing Spider-Man, Spider-Man 2099 CGC 9.8…). CC marks both `public:false` and
   // creator-owned, so they're absent from CC's storefront but sell keylessly like any other
