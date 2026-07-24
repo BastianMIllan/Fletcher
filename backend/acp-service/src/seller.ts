@@ -167,6 +167,14 @@ async function main(): Promise<void> {
     }
   }
 
+  // Mirror of the worker's costToFrontUsdc (src/acp-rip.ts): pack price + $0.25 + 0.1% bridge
+  // buffer, computed in integer micro-USDG so the transfer request equals what /acp/fulfill
+  // deposits to the saga — the buyer's transferred money funds the rip exactly, none stranded.
+  function transferAmountUsd(priceUsd: number): number {
+    const micro = BigInt(Math.round(priceUsd * 1_000_000));
+    return Number(micro + 250_000n + micro / 1000n) / 1_000_000;
+  }
+
   function machineForOffering(name: string | undefined): Machine | undefined {
     if (!name) return undefined;
     const mapped = machinesByOffering.get(name);
@@ -240,8 +248,27 @@ async function main(): Promise<void> {
         // PHASE 2 EXTENSION POINT (dynamic marketplace offering): resolve the live
         // price from the requirement payload (e.g. { listingId }) via the worker,
         // then setBudget(livePrice) here instead of offering.priceValue.
-        await session.setBudget(AssetToken.usdc(offering.priceValue, session.chainId));
-        console.log(`[fletcher-acp] job ${session.jobId}: quoted $${offering.priceValue} for "${offering.name}" (machine ${machine.slug})`);
+        //
+        // NO-FLOAT (offerings registered with requiredFunds:true): quote via the fund-transfer
+        // flow — at funding, the PACK COST (price + the worker's exact bridge buffer) moves
+        // straight from the buyer to the provider wallet and funds the rip IN TRANSIT; the
+        // owner parks no capital. Only the remainder (platform fee + margin) sits in escrow
+        // until delivery. Legacy offerings (requiredFunds:false) keep plain setBudget, which
+        // requires the provider wallet to front the pack cost (the original float model).
+        if (offering.requiredFunds) {
+          const transferUsd = transferAmountUsd(machine.priceUsd);
+          await session.setBudgetWithFundRequest(
+            AssetToken.usdc(offering.priceValue, session.chainId),
+            AssetToken.usdc(transferUsd, session.chainId),
+            sellerAddressRaw as `0x${string}`
+          );
+          console.log(
+            `[fletcher-acp] job ${session.jobId}: quoted $${offering.priceValue} for "${offering.name}" (machine ${machine.slug}; $${transferUsd} transfers at funding — no-float)`
+          );
+        } else {
+          await session.setBudget(AssetToken.usdc(offering.priceValue, session.chainId));
+          console.log(`[fletcher-acp] job ${session.jobId}: quoted $${offering.priceValue} for "${offering.name}" (machine ${machine.slug})`);
+        }
         return;
       }
 
@@ -257,15 +284,36 @@ async function main(): Promise<void> {
           return;
         }
         if (!machine) {
-          await session.sendMessage("The machine behind this offering is no longer available. The escrow will refund you.");
+          // requiredFunds jobs already transferred the pack cost to the provider wallet at
+          // funding — a reject here returns only the escrowed remainder, so the transferred
+          // portion must go back manually. Log LOUDLY for the operator.
+          if (offering?.requiredFunds) {
+            console.error(`[fletcher-acp] ALERT job ${jobId}: funded (fund-transfer) but machine mapping lost — buyer ${recipient} must be manually refunded the transferred pack cost`);
+            await session.sendMessage("The machine behind this offering became unavailable. The escrowed remainder refunds automatically; the transferred pack cost will be returned to your wallet by support.");
+          } else {
+            await session.sendMessage("The machine behind this offering is no longer available. The escrow will refund you.");
+          }
           await session.reject("offering lost its machine mapping before fulfillment");
           return;
         }
         const turbo = effectiveTurbo(requirementFor(session), machine);
 
-        const start = await workerPost("/acp/fulfill", { jobId, recipient, machineSlug: machine.slug, turbo });
+        // NO-FLOAT: for fund-transfer jobs the rip's refund path routes to the BUYER's wallet
+        // (their transferred money returns to them on any failure), not the provider wallet.
+        const start = await workerPost("/acp/fulfill", {
+          jobId,
+          recipient,
+          machineSlug: machine.slug,
+          turbo,
+          ...(offering?.requiredFunds ? { refundTo: recipient } : {}),
+        });
         if (!start.started) {
-          await session.sendMessage(`Could not start the rip: ${String(start.error ?? "unknown")}`);
+          if (offering?.requiredFunds) {
+            console.error(`[fletcher-acp] ALERT job ${jobId}: funded (fund-transfer) but fulfill failed to start (${String(start.error ?? "unknown")}) — buyer ${recipient} must be manually refunded the transferred pack cost`);
+            await session.sendMessage(`Could not start the rip: ${String(start.error ?? "unknown")}. The escrowed remainder refunds automatically; the transferred pack cost will be returned to your wallet by support.`);
+          } else {
+            await session.sendMessage(`Could not start the rip: ${String(start.error ?? "unknown")}`);
+          }
           await session.reject("fulfillment failed to start");
           return;
         }

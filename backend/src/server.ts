@@ -76,7 +76,7 @@ export type StakeRaffleProvider = {
  *  running acp-node-v2) calls these to turn a funded ACP job into a real pack rip. Token-gated by
  *  ACP_FULFILL_TOKEN — served at POST /acp/fulfill (arm+fund) and POST /acp/status (poll to terminal). */
 export type AcpProvider = {
-  startFulfill: (input: { jobId: string; recipient: `0x${string}`; machineSlug: string; turbo?: boolean }) => Promise<{ sagaId: string; started: boolean; error?: string }>;
+  startFulfill: (input: { jobId: string; recipient: `0x${string}`; machineSlug: string; turbo?: boolean; refundTo?: `0x${string}` }) => Promise<{ sagaId: string; started: boolean; error?: string }>;
   statusFulfill: (jobId: string) => Promise<{ ok: boolean; terminal: boolean; state: string; sagaId: string; card?: unknown; mirror?: unknown; autoSoldUsd?: number; error?: string }>;
 };
 
@@ -784,15 +784,20 @@ export async function route(
   if (method === "POST" && path === "/acp/fulfill") {
     // ACP seller service -> arm + fund a rip for a FUNDED ACP job. Token-gated (ACP_FULFILL_TOKEN).
     // Idempotent (sagaId is derived from jobId); returns fast, then poll /acp/status.
-    const b = (body ?? {}) as { token?: string; jobId?: string; recipient?: string; machineSlug?: string; turbo?: boolean };
+    const b = (body ?? {}) as { token?: string; jobId?: string; recipient?: string; machineSlug?: string; turbo?: boolean; refundTo?: string };
     const expected = process.env.ACP_FULFILL_TOKEN;
     if (!expected || b.token !== expected) return { status: 401, body: { error: "unauthorized" } };
     if (!acp) return { status: 400, body: { error: "acp not configured" } };
     if (!b.jobId || !/^0x[0-9a-fA-F]{40}$/.test(String(b.recipient)) || !b.machineSlug) {
       return { status: 400, body: { error: "need jobId, recipient (0x address), machineSlug" } };
     }
+    // Optional NO-FLOAT refund routing: when the buyer's money funded the rip (fund-transfer
+    // offering), refunds go to the buyer's wallet instead of the provider wallet.
+    if (b.refundTo !== undefined && !/^0x[0-9a-fA-F]{40}$/.test(String(b.refundTo))) {
+      return { status: 400, body: { error: "refundTo must be a 0x address when provided" } };
+    }
     try {
-      const r = await acp.startFulfill({ jobId: b.jobId, recipient: b.recipient as `0x${string}`, machineSlug: b.machineSlug, turbo: b.turbo });
+      const r = await acp.startFulfill({ jobId: b.jobId, recipient: b.recipient as `0x${string}`, machineSlug: b.machineSlug, turbo: b.turbo, refundTo: b.refundTo as `0x${string}` | undefined });
       return { status: r.started ? 200 : 400, body: r as unknown as Record<string, unknown> };
     } catch (e) {
       return { status: 500, body: { error: String((e as { message?: string })?.message ?? e).slice(0, 200) } };

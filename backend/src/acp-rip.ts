@@ -63,7 +63,7 @@ export type AcpRipConfig = {
 };
 
 export function acpRip(cfg: AcpRipConfig): {
-  startFulfill: (input: { jobId: string; recipient: Hex; machineSlug: string; turbo?: boolean }) => Promise<{ sagaId: Hex; started: boolean; error?: string }>;
+  startFulfill: (input: { jobId: string; recipient: Hex; machineSlug: string; turbo?: boolean; refundTo?: Hex }) => Promise<{ sagaId: Hex; started: boolean; error?: string }>;
   statusFulfill: (jobId: string) => Promise<AcpFulfillResult>;
   packPriceUsd: (machineSlug: string) => Promise<number>;
   costToFrontUsdc: (machineSlug: string) => Promise<bigint>;
@@ -92,7 +92,7 @@ export function acpRip(cfg: AcpRipConfig): {
   }
 
   /** Arm + fund the rip for a funded ACP job. Idempotent: safe to call twice for the same jobId. */
-  async function startFulfill(input: { jobId: string; recipient: Hex; machineSlug: string; turbo?: boolean }): Promise<{ sagaId: Hex; started: boolean; error?: string }> {
+  async function startFulfill(input: { jobId: string; recipient: Hex; machineSlug: string; turbo?: boolean; refundTo?: Hex }): Promise<{ sagaId: Hex; started: boolean; error?: string }> {
     const sagaId = sagaIdForJob(input.jobId);
 
     // Idempotency: if this saga is already in flight, don't re-arm or re-fund.
@@ -106,7 +106,10 @@ export function acpRip(cfg: AcpRipConfig): {
       return { sagaId, started: false, error: "acp provider wallet underfunded" };
     }
 
-    // Mint to the BUYER; refunds route back to the provider wallet (never the buyer).
+    // Mint to the BUYER. Refund routing depends on the funding model:
+    //  - float (legacy offering): the provider wallet fronted the deposit -> refunds return there.
+    //  - NO-FLOAT (fund-transfer offering): the BUYER's transferred money funded the deposit ->
+    //    the seller passes refundTo=buyer so a failed rip returns THEIR money to THEIR wallet.
     await cfg.worker.startRip({
       id: sagaId,
       user: { base: input.recipient },
@@ -115,7 +118,7 @@ export function acpRip(cfg: AcpRipConfig): {
       gachaCostUsdc: deposit.toString(), // equal => no fee split; the whole deposit bridges to Solana
       vaultRecipient: cfg.vaultRecipient,
       via: "acp",
-      giftPayer: cfg.providerSigner.address as Hex,
+      giftPayer: input.refundTo ?? (cfg.providerSigner.address as Hex),
       turbo: input.turbo,
     });
 

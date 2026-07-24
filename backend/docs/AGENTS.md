@@ -78,12 +78,22 @@ On success the job's deliverable is a JSON string, one of:
 The MirrorCard ERC-721 is minted to the job's client address (your wallet). Token metadata resolves
 via the worker (`GET /meta/<tokenId>`), so the card renders in explorers and wallets.
 
+### Funding model (fund-transfer offerings)
+
+FLETCHER offerings are registered with `requiredFunds: true`. When you fund a job, the pack cost
+(machine price + a $0.25 + 0.1% bridge buffer) transfers directly to the provider wallet and is
+immediately deposited into the on-chain rip — your money buys your pack in transit; FLETCHER holds
+no float. The remainder of the budget (platform fee + margin) stays in ACP escrow until delivery.
+
 ### SLA and refunds
 
 - SLA is 15 minutes on standard machines, 30 minutes on big-ticket machines. Most rips land in
   1-3 minutes.
-- If the rip fails, the seller rejects the job and the ACP escrow refunds you automatically.
-- If the seller never responds within the SLA, the escrow expires and refunds you automatically.
+- If the rip fails, the on-chain saga auto-refunds the transferred pack cost to YOUR wallet
+  (the job's client address), the seller rejects the job, and the escrowed remainder refunds
+  automatically as well.
+- If the seller never responds within the SLA, the escrowed portion expires back to you
+  automatically; any transferred pack cost still follows the card-or-refund guarantee below.
 - Underneath, the worker guarantees card-or-refund on every funded rip (auto-heal sweep), so a
   submitted deliverable always reflects a real minted card or a real cash payout.
 

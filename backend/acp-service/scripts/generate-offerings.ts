@@ -99,7 +99,12 @@ type OfferingSpec = {
   description: string;
   priceType: "fixed";
   priceValue: number;
-  requiredFunds: false; // plain service job — setBudget throws on FundTransfer jobs (research-verified.md)
+  // NO-FLOAT: true — the seller quotes via setBudgetWithFundRequest, so at funding the pack
+  // cost (price + $0.25 + 0.1% bridge buffer) transfers straight from the buyer to the
+  // provider wallet and funds the rip in transit; only the fee/margin remainder stays in
+  // escrow. The owner parks no capital. (The legacy pre-format offering stays
+  // requiredFunds:false and keeps the old float path.)
+  requiredFunds: true;
   slaMinutes: number;
   requirements: Record<string, unknown>;
   deliverable: string;
@@ -109,7 +114,7 @@ type OfferingSpec = {
     ccPriceUsd: number;
     evUsd: number;
     netAfterPlatformFeeUsd: number; // priceValue * 0.95 (what the escrow releases to us)
-    costToServeUsd: number; // ccPrice * 1.001 + 0.25 (pack + bridge buffer the provider wallet fronts)
+    costToServeUsd: number; // ccPrice * 1.001 + 0.25 (pack + bridge buffer; transfers from the buyer at funding)
     registerLater: boolean; // above MAX_JOB_USD — generate now, register when the cap is raised
   };
 };
@@ -126,7 +131,7 @@ function buildOffering(m: Machine, maxJobUsd: number): OfferingSpec {
       `guaranteed: if no card is delivered the job is rejected and escrow refunds you.${turboLine}`,
     priceType: "fixed",
     priceValue,
-    requiredFunds: false,
+    requiredFunds: true,
     slaMinutes: slaMinutesFor(m.priceUsd),
     requirements: requirementsFor(m),
     deliverable: deliverableFor(m),
@@ -220,10 +225,12 @@ async function main(): Promise<void> {
   lines.push("  - priceValue = ceil((ccPrice * 1.001 + 0.25) / 0.95): covers the 5% on-chain platform fee");
   lines.push("    plus the bridge buffer, whole-dollar round-up as margin. Buyer-engaged evaluators cost a");
   lines.push("    further 5% (evaluatorFeeBP) — those jobs run ~5% under water; accepted for launch.");
-  lines.push("  - Keep requiredFunds OFF (plain service job) — the seller quotes with plain setBudget.");
-  lines.push(`  - The seller refuses jobs above MAX_JOB_USD ($${maxJobUsd}); 'register later' entries stay unregistered`);
-  lines.push("    until the cap (and provider-wallet float) is raised. Every rip is fronted from the provider");
-  lines.push("    wallet, so idle float must cover the largest registered machine.");
+  lines.push("  - requiredFunds is ON (NO-FLOAT): at funding the pack cost transfers straight from the");
+  lines.push("    buyer to the provider wallet and funds the rip in transit — the owner parks no capital.");
+  lines.push("    The seller quotes these via setBudgetWithFundRequest; failed rips auto-refund the BUYER.");
+  lines.push(`  - The seller refuses jobs above MAX_JOB_USD ($${maxJobUsd}) — with no-float this cap is an`);
+  lines.push("    operational/SLA risk dial, not a capital requirement; raise it after a sandbox test of a");
+  lines.push("    fund-transfer job passes end-to-end.");
   lines.push("");
   lines.push(`REGISTER NOW (${now.length}):`);
   for (const o of now) {
