@@ -2631,17 +2631,31 @@ export class Worker {
       const treasury = this.cfg.treasury.toLowerCase();
       const desk = this.cfg.desk?.toLowerCase();
       const byOwner = new Map<string, HolderSlab[]>();
-      for (let id = 1; id < Math.min(next, 500); id++) {
-        try {
-          const owner = (await mc.ownerOf(id)).toLowerCase();
-          if (owner === treasury || owner === desk) continue; // custody, not holding
+      // Scan EVERY minted token. This was capped at `Math.min(next, 500)`, so once supply passed
+      // 500 any tokenId >= 500 silently vanished from inventory / holders / profile even though the
+      // owner still held it. ownerOf is batched in parallel chunks so the full scan stays fast as
+      // supply grows (still one scan per 5-min cache window). A card only lands under a wallet when
+      // that wallet is its CURRENT on-chain owner, so sold and custody cards are excluded here.
+      const OWNER_CHUNK = 40;
+      for (let start = 1; start < next; start += OWNER_CHUNK) {
+        const ids: number[] = [];
+        for (let id = start; id < Math.min(start + OWNER_CHUNK, next); id++) ids.push(id);
+        const owners = await Promise.all(ids.map((id) => mc.ownerOf(id).then((o) => o.toLowerCase()).catch(() => null)));
+        for (let k = 0; k < ids.length; k++) {
+          const id = ids[k]!;
+          const owner = owners[k];
+          if (!owner || owner === treasury || owner === desk) continue; // burned / sold / custody — not holding
           let card = index.get(String(id))?.card;
           if (!card) {
             // minted by another instance / restored state — the Solana metadata is the fallback
-            const b32 = await mc.solanaMint(id);
-            const mint = bs58.encode(Buffer.from(b32.slice(2), "hex"));
-            const sol = await this.solanaNftMeta(mint);
-            card = { mint, name: sol.name ?? "Graded Card", rarity: sol.rarity ?? "Uncommon", insuredUsd: sol.insuredUsd ?? 0, image: sol.image, back: sol.back };
+            try {
+              const b32 = await mc.solanaMint(id);
+              const mint = bs58.encode(Buffer.from(b32.slice(2), "hex"));
+              const sol = await this.solanaNftMeta(mint);
+              card = { mint, name: sol.name ?? "Graded Card", rarity: sol.rarity ?? "Uncommon", insuredUsd: sol.insuredUsd ?? 0, image: sol.image, back: sol.back };
+            } catch {
+              continue; // metadata unresolvable — skip this token
+            }
           }
           const slab: HolderSlab = {
             tokenId: String(id),
@@ -2657,8 +2671,6 @@ export class Worker {
           const list = byOwner.get(owner) ?? [];
           list.push(slab);
           byOwner.set(owner, list);
-        } catch {
-          /* burned/nonexistent id — skip */
         }
       }
       this.holdersCache = { at: Date.now(), byOwner };
