@@ -27,6 +27,18 @@ import { isReferralPaid, markReferralPaid } from "./referral";
 import type { RedemptionQuote } from "./domain/shipping";
 import { isRedeemPaid, markRedeemPaid, markMintRedeemed } from "./redeem-guards";
 
+/** MirrorCard.State enum -> label (mirrors wrapper/contracts/MirrorCard.sol). Exposed on the
+ *  tokenId-keyed integration endpoints so a consuming machine can gate on lifecycle. */
+const MIRROR_STATE_LABELS: Record<number, string> = {
+  0: "None",
+  1: "Free",
+  2: "ListedBase",
+  3: "ListedCC",
+  4: "Redeeming",
+  5: "SellingToScalpers",
+  6: "Syncing",
+};
+
 /** Defensive: older sagas stored CC's raw nftWon OBJECT as `name` (pre-parseWon bug, crashed
  *  the reveal). Sanitize on the way out so every API response carries plain strings. */
 function sanitizeCard(card?: CardRef): CardRef | undefined {
@@ -2810,6 +2822,107 @@ export class Worker {
     };
     this.cardByMintCache.set(mint, out);
     return out;
+  }
+
+  /** Resolve a mirror TOKEN ID to its backing Solana mint + on-chain state + owner. Returns null for
+   *  a non-existent/burned token (ownerOf reverts). Shared by cardByToken/valueByToken. */
+  private async mirrorOnChain(tokenId: string): Promise<{ mint: string; state: number; owner: string } | null> {
+    const { Contract } = await import("ethers");
+    const mc = new Contract(
+      this.cfg.mirror.address,
+      [
+        "function solanaMint(uint256) view returns (bytes32)",
+        "function state(uint256) view returns (uint8)",
+        "function ownerOf(uint256) view returns (address)",
+      ],
+      this.cfg.evm.signer
+    ) as unknown as {
+      solanaMint(id: string): Promise<string>;
+      state(id: string): Promise<bigint>;
+      ownerOf(id: string): Promise<string>;
+    };
+    let b32: string;
+    let st: bigint;
+    let owner: string;
+    try {
+      [b32, st, owner] = await Promise.all([mc.solanaMint(tokenId), mc.state(tokenId), mc.ownerOf(tokenId)]);
+    } catch {
+      return null; // token doesn't exist / burned — ownerOf reverts
+    }
+    if (!b32 || b32 === "0x" + "0".repeat(64)) return null;
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const bs58 = require("bs58") as { encode(b: Buffer | Uint8Array): string };
+    return { mint: bs58.encode(Buffer.from(b32.slice(2), "hex")), state: Number(st), owner };
+  }
+
+  /** Public integration endpoint (GET /card-by-token/<id>): normalized card for a mirror TOKEN ID —
+   *  the shape an external machine (e.g. the RWA acquisition machine) reads to display/price a
+   *  deposited or won mirror. Discrete grade/set/year fields, the full raw attribute map (authoritative),
+   *  and the live on-chain state + owner. Returns null for an unknown token. */
+  async cardByToken(tokenId: string): Promise<
+    | {
+        tokenId: string;
+        mint: string;
+        name?: string;
+        image?: string;
+        back?: string;
+        gradingCompany?: string;
+        grade?: string;
+        gradeNum?: string;
+        set?: string;
+        year?: string;
+        insuredUsd: number;
+        state: number;
+        stateLabel: string;
+        owner: string;
+        attrs: Record<string, string>;
+      }
+    | null
+  > {
+    const on = await this.mirrorOnChain(tokenId);
+    if (!on) return null;
+    const card = await this.cardByMint(on.mint).catch(() => null); // RPC blip -> null; still return on-chain facts
+    const a = card?.attrs ?? {};
+    return {
+      tokenId: String(tokenId),
+      mint: on.mint,
+      name: card?.name,
+      image: card?.image,
+      back: card?.back,
+      gradingCompany: a["Grading Company"] || undefined,
+      grade: card?.grade,
+      gradeNum: a["GradeNum"] || undefined,
+      set: a["Set"] || a["Set Name"] || undefined,
+      year: card?.year,
+      insuredUsd: card?.valueUsd ?? 0,
+      state: on.state,
+      stateLabel: MIRROR_STATE_LABELS[on.state] ?? String(on.state),
+      owner: on.owner,
+      attrs: a,
+    };
+  }
+
+  /** Public integration endpoint (GET /value/<id>): live USD value for a mirror TOKEN ID — the CC
+   *  insured value plus the LIVE buyback quote (what it actually cashes out for right now). An external
+   *  machine prices prizes / cash-outs off this. Returns null for an unknown token. */
+  async valueByToken(tokenId: string): Promise<
+    | { tokenId: string; mint: string; insuredUsd: number; buyback: { available: boolean; usdc: string; usd: number }; state: number; stateLabel: string }
+    | null
+  > {
+    const on = await this.mirrorOnChain(tokenId);
+    if (!on) return null;
+    const [card, quote] = await Promise.all([
+      this.cardByMint(on.mint).catch(() => null),
+      this.sellQuote(on.mint).catch(() => ({ available: false, amountUsdc: "0" })),
+    ]);
+    return {
+      tokenId: String(tokenId),
+      mint: on.mint,
+      insuredUsd: card?.valueUsd ?? 0,
+      buyback: { available: quote.available, usdc: quote.amountUsdc, usd: Number(quote.amountUsdc) / 1e6 },
+      state: on.state,
+      stateLabel: MIRROR_STATE_LABELS[on.state] ?? String(on.state),
+    };
   }
 
   /**

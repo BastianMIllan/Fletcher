@@ -1266,6 +1266,36 @@ export async function route(
       return { status: 503, body: { error: "card metadata temporarily unavailable" }, headers: { "retry-after": "120", "cache-control": "no-store" } };
     }
   }
+  if (method === "GET" && path.startsWith("/card-by-token/")) {
+    // Normalized card for a mirror TOKEN ID — the shape an integrating machine (e.g. the RWA
+    // acquisition machine) reads to display/price a deposited or won mirror: mint, real grade/set/
+    // year, image, insured value, plus live on-chain state + owner. Short cache (state changes on
+    // transfer). Public + CORS (a machine frontend may call this cross-origin).
+    const tokenId = decodeURIComponent(path.slice("/card-by-token/".length));
+    if (!/^\d+$/.test(tokenId)) return { status: 400, body: { error: "invalid token id" } };
+    try {
+      const card = await worker.cardByToken(tokenId);
+      return card
+        ? { status: 200, body: card, headers: { "cache-control": "public, max-age=30", "access-control-allow-origin": "*" } }
+        : { status: 404, body: { error: "unknown token" }, headers: { "cache-control": "no-store" } };
+    } catch {
+      return { status: 503, body: { error: "card lookup temporarily unavailable" }, headers: { "retry-after": "120", "cache-control": "no-store" } };
+    }
+  }
+  if (method === "GET" && path.startsWith("/value/")) {
+    // Live USD value for a mirror TOKEN ID: CC insured value + the live buyback quote (what it
+    // actually cashes out for now). An integrating machine prices prizes / cash-outs off this.
+    const tokenId = decodeURIComponent(path.slice("/value/".length));
+    if (!/^\d+$/.test(tokenId)) return { status: 400, body: { error: "invalid token id" } };
+    try {
+      const v = await worker.valueByToken(tokenId);
+      return v
+        ? { status: 200, body: v, headers: { "cache-control": "public, max-age=15", "access-control-allow-origin": "*" } }
+        : { status: 404, body: { error: "unknown token" }, headers: { "cache-control": "no-store" } };
+    } catch {
+      return { status: 503, body: { error: "value lookup temporarily unavailable" }, headers: { "retry-after": "60", "cache-control": "no-store" } };
+    }
+  }
   if (method === "GET" && path.startsWith("/rips/")) {
     // A user's terminal rips + sells — the durable inventory + activity source.
     const user = decodeURIComponent(path.slice("/rips/".length));
