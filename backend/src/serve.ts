@@ -25,6 +25,7 @@ import { grailKeeper } from "./grail-keeper";
 import { hyperKeeper } from "./hyper-keeper";
 import { hyperReader, hyperFulfiller } from "./hyperpack";
 import { slabzReader, slabzKeeper } from "./slabz";
+import { mirrorThawer } from "./mirror-thaw";
 import { xLinkStore, xBot } from "./xbot";
 import { profileStore } from "./profiles";
 import { postStore } from "./posts";
@@ -291,6 +292,18 @@ async function main(): Promise<void> {
     : undefined;
   if (slabz) log(`SLABZ reader: ${process.env.SLABZ_ADDRESS} (+randomness keeper)`);
 
+  // MIRROR THAW KEEPER — the always-on half of the settlement fix. Every gift / marketplace buy /
+  // buyback return / RWA-machine win transfers a mirror to a non-mover, setting it to Syncing; this
+  // keeper submits a FLETCHER-signed thaw ack to settle() and flips it back to Free within a tick.
+  // THAW-ONLY (the verifier rejects burn acks), so the ack key is harmless if leaked. Reads the
+  // wired verifier + emitter from chain; the only new secret is ACK_SIGNER_KEY. Off (idle) until
+  // that key is set AND the verifier is wired — so it's safe to ship dark.
+  const thaw = process.env.ACK_SIGNER_KEY
+    ? mirrorThawer({ mirrorAddress: cfg.mirror.address, signer, ackSignerKey: env("ACK_SIGNER_KEY"), dataDir, log })
+    : undefined;
+  if (thaw) log("Mirror thaw keeper: armed (auto-thaws Syncing cards via the ack verifier)");
+  else log("Mirror thaw keeper: OFF (set ACK_SIGNER_KEY to auto-thaw gifted/bought/won cards)");
+
   // X BOT — tweet-to-rip. The link store (X account <-> wallet) is always on so users can
   // link before the bot itself launches; the bot needs the deployed XBotIntake + X API creds.
   const xlinks = xLinkStore(dataDir);
@@ -513,6 +526,7 @@ async function main(): Promise<void> {
       stakeRaffle?.tick() ?? Promise.resolve(), // STAKE RAFFLE: ingest stake events + daily ticket-weighted draw
       grailKeep?.tick() ?? Promise.resolve(), // GRAIL KEEPER: deliver commit-reveal randomness for hits
       telegram?.tick() ?? Promise.resolve(), // TELEGRAM: post new openings (giveaways + paid rips)
+      thaw?.tick() ?? Promise.resolve(), // MIRROR THAW: unfreeze Syncing cards (gift/buy/RWA-win) via the ack verifier
     ]).then((rs) => {
       for (const r of rs) if (r.status === "rejected") log(`maintenance tick: ${String(r.reason).slice(0, 120)}`);
       // Advance the deposit catch-up cursor to a few blocks behind the chain head. The live watcher
