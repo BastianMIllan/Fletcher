@@ -27,7 +27,7 @@ const CC_API_KEY = process.env.CC_API_KEY ?? ""; // x-api-key (required for gach
 // pokemon_151 ("151 & Friends"), ev90s_500 (Vintage 90s) and the three $50 sports machines
 // are also public:false on CC (verified live) — they sell keylessly like the rest, just
 // hidden from CC's own storefront. (soccer_50 and every $100/$250 sport are public.)
-const PRIVATE_MACHINES = new Set(["espider_25", "espider_50", "pokemon_151", "ev90s_500", "football_50", "baseball_50", "basketball_50"]);
+const PRIVATE_MACHINES = new Set(["espider_25", "espider_50", "pokemon_151", "ev90s_500", "echarizard_250", "football_50", "baseball_50", "basketball_50"]);
 
 export async function listMachines(): Promise<Machine[]> {
   if (typeof window !== "undefined") return MACHINES; // client renders preloaded

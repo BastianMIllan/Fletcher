@@ -105,6 +105,10 @@ export const MACHINES: Machine[] = [
   // PRIVATE_MACHINES (lib/collectorcrypt.ts) or the live overlay would freeze these fallbacks.
   { ...machine("pokemon_151", "151 & Friends Pack", 151, 160, "", "linear-gradient(150deg,#ff8ad4,#9b6bff 55%,#38e0ff)", "#ff8ad4", 1282, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
   { ...machine("pokemon_250", "Legendary Pokémon Pack", 250, 262, "👑", "linear-gradient(150deg,#9aff00,#ff7a3d 55%,#ff5cc8)", "#9aff00", 326, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
+  // Charizard-themed $250 (CC echarizard_250). Commons $125-250 insured, epics to $25k. public:false
+  // on CC, so it's also named in PRIVATE_MACHINES or the live overlay would freeze these fallbacks.
+  // No dedicated foil art yet -> packArt maps it to the "fire" foil (Charizard is fire-type).
+  { ...machine("echarizard_250", "Charizard Pack", 250, 262, "", "linear-gradient(150deg,#ff9d3d,#ff3d2e 55%,#ffd23d)", "#ff6a2e", 5234, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
   // Vintage 90s (CC ev90s_500, their name has a typo: "exclusive vintange 90's 500") — all
   // 1996-1999 slabs: commons $286-495 insured, epics to $20k incl. 1st Ed Base Charizard.
   // NO turbo and NO instant buyback on this machine (sell = marketplace listing only); both
@@ -198,6 +202,7 @@ const PACK_BY_SLUG: Record<string, string> = {
   water_100: "water",
   pokemon_151: "legendary", // no dedicated foil art yet — the $250 art is the closest tier
   pokemon_250: "legendary",
+  echarizard_250: "fire", // Charizard is fire-type — the fire foil art is the on-theme match
   ev90s_500: "grail", // vintage — no dedicated foil art yet; grail is the closest tier
   pokemon_1000: "grail",
   onepiece_250: "grail",
