@@ -47,7 +47,7 @@ export type MachinesResponse = { machines: MachineRow[]; updatedAt: number; live
 // CC marks creator-owned machines public:false — hidden from CC's own storefront but still
 // sold keylessly. They must be named here or the live overlay skips them and their fallback
 // numbers freeze forever. Mirrors PRIVATE_MACHINES in QUIVER/lib/collectorcrypt.ts exactly.
-export const PRIVATE_MACHINES = new Set(["espider_25", "espider_50", "pokemon_151", "ev90s_500", "football_50", "baseball_50", "basketball_50"]);
+export const PRIVATE_MACHINES = new Set(["espider_25", "espider_50", "pokemon_151", "ev90s_500", "echarizard_250", "football_50", "baseball_50", "basketball_50"]);
 
 const O_80 = { common: 80, uncommon: 15, rare: 4, epic: 1 };
 const O_75 = { common: 75, uncommon: 20, rare: 4, epic: 1 };
@@ -63,6 +63,9 @@ export const CATALOG: CatalogMachine[] = [
   { slug: "water_100", name: "Water Pack", category: "Pokemon", priceUsd: 100, evUsd: 107, buybackPct: 90, stock: 588, odds: O_75 },
   { slug: "pokemon_151", name: "151 & Friends Pack", category: "Pokemon", priceUsd: 151, evUsd: 160, buybackPct: 90, stock: 1282, odds: O_75 },
   { slug: "pokemon_250", name: "Legendary Pokémon Pack", category: "Pokemon", priceUsd: 250, evUsd: 262, buybackPct: 90, stock: 326, odds: O_75 },
+  // Charizard-themed $250 (CC code echarizard_250, public:false -> listed in PRIVATE_MACHINES). Live
+  // overlay refreshes stock/ev; static fallbacks from CC as of 2026-07 (ev 262, stock 5234).
+  { slug: "echarizard_250", name: "Charizard Pack", category: "Pokemon", priceUsd: 250, evUsd: 262, buybackPct: 90, stock: 5234, odds: O_75 },
   // Vintage 90s: NO turbo, NO instant buyback (sell = marketplace listing only). buybackPct 0
   // is intentional — CC's metadata claims instantBuyback:90 but vintage cards are ineligible.
   { slug: "ev90s_500", name: "Vintage 90s Pack", category: "Pokemon", priceUsd: 500, evUsd: 528, buybackPct: 0, stock: 442, odds: O_75, noTurbo: true, noBuyback: true },
