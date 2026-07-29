@@ -17,6 +17,7 @@ export default function Footer() {
             <Link href="/points">Points</Link>
             <Link href="/inventory">Inventory</Link>
             <Link href="/docs">Docs</Link>
+            <Link href="/partners">Partners</Link>
             <FooterSupport />
             <Link href="/security">Security</Link>
             <Link href="/privacy">Privacy</Link>
