@@ -119,6 +119,9 @@ export const MACHINES: Machine[] = [
   // Mythic — CC's top Pokémon pack ($2,500): grail-tier epics (Base Set Charizard, PSA 10
   // Lugia, CGC 10 Gengar). Public + stocked; numbers refresh live via listMachines().
   { ...machine("pokemon_2500", "Mythic Pokémon Pack", 2500, 2550, "", "linear-gradient(150deg,#ff5cc8,#9b6bff 50%,#38e0ff)", "#ff5cc8", 594, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 93 },
+  // Celestial $5000 — CC's new flagship (pokemon_5000, public). Commons $2.5k-5k, epics to $280k
+  // (Skyridge/Legendary Collection Charizards, Shining Gyarados). Top of the ladder -> grail foil art.
+  { ...machine("pokemon_5000", "Celestial Pokémon Pack", 5000, 5095, "", "linear-gradient(150deg,#ffe08a,#a066ff 50%,#38e0ff)", "#ffe08a", 613, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 93 },
   // One Piece — CC runs two One Piece gachas (verified live): the $50 Ocean Blue and the
   // $250 Gacha. Prices/odds/ev refresh from lib/collectorcrypt.ts; these are the fallbacks.
   {
@@ -205,6 +208,8 @@ const PACK_BY_SLUG: Record<string, string> = {
   echarizard_250: "fire", // Charizard is fire-type — the fire foil art is the on-theme match
   ev90s_500: "grail", // vintage — no dedicated foil art yet; grail is the closest tier
   pokemon_1000: "grail",
+  pokemon_5000: "grail", // Celestial flagship — grail is the top foil art
+
   onepiece_250: "grail",
   onepiece_1000: "grail",
   espider_25: "marvel",
