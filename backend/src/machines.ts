@@ -71,6 +71,9 @@ export const CATALOG: CatalogMachine[] = [
   { slug: "ev90s_500", name: "Vintage 90s Pack", category: "Pokemon", priceUsd: 500, evUsd: 528, buybackPct: 0, stock: 442, odds: O_75, noTurbo: true, noBuyback: true },
   { slug: "pokemon_1000", name: "Grail Pokémon Pack", category: "Pokemon", priceUsd: 1000, evUsd: 1015, buybackPct: 93, stock: 41, odds: O_75 },
   { slug: "pokemon_2500", name: "Mythic Pokémon Pack", category: "Pokemon", priceUsd: 2500, evUsd: 2550, buybackPct: 93, stock: 594, odds: O_75 },
+  // Celestial $5000 — CC's new flagship (pokemon_5000, public). Commons $2.5k-5k, epics to $280k
+  // (Skyridge/Legendary Collection Charizards, Shining Gyarados). Live overlay refreshes stock/ev.
+  { slug: "pokemon_5000", name: "Celestial Pokémon Pack", category: "Pokemon", priceUsd: 5000, evUsd: 5095, buybackPct: 93, stock: 613, odds: O_75 },
   // ---- One Piece ----
   { slug: "onepiece_50", name: "One Piece Ocean Blue Pack", category: "One Piece", priceUsd: 50, evUsd: 55, buybackPct: 85, stock: 604, odds: O_80 },
   { slug: "onepiece_250", name: "One Piece Gacha Pack", category: "One Piece", priceUsd: 250, evUsd: 261, buybackPct: 90, stock: 326, odds: O_75 },
