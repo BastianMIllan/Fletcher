@@ -179,16 +179,6 @@ export const MACHINES: Machine[] = [
     ...machine("espider_50", "Spider-Man Elite Pack", 50, 52, "🕸️", "linear-gradient(150deg,#1a1a2e,#e23b3b 55%,#3b6bff)", "#3b6bff", 304, odds(0.75, 0.2, 0.04, 0.01)),
     category: "Marvel",
   },
-  // Watches — CC launched ewatch_* on 2026-08-10 with @watchdotfun. The pool is mostly graded
-  // cards; the Rolexes are the epic tail (CC's vault holds 12 against 7,885 items in stock).
-  {
-    ...machine("ewatch_250", "Watch Pack", 250, 262, "⌚", "linear-gradient(150deg,#0b1020,#3b6bff 55%,#c0c6d4)", "#c0c6d4", 4580, odds(0.75, 0.2, 0.04, 0.01)),
-    category: "Watches",
-  },
-  {
-    ...machine("ewatch_500", "Watch Elite Pack", 500, 512, "⌚", "linear-gradient(150deg,#0b1020,#c0c6d4 55%,#f2c14e)", "#f2c14e", 3305, odds(0.75, 0.2, 0.04, 0.01)),
-    category: "Watches",
-  },
 ];
 
 export const CATEGORIES: { key: string; label: string; logo: string }[] = [
@@ -200,10 +190,6 @@ export const CATEGORIES: { key: string; label: string; logo: string }[] = [
   // 1280x720 canvas around a 1212x487 wordmark, which .cat-tab img (height:32px) would have
   // scaled to ~22px tall next to Sports' 32px.
   { key: "Marvel", label: "Marvel", logo: "/logo-marvel.png" },
-  // Watches — CC's ewatch_* machines, live 2026-08-10. logo-watches.png is a circular
-  // emblem rather than a wordmark, so at .cat-tab's 32px height it renders as a square badge
-  // beside the wide Pokemon/One Piece marks. Trimmed to alpha bounds, 2x for retina.
-  { key: "Watches", label: "Watches", logo: "/logo-watches.png" },
 ];
 
 export function getMachine(slug: string): Machine | undefined {
@@ -228,8 +214,6 @@ const PACK_BY_SLUG: Record<string, string> = {
   onepiece_1000: "grail",
   espider_25: "marvel",
   espider_50: "marvel",
-  ewatch_250: "grail", // no watch pack art yet — grail is the closest premium tier
-  ewatch_500: "grail",
 };
 export function packArt(slug: string): { front: string; back: string } {
   const key = PACK_BY_SLUG[slug] ?? "grail";
