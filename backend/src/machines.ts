@@ -14,7 +14,7 @@
 // being served (per-tier stock unknown -> zeros, total = fallback total).
 // ============================================================
 
-export type MachineCategory = "Pokemon" | "One Piece" | "Sports" | "Marvel" | "Watches";
+export type MachineCategory = "Pokemon" | "One Piece" | "Sports" | "Marvel";
 
 export type CatalogMachine = {
   slug: string; // CC machine code
@@ -95,15 +95,6 @@ export const CATALOG: CatalogMachine[] = [
   // ---- Marvel ---- (espider_50's CC name field is wrong upstream — names are always ours)
   { slug: "espider_25", name: "Spider-Man Pack", category: "Marvel", priceUsd: 25, evUsd: 25, buybackPct: 85, stock: 421, odds: O_80 },
   { slug: "espider_50", name: "Spider-Man Elite Pack", category: "Marvel", priceUsd: 50, evUsd: 52, buybackPct: 85, stock: 304, odds: O_75 },
-  // ---- Watches ---- CC launched these 2026-08-10 with @watchdotfun. Despite the name the
-  // POOL IS MOSTLY GRADED CARDS: 7,885 items in stock against 12 Rolexes in CC's vault, so the
-  // watches are the epic tail (tierRanges epic tops out at $25,001 / $50,001 — that is a Rolex;
-  // everything below is normal inventory). Odds are CC's standard 75/20/4/1.
-  // Round-trip for a player who instant-sells: ev x buyback / price = 0.943 / 0.953 — thinner on
-  // raw EV than the Pokemon machines (1.10-1.12) but the 90/93% buyback makes ewatch_500 one of
-  // the better tickets we carry. Live overlay refreshes ev/stock; statics from CC 2026-08-10.
-  { slug: "ewatch_250", name: "Watch Pack", category: "Watches", priceUsd: 250, evUsd: 262, buybackPct: 90, stock: 4580, odds: O_75 },
-  { slug: "ewatch_500", name: "Watch Elite Pack", category: "Watches", priceUsd: 500, evUsd: 512, buybackPct: 93, stock: 3305, odds: O_75 },
 ];
 
 const CC_GACHA = process.env.CC_GACHA_URL ?? "https://gacha.collectorcrypt.com";
