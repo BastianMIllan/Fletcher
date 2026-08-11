@@ -200,9 +200,10 @@ export const CATEGORIES: { key: string; label: string; logo: string }[] = [
   // 1280x720 canvas around a 1212x487 wordmark, which .cat-tab img (height:32px) would have
   // scaled to ~22px tall next to Sports' 32px.
   { key: "Marvel", label: "Marvel", logo: "/logo-marvel.png" },
-  // Watches — CC's ewatch_* machines, live 2026-08-10. No wordmark art yet: an empty logo
-  // makes .cat-tab render its text label instead of an <img>, so this ships without an asset.
-  { key: "Watches", label: "Watches", logo: "" },
+  // Watches — CC's ewatch_* machines, live 2026-08-10. logo-watches.png is a circular
+  // emblem rather than a wordmark, so at .cat-tab's 32px height it renders as a square badge
+  // beside the wide Pokemon/One Piece marks. Trimmed to alpha bounds, 2x for retina.
+  { key: "Watches", label: "Watches", logo: "/logo-watches.png" },
 ];
 
 export function getMachine(slug: string): Machine | undefined {
