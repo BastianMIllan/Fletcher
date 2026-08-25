@@ -13,6 +13,7 @@ import XLinkModal, { XLogo } from "./XLinkModal";
 import UsdcLogo from "./UsdcLogo";
 import GiftBell from "./GiftBell";
 import NotificationBell from "./NotificationBell";
+import BalanceDropdown from "./BalanceDropdown";
 
 /** Small cog — "bot settings" affordance on the linked chip. */
 function GearIcon({ size = 14 }: { size?: number }) {
@@ -275,12 +276,7 @@ export default function Nav() {
           <XLogo size={16} />
         </a>
         <GiftBell />
-        {mounted && walletConnected && (
-          <span className="cc-balance" title="Your Robinhood USDG balance">
-            <UsdcLogo size={16} />
-            {usd(user.balanceUsdc, 2)}
-          </span>
-        )}
+        {mounted && walletConnected && <BalanceDropdown usdgBalance={user.balanceUsdc} />}
         {mounted && walletConnected && xLinked === false && (
           <button className="cc-link-x" onClick={() => setShowXLink(true)} title="Link your X account to rip packs from a tweet">
             Link <XLogo size={15} />

@@ -5,7 +5,14 @@ import type { Card } from "@/lib/types";
 import { useScalpers } from "./providers";
 import { ripLiveConfig, fetchSellQuote } from "@/lib/rip-live";
 import { usd } from "@/lib/engine";
+import { useAccount, usePublicClient, useWalletClient } from "wagmi";
+import { ROBINHOOD_CHAIN_ID } from "@/lib/chain";
+import { STOCKS, stockBySymbol, type StockToken } from "@/lib/stocks";
+import { quoteUsdgToStock, swapUsdgToStock, fmtStock } from "@/lib/stock-swap";
+import TokenPicker, { type TokenOption } from "./TokenPicker";
+import StockCoin from "./StockCoin";
 import UsdcLogo from "./UsdcLogo";
+import CashOutStock from "./CashOutStock";
 
 type Step = "quote" | "ready" | "selling" | "done" | "error";
 
@@ -63,9 +70,16 @@ function SettlementTerminal() {
 // drives the real sale (escrow -> buyback -> USDG payout on Robinhood Chain) with honest status copy.
 export default function SellConfirm({ card, onClose, onSold }: { card: Card; onClose: () => void; onSold: () => void }) {
   const { sellLive } = useScalpers();
+  const { address } = useAccount();
+  const publicClient = usePublicClient({ chainId: ROBINHOOD_CHAIN_ID });
+  const { data: walletClient } = useWalletClient();
   const [step, setStep] = useState<Step>("quote");
   const [quoteUsd, setQuoteUsd] = useState<number | null>(null);
   const [message, setMessage] = useState<string>("");
+  // "Sell to": the token the payout is delivered in. null = keep USDG (default).
+  const [payoutStock, setPayoutStock] = useState<StockToken | null>(null);
+  const [received, setReceived] = useState<string | null>(null); // "0.0804 AAPL" once converted
+  const [stockQuotes, setStockQuotes] = useState<Record<string, string | null>>({});
 
   useEffect(() => {
     let alive = true;
@@ -102,11 +116,40 @@ export default function SellConfirm({ card, onClose, onSold }: { card: Card; onC
     };
   }, [card.mint]);
 
+  // Quote every stock for the payout amount so each "Sell to" row shows what you'd get.
+  useEffect(() => {
+    if (quoteUsd == null || !publicClient) return;
+    let alive = true;
+    const usdgBase = BigInt(Math.round(quoteUsd * 1e6));
+    (async () => {
+      const rows = await Promise.all(
+        STOCKS.map(async (st) => {
+          try {
+            const q = await quoteUsdgToStock(st, usdgBase);
+            return [st.symbol, fmtStock(q.stockBase, st)] as const;
+          } catch {
+            return [st.symbol, null] as const;
+          }
+        }),
+      );
+      if (alive) setStockQuotes(Object.fromEntries(rows));
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [quoteUsd, publicClient]);
+
   const confirm = async () => {
     setStep("selling");
     try {
-      const paid = await sellLive(card);
-      setQuoteUsd(paid);
+      const paidUsd = await sellLive(card);
+      setQuoteUsd(paidUsd);
+      // "Sell to" a stock: convert the USDG payout on the spot.
+      if (payoutStock && walletClient && address && publicClient) {
+        const usdgBase = BigInt(Math.round(paidUsd * 1e6));
+        const r = await swapUsdgToStock(walletClient, publicClient, payoutStock, usdgBase, address);
+        setReceived(fmtStock(r.minOut, payoutStock));
+      }
       setStep("done");
     } catch (e) {
       setMessage(e instanceof Error ? e.message : String(e));
@@ -189,6 +232,21 @@ export default function SellConfirm({ card, onClose, onSold }: { card: Card; onC
               The sale is final — your mirror returns to the vault and the card is sold back at the instant-buyback
               rate. USDG is paid to your wallet on Robinhood Chain, usually within <b style={{ color: "#fff" }}>~2 minutes</b>.
             </p>
+            <div style={{ display: "flex", alignItems: "center", gap: 8, margin: "0 0 16px" }}>
+              <TokenPicker
+                label="Sell to"
+                value={payoutStock?.symbol ?? "USDG"}
+                onChange={(sym) => setPayoutStock(sym === "USDG" ? null : stockBySymbol(sym) ?? null)}
+                options={[
+                  { symbol: "USDG", name: "Keep as Global Dollar" },
+                  ...STOCKS.map<TokenOption>((st) => ({
+                    symbol: st.symbol,
+                    name: st.name,
+                    quote: stockQuotes[st.symbol] ? `≈ ${stockQuotes[st.symbol]}` : "quoting…",
+                  })),
+                ]}
+              />
+            </div>
             <div style={{ display: "flex", gap: 10 }}>
               <button
                 type="button"
@@ -208,7 +266,7 @@ export default function SellConfirm({ card, onClose, onSold }: { card: Card; onC
                 Cancel
               </button>
               <button className="sc-btn-primary" style={{ flex: 1 }} onClick={confirm}>
-                Sell for {usd(quoteUsd, 2)}
+                {payoutStock ? `Sell → ${payoutStock.symbol}` : `Sell for ${usd(quoteUsd, 2)}`}
               </button>
             </div>
           </>
@@ -218,12 +276,30 @@ export default function SellConfirm({ card, onClose, onSold }: { card: Card; onC
 
         {step === "done" && quoteUsd !== null && (
           <>
-            <h3 style={{ fontSize: 18, fontWeight: 800, color: "var(--sc-green)", margin: "0 0 9px" }}>
-              Sold — {usd(quoteUsd, 2)} USDC paid
-            </h3>
-            <p className="dim" style={{ fontSize: 13, lineHeight: 1.6, margin: "0 0 18px" }}>
-              The funds are in your Robinhood Chain wallet and your balance is updated.
-            </p>
+            {received && payoutStock ? (
+              <>
+                <div style={{ display: "flex", alignItems: "center", gap: 10, margin: "0 0 9px" }}>
+                  <StockCoin symbol={payoutStock.symbol} size={30} />
+                  <h3 style={{ fontSize: 18, fontWeight: 800, color: "var(--sc-green)", margin: 0 }}>
+                    Sold — received {received}
+                  </h3>
+                </div>
+                <p className="dim" style={{ fontSize: 13, lineHeight: 1.6, margin: "0 0 16px" }}>
+                  Your {usd(quoteUsd, 2)} buyback was converted straight into {payoutStock.name} and is in your wallet.
+                </p>
+              </>
+            ) : (
+              <>
+                <h3 style={{ fontSize: 18, fontWeight: 800, color: "var(--sc-green)", margin: "0 0 9px" }}>
+                  Sold — {usd(quoteUsd, 2)} USDC paid
+                </h3>
+                <p className="dim" style={{ fontSize: 13, lineHeight: 1.6, margin: "0 0 14px" }}>
+                  The funds are in your Robinhood Chain wallet and your balance is updated.
+                </p>
+                {/* Still offer a post-sale conversion if they kept USDG. */}
+                <CashOutStock usdAmount={quoteUsd} />
+              </>
+            )}
             <button
               className="sc-btn-primary"
               style={{ width: "100%" }}

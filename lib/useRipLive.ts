@@ -5,7 +5,7 @@
 // present (ripLiveConfig != null); otherwise the UI stays gated.
 
 import { useCallback } from "react";
-import { useAccount, usePublicClient, useWriteContract } from "wagmi";
+import { useAccount, usePublicClient, useWriteContract, useWalletClient } from "wagmi";
 import { ROBINHOOD_CHAIN_ID } from "@/lib/chain";
 import {
   ripLiveConfig,
@@ -42,8 +42,10 @@ import {
   type RedeemQuote,
   type RedeemStatus,
 } from "./rip-live";
+import { stockBySymbol, canPayWithStock, type StockToken } from "./stocks";
+import { swapStockToExactUsdg } from "./stock-swap";
 
-export type RipLivePhase = "approving" | "depositing" | "processing" | "done" | "manual" | "error";
+export type RipLivePhase = "swapping" | "approving" | "depositing" | "processing" | "done" | "manual" | "error";
 
 export type BuyListingArg = {
   nftAddress: string;
@@ -59,6 +61,7 @@ export function useRipLive() {
   const { address } = useAccount();
   const publicClient = usePublicClient({ chainId: ROBINHOOD_CHAIN_ID });
   const { writeContractAsync } = useWriteContract();
+  const { data: walletClient } = useWalletClient();
 
   const ready = !!ripLiveConfig() && !!address;
 
@@ -66,7 +69,8 @@ export function useRipLive() {
     async (
       machine: { slug: string; priceUsd: number },
       turbo = false,
-      onPhase?: (p: RipLivePhase, s?: RipStatus) => void
+      onPhase?: (p: RipLivePhase, s?: RipStatus) => void,
+      payWith?: StockToken
     ): Promise<RipStatus & { paidUsd?: number }> => {
       const cfg = ripLiveConfig();
       if (!cfg) throw new Error("rip-live not configured (deploy addresses missing)");
@@ -96,6 +100,20 @@ export function useRipLive() {
       const ref = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("ref") : null;
       const referral = await resolveReferralWallet(cfg.workerUrl, ref);
       const { input, depositBase } = await buildRip(cfg, machine, address, turbo, referral); // live CC price + fee buffer
+
+      // PAY WITH A STOCK (optional): swap the chosen Robinhood stock token for EXACTLY
+      // depositBase USDG first, then the normal approve+deposit below runs unchanged —
+      // the Intake sees a byte-identical deposit and no saga learns stocks exist.
+      // Exact-output puts the price variance on the stock side (the user's own asset);
+      // the swap reverts above the slippage cap rather than filling badly.
+      if (payWith) {
+        if (!walletClient) throw new Error("wallet not ready for the stock swap — try again");
+        if (!canPayWithStock(payWith, Number(depositBase) / 1e6)) {
+          throw new Error("this ticket is above the " + payWith.symbol + " per-swap cap — pay in USDG instead");
+        }
+        onPhase?.("swapping");
+        await swapStockToExactUsdg(walletClient, publicClient, payWith, depositBase, address);
+      }
 
       // 1) Tell the worker FIRST, so its Intake watcher is armed before the deposit lands.
       await postRip(cfg.workerUrl, input);

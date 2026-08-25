@@ -11,6 +11,7 @@ import React, {
 import type { Card, Machine, PackResult, Rarity, UserState, WinnerEntry } from "@/lib/types";
 import { RARITIES } from "@/lib/types";
 import { getMachine, openPack, seededWinners, usd } from "@/lib/engine";
+import type { StockToken } from "@/lib/stocks";
 import { parseGradedName, gradedFields } from "@/lib/cards";
 import { revealStages, revealAtMs } from "@/lib/reveal-stages";
 import { useWalletUsdc } from "@/lib/useWalletUsdc";
@@ -69,9 +70,10 @@ interface Ctx {
   userRips: RipStatus[];
   /** Durable instant-sell history — also feeds the activity panel. */
   userSells: SellEvent[];
-  rip: (m: Machine, turbo?: boolean) => Promise<void>;
+  rip: (m: Machine, turbo?: boolean, payWith?: StockToken) => Promise<void>;
   /** REAL instant sell (escrow -> CC buyback -> USDC payout on Robinhood Chain). Resolves to the paid USD. */
   sellLive: (card: Card) => Promise<number>;
+
   /** Boot sequence done → roll into the pack-opening cinematic. */
   startReveal: () => void;
   closeReveal: () => void;
@@ -307,10 +309,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
   }, []);
 
   const rip = useCallback(
-    async (m: Machine, turbo = false) => {
+    async (m: Machine, turbo = false, payWith?: StockToken) => {
       if (!LAUNCHED) return; // gated until the contracts are live
       if (phase !== "idle" || ripping.current) return;
-      if (user.balanceUsdc < m.priceUsd) return;
+      // Stock payers do not need a USDG balance — the swap mints the exact deposit.
+      if (!payWith && user.balanceUsdc < m.priceUsd) return;
 
       // LIVE (NO FLOAT): pay real USDG on Robinhood Chain -> the worker sweeps + bridges it to Solana ->
       // buys the pack -> mints the mirror. We poll for the result, then reveal the REAL card.
@@ -328,7 +331,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
           // own — a dismissed-but-not-rejected popup would spin the boot screen forever. Cap
           // the whole flow at 5 minutes, then surface the honest "check inventory" message.
           const final = await Promise.race([
-            ripLive(m, turbo),
+            ripLive(m, turbo, undefined, payWith),
             new Promise<never>((_, rej) =>
               setTimeout(
                 () => rej(new Error("this is taking longer than expected — if you approved the payment, your card will appear in your inventory; nothing is lost")),

@@ -1,0 +1,54 @@
+"use client";
+
+// Circular token chip carrying the real brand logo. The stock marks are bundled
+// SVGs (public/stock/<sym>.svg, brand-coloured on a white field), clipped to a
+// coin with a thin brand-tinted ring so the picker reads as a premium token list.
+// USDG is the house green coin using the app's own USDG mark.
+
+// eslint-disable-next-line @next/next/no-img-element
+
+const RING: Record<string, string> = {
+  USDG: "rgba(154,255,0,0.55)",
+  AAPL: "rgba(214,217,220,0.6)",
+  TSLA: "rgba(232,33,39,0.6)",
+  NVDA: "rgba(118,185,0,0.6)",
+  MSFT: "rgba(59,167,240,0.55)",
+  SPY: "rgba(224,182,74,0.6)",
+};
+
+export default function StockCoin({ symbol, size = 26 }: { symbol: string; size?: number }) {
+  const sym = symbol.toUpperCase();
+  const ring = RING[sym] ?? "rgba(255,255,255,0.25)";
+  const src = sym === "USDG" ? "/usdg-logo.png" : `/stock/${sym.toLowerCase()}.svg`;
+
+  return (
+    <span
+      style={{
+        width: size,
+        height: size,
+        flex: "none",
+        display: "inline-flex",
+        alignItems: "center",
+        justifyContent: "center",
+        borderRadius: "50%",
+        overflow: "hidden",
+        background: sym === "USDG" ? "radial-gradient(circle at 50% 35%, #16250a, #05070a)" : "#fff",
+        boxShadow: `0 0 0 1.4px ${ring}, 0 2px 6px rgba(0,0,0,0.45)`,
+      }}
+    >
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img
+        src={src}
+        alt={sym}
+        width={size}
+        height={size}
+        style={{
+          width: sym === "USDG" ? size * 0.66 : size,
+          height: sym === "USDG" ? size * 0.66 : size,
+          objectFit: "contain",
+          display: "block",
+        }}
+      />
+    </span>
+  );
+}

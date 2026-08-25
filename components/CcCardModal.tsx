@@ -126,6 +126,7 @@ export default function CcCardModal({
   const [bought, setBought] = useState(false);
   const buyBusy = buyPhase !== null;
   const PHASE_LABEL: Record<RipLivePhase, string> = {
+    swapping: "Swapping to USDG…",
     approving: "Approve in your wallet…",
     depositing: "Confirm the payment…",
     processing: "Buying your card…",

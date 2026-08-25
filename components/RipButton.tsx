@@ -1,12 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { Machine } from "@/lib/types";
 import { useScalpers } from "./providers";
 import { usd } from "@/lib/engine";
 import { useAvailability } from "@/lib/useAvailability";
 import UsdcLogo from "./UsdcLogo";
 import TurboModal from "./TurboModal";
+import PayTokenSelect from "./PayTokenSelect";
+import StockCoin from "./StockCoin";
+import type { StockToken } from "@/lib/stocks";
 
 export default function RipButton({ machine }: { machine: Machine }) {
   const { rip, phase, user, mounted, launched, walletConnected } = useScalpers();
@@ -15,16 +18,30 @@ export default function RipButton({ machine }: { machine: Machine }) {
   const [turboOn, setTurbo] = useState(false);
   const turbo = machine.noTurbo ? false : turboOn;
   const [showTurboModal, setShowTurboModal] = useState(false);
+  // Pay-with selection: null = USDG (default). A stock is swapped to the exact
+  // USDG deposit first; the rip itself is unchanged.
+  const [payWith, setPayWith] = useState<StockToken | null>(null);
+  // live "0.0804 AAPL" for the button when paying with a stock (from the free quote RPC)
+  const [payQuote, setPayQuote] = useState<string | null>(null);
+  // "0.08040 AAPL" -> "0.0804 AAPL" so the button label stays tight next to "Open Pack".
+  const compactQuote = (() => {
+    if (!payQuote) return null;
+    const [amt, sym] = payQuote.split(" ");
+    const n = Number(amt);
+    if (!isFinite(n)) return payQuote;
+    const short = n.toFixed(4).replace(/0+$/, "").replace(/\.$/, "");
+    return `${short} ${sym}`;
+  })();
   const avail = useAvailability(machine.slug);
 
-  const broke = mounted && walletConnected && user.balanceUsdc < machine.priceUsd;
+  const broke = mounted && walletConnected && !payWith && user.balanceUsdc < machine.priceUsd;
   // When the machine is low on inventory, only a Turbo rip can go through (Commons auto-sell).
   // A noTurbo machine has no such escape hatch: low inventory simply blocks the rip.
   const blockedLow = avail.status === "low" && !turbo;
   const disabled = !launched || phase !== "idle" || !walletConnected || broke || blockedLow;
 
   // Turbo Open explains itself first (modal) → confirm → rip. A plain Open just rips.
-  const onClick = () => (turbo ? setShowTurboModal(true) : rip(machine, false));
+  const onClick = () => (turbo ? setShowTurboModal(true) : rip(machine, false, payWith ?? undefined));
 
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
@@ -34,10 +51,11 @@ export default function RipButton({ machine }: { machine: Machine }) {
           onCancel={() => setShowTurboModal(false)}
           onConfirm={() => {
             setShowTurboModal(false);
-            rip(machine, true);
+            rip(machine, true, payWith ?? undefined);
           }}
         />
       )}
+      <PayTokenSelect priceUsd={machine.priceUsd} value={payWith} onChange={setPayWith} onSelectedQuote={setPayQuote} />
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
         <button
           className="sc-btn-primary sc-btn-lg"
@@ -46,8 +64,18 @@ export default function RipButton({ machine }: { machine: Machine }) {
           onClick={onClick}
           title={blockedLow ? (machine.noTurbo ? "Low on inventory — check back soon" : "Low on inventory — turn on Turbo to open it now") : undefined}
         >
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-            {turbo ? "Turbo Open" : "Open Pack"} <UsdcLogo size={16} /> {usd(machine.priceUsd, 0)}
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
+            <span>{turbo ? "Turbo Open" : "Open Pack"}</span>
+            {payWith ? (
+              <>
+                <StockCoin symbol={payWith.symbol} size={18} />
+                <span style={{ fontVariantNumeric: "tabular-nums" }}>{compactQuote ?? `… ${payWith.symbol}`}</span>
+              </>
+            ) : (
+              <>
+                <UsdcLogo size={16} /> {usd(machine.priceUsd, 0)}
+              </>
+            )}
           </span>
         </button>
 
