@@ -7,6 +7,7 @@ import { RARITIES } from "@/lib/types";
 import type { PoolCard } from "@/lib/pool";
 import CardModal from "./CardModal";
 import UsdcLogo from "./UsdcLogo";
+import StockCoin from "./StockCoin";
 
 /* The live "Recent Openings" feed — rows + the pool's card modal on tap. Used by
    the gacha panel (desktop sidebar) and the /pulls page (the mobile Pulls tab). */
@@ -23,6 +24,8 @@ export type Opening = {
   packUsd?: number;
   turbo?: boolean;
   via?: string;
+  // Stock this pull was funded with (or cashed out into) — shown as "$25 AAPL" with the logo.
+  paidWith?: { symbol: string; usd: number; side?: "pay" | "cashout" };
 };
 
 /** A recent opening rendered through the SAME card modal the gacha pool uses. */
@@ -122,7 +125,19 @@ export default function RecentPulls({ recent }: { recent: Opening[] }) {
                 ) : (
                   shortAddr(o.who)
                 )}
-                {o.packUsd != null && <span className="gacha-open-pack">${Math.round(o.packUsd)} pack</span>}
+                {o.paidWith ? (
+                  // Paid with a tokenized stock — show "$25 AAPL" with the stock logo, never the
+                  // raw fractional token amount. Replaces the plain "$25 pack" pill for stock rips.
+                  <span
+                    className="gacha-open-pack"
+                    style={{ display: "inline-flex", alignItems: "center", gap: 4 }}
+                    title={`${o.paidWith.side === "cashout" ? "Cashed out to" : "Paid with"} ${o.paidWith.symbol}`}
+                  >
+                    <StockCoin symbol={o.paidWith.symbol} size={12} />${Math.round(o.paidWith.usd)} {o.paidWith.symbol}
+                  </span>
+                ) : (
+                  o.packUsd != null && <span className="gacha-open-pack">${Math.round(o.packUsd)} pack</span>
+                )}
                 {o.turbo && (
                   <span className="gacha-open-turbo" title="Turbo rip — bought back instantly at the locked quote">
                     turbo

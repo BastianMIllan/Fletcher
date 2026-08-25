@@ -996,7 +996,30 @@ export type RecentOpening = {
   packUsd?: number; // price of the pack this card came out of (absent on marketplace buys)
   turbo?: boolean; // auto-sold rip (turbo pack) — the feed tags it
   via?: string; // "x" => opened through the X bot
+  // The tokenized stock this rip was paid with (or cashed out into) — client-reported at rip
+  // time, since the on-chain deposit is byte-identical USDG. Absent for USDG/ETH-funded rips.
+  paidWith?: { symbol: string; usd: number; side?: "pay" | "cashout" };
 };
+
+/** Best-effort: tell the worker a rip (mint) was funded with a stock, so the Recent Openings
+ *  feed can render "$25 AAPL". Cosmetic and fire-and-forget — never blocks or throws into a rip. */
+export async function postRipFunding(
+  workerUrl: string,
+  mint: string,
+  symbol: string,
+  usd: number,
+  side: "pay" | "cashout" = "pay",
+): Promise<void> {
+  try {
+    await fetch(`${workerUrl}/rip-funding`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ mint, symbol, usd, side }),
+    });
+  } catch {
+    /* the tag is decorative — a failed report just means the feed shows the plain pull */
+  }
+}
 
 /** The global "Recent Openings" feed — packs ripped on FLETCHER across all users (OURS only,
  *  never CC's global activity). Best-effort; returns [] if the worker is unreachable. */

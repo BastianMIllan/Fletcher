@@ -16,6 +16,7 @@ import {
   buildOffer,
   buildMemberBuy,
   postRip,
+  postRipFunding,
   postGiftCreate,
   postGiftOpen,
   postOffer,
@@ -176,6 +177,11 @@ export function useRipLive() {
         onUpdate: (s) => onPhase?.("processing", s),
       });
       onPhase?.(final.status === "done" ? "done" : final.status === "manual" ? "manual" : "error", final);
+      // Tag the pull with the stock it was funded with, so the Recent Openings feed shows
+      // "$25 AAPL". Fire-and-forget: cosmetic, must never delay or fail the rip result.
+      if (payWith && final.status === "done" && final.card?.mint) {
+        void postRipFunding(cfg.workerUrl, final.card.mint, payWith.symbol, paidUsd, "pay");
+      }
       return { ...final, paidUsd };
     },
     [address, publicClient, writeContractAsync]
