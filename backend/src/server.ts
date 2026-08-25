@@ -25,6 +25,7 @@ import { type FollowStore } from "./follows";
 import { type NotificationStore } from "./notifications";
 import { socialAuth, postSigMessage, socialActionMessage, notificationsSigMessage, UNSIGNED_POST_COOLDOWN_MS, SIGNED_POST_COOLDOWN_MS } from "./social-auth";
 import { createReferral, resolveReferral, referralByWallet } from "./referral";
+import { getPaidWith, setPaidWith } from "./paid-with";
 import { listMachinesLive } from "./machines";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -803,7 +804,20 @@ export async function route(
   if (method === "GET" && path === "/recent-openings") {
     // Show EVERY real pull since launch (not a recent-12 window). 500 is far above current
     // volume and is effectively "all"; add pagination before this is ever reached.
-    return { status: 200, body: { openings: await worker.recentOpenings(500) } };
+    // Merge the (cosmetic, client-reported) "paid with a stock" tag onto each row so the feed
+    // can render "$25 AAPL" — see ./paid-with. Absent for USDG/ETH-funded rips.
+    const openings = (await worker.recentOpenings(500)).map((o) => {
+      const p = getPaidWith(o.mint);
+      return p ? { ...o, paidWith: { symbol: p.symbol, usd: p.usd, side: p.side } } : o;
+    });
+    return { status: 200, body: { openings } };
+  }
+  if (method === "POST" && path === "/rip-funding") {
+    // Client reports what a rip was paid with (or cashed out into) — stock only, since a USDG
+    // rip needs no tag. Cosmetic + validated + rejected on bad input; never gates money/state.
+    const b = (body ?? {}) as { mint?: string; symbol?: string; usd?: number; side?: "pay" | "cashout" };
+    const ok = !!b.mint && setPaidWith(b.mint, b.symbol, b.usd, b.side === "cashout" ? "cashout" : "pay");
+    return { status: ok ? 200 : 400, body: { ok } };
   }
   if (method === "GET" && path === "/giveaways") {
     // Holder-flywheel history + the real next-drop schedule for the frontend countdown (newest first).
