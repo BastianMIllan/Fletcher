@@ -113,6 +113,7 @@ export type RipEvent =
   | { type: "REFUND_CONFIRMED"; txHash: Hex }
   | { type: "RETRY_MINT" } // operator/auto-heal: re-attempt the mirror mint from manual_review
   | { type: "AUTO_REFUND" } // auto-heal: a funded rip with no card -> bridge-back + refund the user
+  | { type: "RETRY_FUND" } // auto-heal: fund-stage manual_review (bridge failed pre/post-sweep) -> re-drive FUND_RIP; the executor's sweep leg is idempotent
   | { type: "INTAKE_REFUNDED"; txHash: Hex } // operator: fund-stage manual_review whose deposit never left Intake — refunded on-chain, this records it
   | { type: "REDEEM"; recipient: Hex } // GIFT: recipient opens it -> rip now, mirror mints to them
   | { type: "GIFT_RECLAIM" } // GIFT: unopened gift reclaimed (expiry) -> refund the payer

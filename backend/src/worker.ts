@@ -698,12 +698,23 @@ export class Worker {
       const c = inst.ctx;
       const mintStage = c.card && !c.card.autoSold && !c.mirror && !c.refund;
       const buyStage = c.funded && !c.card && !c.mirror && !c.refund;
-      if (!mintStage && !buyStage) continue; // turbo-credit / other escalations stay with a human
+      // Fund-stage: FUND_RIP failed at the sweep or the bridge (e.g. treasury float too thin
+      // for deBridge's margin — 2026-08-26). Re-drive it forward; the executor's sweep leg is
+      // idempotent. Age-gated to 48h so ancient escalations stay with a human (completing a
+      // weeks-old rip out of nowhere would surprise everyone; those get operator refunds).
+      const fundStage =
+        !mintStage && !buyStage &&
+        !c.funded && !c.card && !c.mirror && !c.refund &&
+        Date.now() - (c.startedAt ?? 0) < 48 * 3_600_000;
+      if (!mintStage && !buyStage && !fundStage) continue; // turbo-credit / other escalations stay with a human
       this.healAttempted.add(inst.id);
-      const kind = mintStage ? "mint" : "refund";
+      const kind = mintStage ? "mint" : buyStage ? "refund" : "fund";
       try {
-        this.log(`AUTO-HEAL ${inst.id} (${kind}) — ${mintStage ? "retrying mirror mint" : "bridging back + refunding the user"}`);
-        const after = await this.engines.rip.dispatch(inst.id, mintStage ? { type: "RETRY_MINT" } : { type: "AUTO_REFUND" });
+        this.log(`AUTO-HEAL ${inst.id} (${kind}) — ${mintStage ? "retrying mirror mint" : buyStage ? "bridging back + refunding the user" : "re-driving the fund/bridge leg"}`);
+        const after = await this.engines.rip.dispatch(
+          inst.id,
+          mintStage ? { type: "RETRY_MINT" } : buyStage ? { type: "AUTO_REFUND" } : { type: "RETRY_FUND" }
+        );
         const ok = after.state === "completed" || after.state === "refunded";
         this.log(`AUTO-HEAL ${inst.id} (${kind}) -> ${String(after.state)}${ok ? " ✓" : ""}`);
       } catch (e) {

@@ -226,6 +226,17 @@ export function ripReducer(
           { kind: "RESOLVE_BUY_FAILURE", sagaId: ctx.id, to: ctx.giftPayer ?? ctx.user.base, bridgeAmount: ctx.gachaCostUsdc, refundAmount: ctx.pricePaidUsdc },
         ]);
       }
+      // AUTO-HEAL a fund-stage escalation FORWARD: FUND_RIP failed at the sweep or (more
+      // often) the bridge leg — e.g. the treasury float was momentarily too thin to cover
+      // deBridge's margin (2026-08-26 incident). Nothing was funded, no card, no mirror,
+      // no refund: re-driving FUND_RIP is safe because the executor's sweep leg is
+      // idempotent (an already-swept saga skips straight to the idempotent bridge) and the
+      // deBridge adapter resumes a created order rather than double-depositing.
+      if (ev.type === "RETRY_FUND" && !ctx.funded && !ctx.card && !ctx.mirror && !ctx.refund) {
+        return t("fund_rip", { ...ctx, error: undefined }, [
+          { kind: "FUND_RIP", sagaId: ctx.id, amount: ctx.gachaCostUsdc },
+        ]);
+      }
       // OPERATOR fund-stage refund: FUND_RIP escalated before the sweep executed, so the
       // deposit verifiably never left Intake (the worker checks held(sagaId) > 0 ON-CHAIN
       // before refunding and only dispatches this event AFTER the refund tx confirmed).
