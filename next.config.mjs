@@ -17,6 +17,21 @@ const nextConfig = {
       { protocol: "https", hostname: "arweave.net" },
     ],
   },
+  // POKEMUSEUM — the museum hide-and-seek game lives on its own service (it's a
+  // zero-dep Node server with its own WebSocket at /ws and X-login cookies, so it
+  // can't be proxied under a Next path: rewrites don't carry WS upgrades and the
+  // OAuth callback is origin-bound). fletcher.cards/Pokemuseum therefore REDIRECTS.
+  // When the pokemuseum.fletcher.cards subdomain is attached on Render + DNS, point
+  // these at that instead — one-line change. temporary (307) on purpose so the
+  // retarget isn't fought by browser-cached permanent redirects.
+  async redirects() {
+    const GAME = "https://pokemuseum.onrender.com";
+    return ["/Pokemuseum", "/pokemuseum", "/museum"].map((source) => ({
+      source,
+      destination: GAME,
+      permanent: false,
+    }));
+  },
   // Clean, shareable gacha URLs (e.g. /gacha_pokemon_sealed) that internally
   // resolve to the existing /gacha?cat=&machine= page. Old query URLs still work.
   async rewrites() {
