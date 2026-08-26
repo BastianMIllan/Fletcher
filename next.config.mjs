@@ -25,7 +25,7 @@ const nextConfig = {
   // these at that instead — one-line change. temporary (307) on purpose so the
   // retarget isn't fought by browser-cached permanent redirects.
   async redirects() {
-    const GAME = "https://pokemuseum.onrender.com";
+    const GAME = "https://pokemuseum.fletcher.cards"; // branded domain live 2026-08-26 (DNS + cert verified)
     return ["/Pokemuseum", "/pokemuseum", "/museum"].map((source) => ({
       source,
       destination: GAME,
