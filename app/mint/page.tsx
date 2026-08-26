@@ -2,21 +2,21 @@ import type { Metadata } from "next";
 import MintPanel from "@/components/MintPanel";
 import { PASS_TIERS, PASS_RARITY_PROVENANCE } from "@/lib/pass";
 
-// /mint — FLETCHER PASS. 2,222 ERC-721s on Robinhood Chain at 45,000 $FLETCHER each;
-// every held Pass is 1–3 standing tickets in every hourly giveaway (rarity tiers —
+// /mint — FLETCHPALS. 2,222 ERC-721s on Robinhood Chain, payable in ETH or $FLETCHER;
+// every held Pal is 1–3 standing tickets in every hourly giveaway (rarity tiers —
 // Common / Uncommon / Mythic — committed pre-mint, revealed at sellout). Server-component shell
 // (hero + explainer are static SEO content); all wallet work lives in <MintPanel/>.
 // Styles are page-scoped fp- classes on the app's sc- variables, same convention as /stake,
 // so this feature stays inside its own new files.
 //
 // Layout: hero copy + the mint panel stack in the LEFT column so the panel never floats in
-// dead space; the RIGHT column is a pure-CSS Fletcher Pass ticket (the art placeholder until
+// dead space; the RIGHT column is a pure-CSS FLETCHPALS ticket (the art placeholder until
 // the reveal — no image assets needed). The 3-step draw explainer runs full-width below.
 
 export const metadata: Metadata = {
-  title: "Fletcher Pass — 2,222 passes to every hourly giveaway",
+  title: "FLETCHPALS — 2,222 passes to every hourly giveaway",
   description:
-    "Mint a Fletcher Pass for 45,000 $FLETCHER. 2,222 total across three rarity tiers — Common, Uncommon, Mythic — worth 1–3 tickets in every hourly giveaway. Rarity is committed before mint and revealed at sellout; every draw is verifiable from a published snapshot and a public block hash.",
+    "Mint a FLETCHPAL in ETH or $FLETCHER. 2,222 total across three rarity tiers — Common, Uncommon, Mythic — worth 1–3 tickets in every hourly giveaway. Rarity is committed before mint and revealed at sellout; every draw is verifiable from a published snapshot and a public block hash.",
 };
 
 /** Middle-ellipsized commitment for the fine print; the full hash rides in the title attr. */
@@ -101,6 +101,19 @@ const STYLES = `
 .fp-cap { color: var(--sc-text-mute); font-size: 15px; font-weight: 600; }
 .fp-bar { height: 8px; border-radius: 999px; background: var(--sc-surface-row); border: 1px solid var(--sc-border); margin: 10px 0 14px; overflow: hidden; }
 .fp-bar-fill { height: 100%; border-radius: 999px; background: var(--sc-gold); box-shadow: 0 0 12px rgba(154,255,0,0.5); transition: width 0.6s ease; }
+
+/* ---------- pay-with lanes: two tiles, each carrying its own LIVE price ---------- */
+/* Deliberately two tiles rather than a toggle: both prices have to be readable at once, or the
+   "$FLETCHER is cheaper" pitch only lands after the user clicks around to compare. */
+.fp-lanes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.fp-lane { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 10px 12px; border-radius: 12px; cursor: pointer; text-align: left;
+  border: 1px solid var(--sc-border-hi); background: var(--sc-surface-row); color: var(--sc-text-dim); transition: border-color 0.15s ease, background 0.15s ease; }
+.fp-lane:hover:not(:disabled) { border-color: var(--sc-gold); }
+.fp-lane-on { border-color: var(--sc-gold); background: var(--sc-surface-solid); color: var(--sc-text-hi); box-shadow: 0 0 0 1px var(--sc-gold) inset; }
+.fp-lane:disabled { opacity: 0.4; cursor: not-allowed; }
+.fp-lane-k { display: flex; align-items: center; gap: 6px; font-size: 10px; font-weight: 800; letter-spacing: 1.1px; text-transform: uppercase; }
+.fp-lane-p { font-size: 14px; font-weight: 700; color: var(--sc-gold); overflow-wrap: anywhere; }
+.fp-lane-tag { font-size: 8.5px; font-weight: 800; letter-spacing: 0.8px; color: var(--sc-bg); background: var(--sc-gold); border-radius: 3px; padding: 1px 4px; }
 .fp-steprow { display: flex; gap: 8px; align-items: stretch; margin-bottom: 4px; }
 .fp-stepbtn { width: 44px; border-radius: 11px; border: 1px solid var(--sc-border-hi); background: var(--sc-surface-solid); color: var(--sc-text-hi); font-size: 18px; font-weight: 700; cursor: pointer; }
 .fp-stepbtn:hover:not(:disabled) { border-color: var(--sc-gold); }
@@ -164,8 +177,8 @@ export default function MintPage() {
             <b>somebody wins.</b>
           </h1>
           <p>
-            The Fletcher Pass is a standing ticket into every hourly giveaway. Hold one and
-            you&apos;re in every draw; a rarer Pass counts double or triple. No staking, no
+            A FLETCHPAL is a standing ticket into every hourly giveaway. Hold one and
+            you&apos;re in every draw; a rarer Pal counts double or triple. No staking, no
             lockups, no re-entry — if it sits in your wallet at snapshot time, it counts.
           </p>
           <div className="fp-stats">
@@ -173,9 +186,12 @@ export default function MintPage() {
               <b className="mono">2,222</b>
               <span>Total supply</span>
             </div>
+            {/* No price here on purpose: both prices are owner-settable on-chain, and this is a
+                cached server component — a number baked in here would go stale the first time we
+                reprice. The live quote lives in <MintPanel/>, right below, where it is paid. */}
             <div className="fp-stat">
-              <b className="mono">45,000</b>
-              <span>$FLETCHER per Pass</span>
+              <b className="mono">2 ways</b>
+              <span>ETH or $FLETCHER</span>
             </div>
             <div className="fp-stat">
               <b className="mono">x1–x3</b>
@@ -205,8 +221,8 @@ export default function MintPage() {
             <div className="fp-ticket-ghost" />
             <div className="fp-ticket">
               <div className="fp-tk-head">
-                <span className="fp-tk-brand">FLETCHER</span>
-                <span className="fp-tk-chip">PASS</span>
+                <span className="fp-tk-brand">FLETCHPALS</span>
+                <span className="fp-tk-chip">PALS</span>
               </div>
               <div className="fp-tk-mid">
                 <span className="fp-tk-admit">ADMIT ONE</span>
@@ -221,7 +237,7 @@ export default function MintPage() {
                   <span className="fp-tk-barcode" />
                   <span className="mono">Nº 0001–2222</span>
                 </span>
-                <span className="mono fp-tk-price">45,000 $FLETCHER</span>
+                <span className="mono fp-tk-price">ETH or $FLETCHER</span>
               </div>
               <div className="fp-tk-sheen" />
             </div>
@@ -242,7 +258,7 @@ export default function MintPage() {
             <h3>Snapshot</h3>
             <p>
               Each round, the backend snapshots who holds what and publishes the full eligible
-              list. Every Pass in your wallet is 1–3 entries by rarity — Common 1, Uncommon 2,
+              list. Every Pal in your wallet is 1–3 entries by rarity — Common 1, Uncommon 2,
               Mythic 3.
             </p>
           </div>
