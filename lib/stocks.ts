@@ -56,6 +56,15 @@ export const STOCKS: StockToken[] = [
   { symbol: "MSFT", name: "Microsoft",   address: "0xe93237C50D904957Cf27E7B1133b510C669c2e74", decimals: 18, fee: 3000, maxTradeUsd: 1000 },
   // pool 0xa7Bb1AC6 SPY/USDG fee 500
   { symbol: "SPY",  name: "S&P 500 ETF", address: "0x117cc2133c37B721F49dE2A7a74833232B3B4C0C", decimals: 18, fee: 500,  maxTradeUsd: 2500 },
+  // ---- added 2026-08-26, same verification bar as the originals ----
+  // SPCX — "Space Exploration Technologies Corp. Class A" (Robinhood's tokenized SpaceX;
+  // found under its LEGAL name — every token literally named "SpaceX" on this chain is a fake).
+  // fee-500 USDG pool holds ~608k USDG; live-quoted $25–$500 exact-out at a flat $138.24/share,
+  // 1 tick, ~10 bps buy/sell spread — deeper than AAPL. The only private-markets name on-chain
+  // (OpenAI is NOT issued; all "OpenAI" tokens are impersonators — do not add one).
+  { symbol: "SPCX", name: "SpaceX",      address: "0x4a0e65a3eccec6dbe60ae065f2e7bb85fae35eea", decimals: 18, fee: 500,  maxTradeUsd: 2500 },
+  // AMZN — fee-3000 USDG pool ~36k deep; live-quoted flat ~$260/share $25–$500 both directions.
+  { symbol: "AMZN", name: "Amazon",      address: "0x12f190a9f9d7d37a250758b26824b97ce941bf54", decimals: 18, fee: 3000, maxTradeUsd: 2500 },
 ];
 
 export const stockBySymbol = (sym?: string | null): StockToken | undefined =>

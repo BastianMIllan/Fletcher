@@ -14,6 +14,8 @@ const RING: Record<string, string> = {
   NVDA: "rgba(118,185,0,0.6)",
   MSFT: "rgba(59,167,240,0.55)",
   SPY: "rgba(224,182,74,0.6)",
+  SPCX: "rgba(226,229,234,0.65)", // SpaceX — monochrome silver
+  AMZN: "rgba(255,153,0,0.6)", // Amazon orange
 };
 
 export default function StockCoin({ symbol, size = 26 }: { symbol: string; size?: number }) {

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- SPCX — minimalist white trajectory-X on black (original mark, not the trademark) -->
+  <rect width="64" height="64" fill="#000"/>
+  <!-- back stroke of the X -->
+  <path d="M18 46 L46 18" stroke="#e8eaee" stroke-width="5.5" stroke-linecap="round"/>
+  <!-- front stroke: a rocket-arc sweeping through -->
+  <path d="M14 20 C 26 30, 38 38, 52 44" stroke="#ffffff" stroke-width="5.5" stroke-linecap="round" fill="none"/>
+  <!-- exhaust tick -->
+  <circle cx="53.5" cy="44.6" r="3.1" fill="#ffffff"/>
+</svg>
