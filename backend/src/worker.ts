@@ -692,8 +692,15 @@ export class Worker {
    *  doesn't re-fire each tick; the dispatches are idempotent regardless (bridge/payout stores).
    *  Guarantee: a paid user ALWAYS ends with a card or a refund — never silently stranded. */
   async healStuckRips(): Promise<void> {
+    // Operator override: saga ids settled OUTSIDE the saga (e.g. manually refunded from the
+    // treasury) must never be auto-re-driven — completing them would double-spend. Comma-
+    // separated env; survives restarts, which is exactly when the heal re-attempts.
+    const skip = new Set(
+      (process.env.HEAL_SKIP_IDS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)
+    );
     const stuck = (this.engines.ripStore.list?.() ?? []).filter((i) => i.state === "manual_review");
     for (const inst of stuck) {
+      if (skip.has(inst.id.toLowerCase())) continue; // settled off-chain — a human said hands off
       if (this.healAttempted.has(inst.id)) continue;
       const c = inst.ctx;
       const mintStage = c.card && !c.card.autoSold && !c.mirror && !c.refund;
