@@ -10,7 +10,7 @@
 //   MANIFEST        — rarity manifest path (default: secrets/pass-rarities.json)
 //   OUT_DIR         — output dir (default: pass-metadata/)
 //   IMAGES_BASE     — REQUIRED. Public base URI of the pinned art pool, trailing slash
-//                     (metadata image = IMAGES_BASE + "<type>/<rarity>-NNN.png").
+//                     (metadata image = IMAGES_BASE + "<type>/<rarity>-NNN.jpg").
 //   IMAGES_DIR      — local art pool root mirroring the pinned folder structure
 //                     (default: C:/Users/PC/OneDrive/Desktop/FLETCHPALS-GEN/test2)
 //
@@ -32,7 +32,7 @@ const { keccak256, toUtf8Bytes } = require("ethers");
 
 const MANIFEST = process.env.MANIFEST || path.join(__dirname, "..", "secrets", "pass-rarities.json");
 const OUT_DIR = process.env.OUT_DIR || path.join(__dirname, "..", "pass-metadata");
-const IMAGES_DIR = process.env.IMAGES_DIR || "C:/Users/PC/OneDrive/Desktop/FLETCHPALS-GEN/test2";
+const IMAGES_DIR = process.env.IMAGES_DIR || "C:/Users/PC/OneDrive/Desktop/FLETCHPALS-GEN/art-jpg";
 const IMAGES_BASE = process.env.IMAGES_BASE;
 
 // deterministic uint32 stream from a keccak ratchet — enough entropy for a fair shuffle,
@@ -81,10 +81,10 @@ function main() {
   const pool = {};
   for (const tier of Object.keys(manifest.tiers)) pool[tier] = [];
   for (const type of types) {
-    const files = fs.readdirSync(path.join(IMAGES_DIR, type)).filter((f) => /^[a-z]+-\d+\.png$/.test(f));
+    const files = fs.readdirSync(path.join(IMAGES_DIR, type)).filter((f) => /^[a-z]+-\d+\.(png|jpg)$/.test(f));
     files.sort((x, y) => {
-      const [, rx, nx] = x.match(/^([a-z]+)-(\d+)\.png$/);
-      const [, ry, ny] = y.match(/^([a-z]+)-(\d+)\.png$/);
+      const [, rx, nx] = x.match(/^([a-z]+)-(\d+)\.(?:png|jpg)$/);
+      const [, ry, ny] = y.match(/^([a-z]+)-(\d+)\.(?:png|jpg)$/);
       return rx === ry ? Number(nx) - Number(ny) : rx < ry ? -1 : 1;
     });
     for (const f of files) {
