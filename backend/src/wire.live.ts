@@ -182,6 +182,16 @@ export function makeLiveRipExecutor(deps: Deps, intake: LiveIntake, treasury: st
         // already in the treasury — swallow and proceed to (idempotent) bridge.
         if (!/nothing|swept|saga used/i.test(String(e))) throw e;
       }
+      // OPERATOR override: the USDC for this saga is ALREADY on the Solana vault (e.g. a
+      // sibling saga's re-driven bridge delivered funds whose own buy can no longer run —
+      // 2026-08-26). Skip the bridge and attest the funding; BUY_GACHA spends the vault
+      // balance that is verifiably there. Never set this without confirming the balance.
+      const prebridged = new Set(
+        (process.env.FUND_PREBRIDGED_IDS || "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean)
+      );
+      if (prebridged.has(String(cmd.sagaId).toLowerCase())) {
+        return [{ type: "RIP_FUNDED", burnRef: "operator:prebridged", mintRef: "operator:prebridged" }];
+      }
       return base(cmd, ctx); // base FUND_RIP -> bridge.fundRip(amount = gachaCostUsdc)
     }
     return base(cmd, ctx);
