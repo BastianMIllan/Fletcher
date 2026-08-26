@@ -15,7 +15,7 @@ import { readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
 import { JsonRpcProvider, NonceManager, Wallet, parseUnits } from "ethers";
 import { Worker } from "./worker";
 import { startServer } from "./server";
-import { giveawayEngine } from "./giveaway";
+import { giveawayEngine, loadPassRarities } from "./giveaway";
 import { stakeRaffleEngine } from "./stake-raffle";
 import { acpRip } from "./acp-rip";
 import { telegramFeed } from "./telegram";
@@ -359,12 +359,34 @@ async function main(): Promise<void> {
   // wallet + the X creds (for the announce tweet). Delivers a free rip to a random eligible $FLETCHER
   // holder and tweets it. The wallet's balance is the natural spend cap; GIVEAWAY_MAX_PER_DAY bounds it.
   const giveaway = (() => {
+    // RARITY MISCONFIG gate — GIVEAWAY_PASS_RARITIES without GIVEAWAY_PASS_ADDR can never mean
+    // anything, so fail LOUD at boot (even with the giveaway off) rather than run a server whose
+    // operator believes rarity weighting is armed when nothing can ever use it.
+    if (process.env.GIVEAWAY_PASS_RARITIES && !process.env.GIVEAWAY_PASS_ADDR) {
+      throw new Error("GIVEAWAY_PASS_RARITIES is set but GIVEAWAY_PASS_ADDR is not — rarity weighting needs the pass contract; set GIVEAWAY_PASS_ADDR or unset GIVEAWAY_PASS_RARITIES");
+    }
+    // PROVENANCE PIN — the manifest file alone can't be trusted to be THE committed mapping (a
+    // stale/regenerated/swapped file with a valid shape recomputes to a perfectly plausible hash).
+    // Weighting only arms when the file recomputes to the PUBLIC pre-mint commitment, pinned here.
+    if (process.env.GIVEAWAY_PASS_RARITIES && !/^0x[0-9a-fA-F]{64}$/.test(process.env.GIVEAWAY_PASS_PROVENANCE || "")) {
+      throw new Error("GIVEAWAY_PASS_RARITIES needs GIVEAWAY_PASS_PROVENANCE = the public pre-mint commitment hash (0x + 64 hex) — the manifest must be pinned to it, not trusted on its own");
+    }
     if (process.env.GIVEAWAY_ENABLED !== "1") { log("GIVEAWAY: off (set GIVEAWAY_ENABLED=1 to arm)"); return undefined; }
     if (!process.env.GIVEAWAY_PRIVATE_KEY) { log("GIVEAWAY: off — GIVEAWAY_PRIVATE_KEY not set"); return undefined; }
     if (!xCreds) { log("GIVEAWAY: off — X creds not set (the announce tweet needs them)"); return undefined; }
     const gwKey = process.env.GIVEAWAY_PRIVATE_KEY.startsWith("0x") ? process.env.GIVEAWAY_PRIVATE_KEY : `0x${process.env.GIVEAWAY_PRIVATE_KEY}`;
     const giveawaySigner = new Wallet(gwKey, provider);
     const fletcherToken = process.env.FLETCHER_TOKEN || "0x5f18b02b8320ef1c5b7d7a5a8bad482a767f4716";
+    // NFT MODE — GIVEAWAY_PASS_ADDR (Fletcher Pass ERC-721): eligibility becomes "holds >= 1 pass",
+    // 1 pass = 1 ticket, no USD floor. Unset => legacy $FLETCHER holder mode, behavior unchanged.
+    const passAddr = process.env.GIVEAWAY_PASS_ADDR || undefined;
+    // RARITY-WEIGHTED — GIVEAWAY_PASS_RARITIES = path to the tier manifest (SECRET until reveal;
+    // deploying the file IS the reveal, because weighted snapshots publish per-holder ticket
+    // counts that would reconstruct the mapping). Unset => flat pass mode above, byte-identical:
+    // weighting stays impossible until the manifest is public. Malformed/unreadable => throw here
+    // (boot fails) — silently falling back to flat would un-weight every draw unnoticed.
+    const rarities = process.env.GIVEAWAY_PASS_RARITIES ? loadPassRarities(process.env.GIVEAWAY_PASS_RARITIES, process.env.GIVEAWAY_PASS_PROVENANCE) : undefined;
+    if (rarities) log(`GIVEAWAY: rarity manifest loaded — ${rarities.total} passes, tiers ${Object.entries(rarities.tiers).map(([n, t]) => `${n}=${t.tickets}x${t.count}`).join(" ")}, provenance ${rarities.provenanceHash}`);
     const machine = process.env.GIVEAWAY_MACHINE || "pokemon_25";
     const intervalMs = Number(process.env.GIVEAWAY_INTERVAL_MS || 3_600_000);
     const maxPerDay = Number(process.env.GIVEAWAY_MAX_PER_DAY || 24);
@@ -383,7 +405,12 @@ async function main(): Promise<void> {
       intervalMs,
       maxPerDay,
       ccGachaUrl: process.env.CC_GACHA || "https://gacha.collectorcrypt.com",
-      holdersApi: `https://robinhoodchain.blockscout.com/api/v2/tokens/${fletcherToken}/holders`,
+      passAddr,
+      rarities,
+      // pass mode snapshots the ERC-721's holders (Blockscout v2 serves the same shape; value = NFT count)
+      holdersApi: `https://robinhoodchain.blockscout.com/api/v2/tokens/${passAddr || fletcherToken}/holders`,
+      // weighted mode snapshots token INSTANCES instead — tickets hang off individual pass ids
+      instancesApi: passAddr ? `https://robinhoodchain.blockscout.com/api/v2/tokens/${passAddr}/instances` : undefined,
       explorerTxBase: "https://robinhoodchain.blockscout.com/tx/",
       x: xCreds,
       links: xlinks,
@@ -399,7 +426,11 @@ async function main(): Promise<void> {
       ]),
       log,
     });
-    const floorDesc = process.env.GIVEAWAY_MIN_TOKENS ? `${process.env.GIVEAWAY_MIN_TOKENS} $FLETCHER (pinned)` : `$${Number(process.env.GIVEAWAY_MIN_USD || 50)} of $FLETCHER (live-priced)`;
+    const floorDesc = passAddr
+      ? rarities
+        ? `1 Fletcher Pass (rarity-weighted tickets, provenance ${rarities.provenanceHash.slice(0, 10)}…)`
+        : `1 Fletcher Pass (NFT mode, no USD floor)`
+      : process.env.GIVEAWAY_MIN_TOKENS ? `${process.env.GIVEAWAY_MIN_TOKENS} $FLETCHER (pinned)` : `$${Number(process.env.GIVEAWAY_MIN_USD || 50)} of $FLETCHER (live-priced)`;
     log(`GIVEAWAY: armed (wallet ${giveawaySigner.address}, ${machine}, every ${Math.round(intervalMs / 60000)}min, max ${maxPerDay}/day, min ${floorDesc})`);
     return e;
   })();

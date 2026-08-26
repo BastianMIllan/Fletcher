@@ -860,6 +860,214 @@ async function main(): Promise<void> {
       "profile info: name + bio ride the public profile");
   }
 
+  console.log("\nGiveaway pass rarities (rarity-weighted draw)");
+  {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const os = require("node:os") as typeof import("node:os");
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const nfs = require("node:fs") as typeof import("node:fs");
+    const { loadPassRarities, PASS_TOTAL, computeDraw, walkTicketWinner, foldWeightedHolders, passInstances, snapshotFilePayload, giveawayEngine } = await import("./giveaway");
+    const { keccak256, toUtf8Bytes, Wallet: GWallet } = await import("ethers");
+    const dir = nfs.mkdtempSync(`${os.tmpdir()}/fletcher-rarities-`);
+    const throws = (fn: () => unknown): boolean => { try { fn(); return false; } catch { return true; } };
+
+    // --- manifest validation (SYNTHETIC fixture — never the real secret manifest) ---
+    const byId = [...(Array(1555).fill("common") as string[]), ...(Array(500).fill("uncommon") as string[]), ...(Array(167).fill("mythic") as string[])];
+    const salt = "0x" + "ab".repeat(32);
+    const tiers = { common: { tickets: 1, count: 1555 }, uncommon: { tickets: 2, count: 500 }, mythic: { tickets: 3, count: 167 } };
+    const manifest = (over: Record<string, unknown> = {}) => ({ version: 1, collection: "fletcher-pass", total: 2222, salt, tiers, byId, ...over });
+    const writeM = (name: string, m: unknown): string => { const p = `${dir}/${name}`; nfs.writeFileSync(p, JSON.stringify(m)); return p; };
+
+    const valid = loadPassRarities(writeM("valid.json", manifest()));
+    ok(valid.provenanceHash === keccak256(toUtf8Bytes(`${salt}|${byId.join(",")}`)),
+      "rarities: provenance hash = keccak256(salt|byId), recomputed at load");
+    ok(valid.ticketsById.length === PASS_TOTAL && valid.ticketsById[0] === 1 && valid.ticketsById[1555] === 2 && valid.ticketsById[2055] === 3,
+      "rarities: ticketsById derives per-id tickets from tiers (token id i+1 -> byId[i])");
+    ok(throws(() => loadPassRarities(writeM("count.json", manifest({ tiers: { ...tiers, common: { tickets: 1, count: 1554 } } })))),
+      "rarities: tier count that mismatches byId is rejected");
+    ok(throws(() => loadPassRarities(writeM("len.json", manifest({ byId: byId.slice(0, 2221) })))),
+      "rarities: byId length != 2222 is rejected");
+    ok(throws(() => loadPassRarities(writeM("tier.json", manifest({ byId: ["legendary", ...byId.slice(1)] })))),
+      "rarities: unknown tier in byId is rejected");
+    ok(throws(() => loadPassRarities(writeM("salt.json", manifest({ salt: "0x1234" })))),
+      "rarities: malformed salt is rejected");
+    ok(throws(() => loadPassRarities(`${dir}/missing.json`)),
+      "rarities: unreadable manifest THROWS — never a silent fall-back to flat");
+    const tampered = loadPassRarities(writeM("tampered.json", manifest({ salt: "0x" + "cd".repeat(32) })));
+    ok(tampered.provenanceHash !== valid.provenanceHash,
+      "rarities: a tampered salt shifts the provenance hash off the public commitment (verifier catches it)");
+    ok(throws(() => loadPassRarities(writeM("pin-bad.json", manifest()), tampered.provenanceHash)),
+      "rarities: provenance PIN — a valid-shaped manifest that recomputes off the pinned hash is rejected (swap/stale defense)");
+    ok(loadPassRarities(writeM("pin-ok.json", manifest()), valid.provenanceHash).provenanceHash === valid.provenanceHash,
+      "rarities: provenance PIN — the committed manifest loads when it recomputes to the pin");
+
+    // --- weighted math: A holds 3 tickets, B 1, C 2 => 6-ticket pool, exact cumulative boundaries ---
+    type H = `0x${string}`;
+    const A = ("0x" + "aa".repeat(20)) as H;
+    const B = ("0x" + "bb".repeat(20)) as H;
+    const C = ("0x" + "cc".repeat(20)) as H;
+    const holders = [
+      { addr: C, bal: 2n, ids: [2, 3] },
+      { addr: A, bal: 3n, ids: [2056] },
+      { addr: B, bal: 1n, ids: [1] },
+    ];
+    const sorted = holders.slice().sort((x, y) => (x.addr.toLowerCase() < y.addr.toLowerCase() ? -1 : 1));
+    const want = [A, A, A, B, C, C];
+    ok(want.every((w, i) => walkTicketWinner(sorted, i).addr === w),
+      "weighted walk: winnerIndex 0..5 resolves each ticket to its holder (A|A|A|B|C|C, address-sorted)");
+    const blockHash = "0x" + "12".repeat(32);
+    const d = computeDraw(holders, 7, blockHash, "pass-weighted");
+    ok(Number(d.totalTickets) === 6 && d.winner.addr === walkTicketWinner(d.sorted, d.winnerIndex).addr,
+      "weighted draw: eligible = TOTAL TICKETS (not holders), winner = the published walk");
+    const d2 = computeDraw(holders, 7, blockHash, "pass-weighted");
+    ok(d2.snapshotHash === d.snapshotHash && d2.winnerIndex === d.winnerIndex && d2.winner.addr === d.winner.addr,
+      "weighted draw: deterministic — same snapshot + block + round => same winner");
+
+    // --- redo, not re-roll: a published round file replays through computeDraw to the SAME winner ---
+    // (this is the crash-retry path in verifiableDraw — the published holders + block hash must
+    // reproduce byte-identically, or a pre-commit crash would let the retry re-roll the winner)
+    const payload = JSON.parse(JSON.stringify(snapshotFilePayload(
+      "test floor",
+      { round: 7, blockNumber: 1, blockHash, snapshotHash: d.snapshotHash, eligible: Number(d.totalTickets), winnerIndex: d.winnerIndex, mode: "pass-weighted" },
+      d.sorted,
+      valid.provenanceHash,
+    ))) as { blockHash: string; mode: "pass-weighted"; snapshotHash: string; holders: { addr: H; bal: string; ids?: number[] }[] };
+    const redo = computeDraw(
+      payload.holders.map((h) => ({ addr: h.addr, bal: BigInt(h.bal), ...(h.ids ? { ids: h.ids } : {}) })),
+      7,
+      payload.blockHash,
+      payload.mode,
+    );
+    ok(redo.snapshotHash === payload.snapshotHash && redo.winner.addr === d.winner.addr && redo.winnerIndex === d.winnerIndex,
+      "redo-not-reroll: the published round payload replays to the identical snapshotHash + winner");
+
+    // --- fold: instances -> holder tickets, fail-closed exclusions ---
+    const CONTRACT = ("0x" + "dd".repeat(20)) as H;
+    const TREASURY = ("0x" + "ee".repeat(20)) as H;
+    const folded = foldWeightedHolders(
+      [
+        { id: 2056, owner: A, isContract: false }, // mythic -> 3 tickets
+        { id: 1, owner: B, isContract: false }, // common -> 1
+        { id: 3, owner: C, isContract: false }, // common
+        { id: 2, owner: C, isContract: false }, // common (out of order on purpose)
+        { id: 4, owner: CONTRACT, isContract: true }, // contract: excluded, NOT "missing"
+        { id: 5, owner: TREASURY, isContract: false }, // exclusion set: excluded
+      ],
+      valid,
+      new Set([TREASURY.toLowerCase()]),
+    );
+    const byAddr = new Map(folded.map((h) => [h.addr, h]));
+    ok(folded.length === 3 && byAddr.get(A)?.bal === 3n && byAddr.get(B)?.bal === 1n && byAddr.get(C)?.bal === 2n,
+      "fold: tickets = sum of tier tickets over owned ids; contracts + exclusion set never enter");
+    ok(JSON.stringify(byAddr.get(C)?.ids) === JSON.stringify([2, 3]),
+      "fold: holders carry their owned ids (sorted) for the published snapshot");
+    const instMiss: { id: number; owner: string | null; isContract: boolean | null }[] =
+      Array.from({ length: 59 }, (_, i) => ({ id: i + 1, owner: A, isContract: false }));
+    instMiss.push({ id: 60, owner: null, isContract: null });
+    let missLog = "";
+    const foldedMiss = foldWeightedHolders(instMiss, valid, new Set(), (m) => { missLog += m; });
+    ok(foldedMiss.length === 1 && foldedMiss[0]?.bal === 59n && /MISSING/.test(missLog),
+      "fold: a missing-owner instance is EXCLUDED but counted + loudly logged; the draw proceeds under 5%");
+    const instBad: { id: number; owner: string | null; isContract: boolean | null }[] =
+      Array.from({ length: 9 }, (_, i) => ({ id: i + 1, owner: A, isContract: false }));
+    instBad.push({ id: 10, owner: null, isContract: null });
+    ok(throws(() => foldWeightedHolders(instBad, valid, new Set())),
+      "fold: >5% missing-data instances = degraded API, snapshot refused (no draw)");
+    ok(throws(() => foldWeightedHolders([{ id: 2223, owner: A, isContract: false }], valid, new Set())),
+      "fold: a token id outside the manifest's 1..2222 = manifest/collection mismatch, refused");
+
+    // --- instances pager: complete-or-abort, the sacred no-partial-draws rule ---
+    let pageN = 0;
+    const endlessFetch = (async () => {
+      pageN++;
+      const base = pageN * 2;
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          items: [
+            { id: String(base), owner: { hash: A, is_contract: false } },
+            { id: String(base + 1), owner: { hash: A, is_contract: false } },
+          ],
+          next_page_params: { unique_token: base },
+        }),
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+    let partialThrew = false;
+    try { await passInstances("https://bs.invalid/instances", { fetchImpl: endlessFetch }); } catch { partialThrew = true; }
+    ok(partialThrew && pageN === 60,
+      "instances pager: page budget exhausted with next_page_params remaining => ABORT (no partial draws)");
+    let dupN = 0;
+    const dupFetch = (async () => {
+      dupN++;
+      return {
+        ok: true, status: 200,
+        json: async () => (dupN === 1
+          ? { items: [{ id: "1", owner: { hash: A, is_contract: false } }, { id: "2", owner: { hash: A, is_contract: false } }], next_page_params: { unique_token: 2 } }
+          : { items: [{ id: "2", owner: { hash: B, is_contract: false } }] }),
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+    let dupThrew = false;
+    try { await passInstances("https://bs.invalid/instances", { fetchImpl: dupFetch }); } catch { dupThrew = true; }
+    ok(dupThrew, "instances pager: duplicate token id across pages = pagination glitch, snapshot ABORTED");
+    let hpN = 0;
+    const happyFetch = (async () => {
+      hpN++;
+      return {
+        ok: true, status: 200,
+        json: async () => (hpN === 1
+          ? { items: [{ id: "1", owner: { hash: A, is_contract: false } }, { id: "2", owner: {} }], next_page_params: { unique_token: 2 } }
+          : { items: [{ id: "3", owner: { hash: C } }] }),
+      } as unknown as Response;
+    }) as unknown as typeof fetch;
+    const inst = await passInstances("https://bs.invalid/instances", { fetchImpl: happyFetch });
+    ok(inst.length === 3 && inst[0]?.owner === A && inst[1]?.owner === null && inst[2]?.owner === C && inst[2]?.isContract === null,
+      "instances pager: full scan maps id/owner/is_contract; missing fields stay null (fail-closed, never guessed)");
+
+    // --- engine boot: mode selection, the no-leak guarantee, misconfig fail-loud ---
+    const mkCfg = (over: Record<string, unknown> = {}) => ({
+      worker: {} as never,
+      giveawaySigner: new GWallet("0x" + "11".repeat(32)),
+      intakeAddress: "0x" + "01".repeat(20),
+      usdcAddress: "0x" + "02".repeat(20),
+      vaultRecipient: "V",
+      fletcherToken: "0x" + "03".repeat(20),
+      machineSlug: "pokemon_25",
+      minUsd: 50,
+      dexChain: "robinhood",
+      intervalMs: 3_600_000,
+      maxPerDay: 24,
+      ccGachaUrl: "https://cc.invalid",
+      holdersApi: "https://bs.invalid/holders",
+      explorerTxBase: "https://bs.invalid/tx/",
+      x: {} as never,
+      links: { byWallet: () => undefined } as never,
+      siteUrl: "https://fletcher.cards",
+      dataDir: nfs.mkdtempSync(`${os.tmpdir()}/fletcher-gw-`),
+      exclude: new Set<string>(),
+      log: () => { /* keep the harness output clean */ },
+      ...over,
+    }) as unknown as Parameters<typeof giveawayEngine>[0];
+    const passAddr = "0x" + "0f".repeat(20);
+    const flatSt = giveawayEngine(mkCfg({ passAddr })).status();
+    ok(flatSt.eligibility === "pass" && !("raritiesHash" in flatSt),
+      "NO-LEAK: rarities unset => flat \"pass\" mode, status carries no raritiesHash (pre-reveal state)");
+    const wSt = giveawayEngine(mkCfg({ passAddr, rarities: valid, instancesApi: "https://bs.invalid/instances" })).status();
+    ok(wSt.eligibility === "pass-weighted" && wSt.raritiesHash === valid.provenanceHash,
+      "weighted: status() reports pass-weighted + the provenance commitment");
+    ok(throws(() => giveawayEngine(mkCfg({ rarities: valid }))),
+      "misconfig: rarities without passAddr => boot THROWS (fail loud, never silently flat)");
+
+    // --- published snapshot file: weighted rounds carry the verification extras, flat rounds carry NONE ---
+    const proofPass = { round: 1, blockNumber: 9, blockHash, snapshotHash: d.snapshotHash, eligible: 6, winnerIndex: 0, mode: "pass" as const };
+    const flatPayload = snapshotFilePayload("1 Fletcher Pass (1 pass = 1 ticket)", proofPass, sorted);
+    ok(!("raritiesHash" in flatPayload) && (flatPayload.holders as { ids?: number[] }[]).every((h) => !("ids" in h)),
+      "NO-LEAK: a flat pass snapshot publishes neither raritiesHash nor per-holder ids");
+    const wPayload = snapshotFilePayload("1 Fletcher Pass (rarity-weighted tickets)", { ...proofPass, mode: "pass-weighted" }, sorted, valid.provenanceHash);
+    ok(wPayload.raritiesHash === valid.provenanceHash && wPayload.mode === "pass-weighted"
+      && (wPayload.holders as { ids?: number[] }[]).every((h) => Array.isArray(h.ids)),
+      "weighted snapshot: raritiesHash + each holder's owned ids ride the file — the draw is recomputable end to end");
+  }
+
   console.log(`\n${pass} passed, ${fail} failed\n`);
   process.exit(fail === 0 ? 0 : 1);
 }

@@ -8,3 +8,4 @@ cache/
 artifacts/
 *keypair*.json
 id.json
+secrets/
