@@ -10,7 +10,7 @@
 //   OUT_DIR       — output dir (default: pass-metadata/)
 //   IMG_COMMON / IMG_UNCOMMON / IMG_MYTHIC — image URI per tier.
 //
-// Files land as <OUT_DIR>/<id> — extensionless, because FletcherPass.tokenURI is
+// Files land as <OUT_DIR>/<id> — extensionless, because Fletchpals.tokenURI is
 // baseURI + tokenId with no ".json" suffix. Pin OUT_DIR, setBaseURI("ipfs://<cid>/"),
 // eyeball tokenURI(1) on chain, then freezeMetadata (ONE-WAY).
 
@@ -23,7 +23,7 @@ const OUT_DIR = process.env.OUT_DIR || path.join(__dirname, "..", "pass-metadata
 
 function main() {
   // SELLOUT GATE — running this script produces the PUBLIC reveal (provenance.json = the full
-  // mapping). FletcherPass mints sequential ids, so revealing while mint is open makes every
+  // mapping). Fletchpals mints sequential ids, so revealing while mint is open makes every
   // remaining Mythic id deterministically snipeable. Confirm the collection is minted out (or
   // the mint permanently closed) before revealing.
   if (process.env.CONFIRM_SELLOUT !== "1") {
@@ -51,8 +51,8 @@ function main() {
     const tier = manifest.byId[i];
     const { tickets } = manifest.tiers[tier];
     const meta = {
-      name: `Fletcher Pass #${id}`,
-      description: `Fletcher Pass — one Pass = 1-3 standing tickets in every hourly Fletcher giveaway, by rarity.`,
+      name: `FLETCHPALS #${id}`,
+      description: `FLETCHPALS — one Pal = 1-3 standing tickets in every hourly Fletcher giveaway, by rarity.`,
       image: images[tier],
       attributes: [
         { trait_type: "Rarity", value: tier[0].toUpperCase() + tier.slice(1) },
