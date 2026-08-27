@@ -101,6 +101,76 @@ export async function fetchOwnedPals(owner: `0x${string}`): Promise<number[]> {
   return [...new Set(ids)].sort((a, b) => a - b);
 }
 
+// ---------------------------------------------------------------------------
+// REVEAL-AWARE ART. Pre-sellout every token's metadata is the "Unrevealed" placeholder, so
+// tiles show the local SEAL asset. The moment the collection reveals (real metadata behind
+// tokenURI), tiles upgrade to each token's true art automatically — no code change, no deploy.
+
+const GATEWAY = "https://gateway.pinata.cloud/ipfs/";
+const ipfsHttp = (u: string): string => (u.startsWith("ipfs://") ? GATEWAY + u.slice(7) : u);
+
+const TOKEN_URI_ABI = [
+  {
+    type: "function",
+    name: "tokenURI",
+    stateMutability: "view",
+    inputs: [{ name: "tokenId", type: "uint256" }],
+    outputs: [{ type: "string" }],
+  },
+] as const;
+
+let _revealCache: { base: string | null; at: number } | null = null;
+
+/** The live metadata base URI once revealed, null while the placeholder is being served.
+ *  Probed via tokenURI(1) + its metadata's Status attribute; cached for 5 minutes. */
+export async function revealedBase(): Promise<string | null> {
+  const pass = passAddr();
+  if (!pass) return null;
+  if (_revealCache && Date.now() - _revealCache.at < 300_000) return _revealCache.base;
+  let base: string | null = null;
+  try {
+    const uri = (await palsClient().readContract({
+      address: pass,
+      abi: TOKEN_URI_ABI,
+      functionName: "tokenURI",
+      args: [1n],
+    })) as string;
+    const meta = (await (await fetch(ipfsHttp(uri))).json()) as {
+      image?: unknown;
+      attributes?: { trait_type?: unknown; value?: unknown }[];
+    };
+    const unrevealed =
+      Array.isArray(meta?.attributes) &&
+      meta.attributes.some((a) => a?.trait_type === "Status" && a?.value === "Unrevealed");
+    if (!unrevealed && typeof meta?.image === "string" && uri.endsWith("1")) base = uri.slice(0, -1);
+  } catch {
+    base = null; // gateway hiccup reads as "still sealed" — tiles just keep the seal
+  }
+  _revealCache = { base, at: Date.now() };
+  return base;
+}
+
+/** id -> art URL for revealed tokens; EMPTY while the collection is still sealed. */
+export async function fetchRevealedArt(ids: number[]): Promise<Map<number, string>> {
+  const out = new Map<number, string>();
+  const base = await revealedBase();
+  if (!base) return out;
+  // chunked so a 50-Pal whale doesn't fire 50 simultaneous gateway hits
+  for (let i = 0; i < ids.length; i += 10) {
+    await Promise.all(
+      ids.slice(i, i + 10).map(async (id) => {
+        try {
+          const meta = (await (await fetch(ipfsHttp(base + id))).json()) as { image?: unknown };
+          if (typeof meta?.image === "string") out.set(id, ipfsHttp(meta.image));
+        } catch {
+          /* this tile keeps the seal */
+        }
+      }),
+    );
+  }
+  return out;
+}
+
 const REFRESH_MS = 30_000;
 
 /** Owned Pal ids for a wallet — loads on mount, re-polls every 30s while mounted. */

@@ -65,43 +65,26 @@ export default function MintRevealFX({ ids, onClose }: { ids: number[]; onClose:
       rim.position.set(-4, -2, 3);
       scene.add(rim);
 
-      // ---- the sealed card (front = pinned teaser art, back = drawn compass face) ----
+      // ---- the sealed card: SQUARE (the art is 1:1) and both faces wear the SEAL — the
+      // cracked-stone Fletcher F. The montage spins REAL art from the public pool across the
+      // front during the reveal, then locks back onto the seal (the id->art assignment doesn't
+      // exist until sellout — that's the committed-provenance promise).
       const loader = new THREE.TextureLoader();
-      const front = loader.load("/mint/pal-sealed.jpg");
-      front.colorSpace = THREE.SRGBColorSpace;
-
-      const backCanvas = document.createElement("canvas");
-      backCanvas.width = backCanvas.height = 512;
-      const c = backCanvas.getContext("2d")!;
-      c.fillStyle = "#0a0a10";
-      c.fillRect(0, 0, 512, 512);
-      c.strokeStyle = "#c9a13d";
-      c.lineWidth = 10;
-      c.strokeRect(22, 22, 468, 468);
-      c.save();
-      c.translate(256, 256);
-      c.strokeStyle = "#e7c463";
-      c.lineWidth = 6;
-      for (let i = 0; i < 8; i++) {
-        const long = i % 2 === 0 ? 150 : 92;
-        const a = (i * Math.PI) / 4;
-        c.beginPath();
-        c.moveTo(0, 0);
-        c.lineTo(Math.cos(a) * long, Math.sin(a) * long);
-        c.stroke();
-      }
-      c.beginPath();
-      c.arc(0, 0, 46, 0, Math.PI * 2);
-      c.stroke();
-      c.restore();
-      const back = new THREE.CanvasTexture(backCanvas);
-      back.colorSpace = THREE.SRGBColorSpace;
+      const srgb = (t: InstanceType<typeof THREE.Texture>) => {
+        t.colorSpace = THREE.SRGBColorSpace;
+        return t;
+      };
+      const seal = srgb(loader.load("/mint/pal-sealed.jpg"));
+      const previews = Array.from({ length: 10 }, (_, i) =>
+        srgb(loader.load(`/mint/preview/p${String(i + 1).padStart(2, "0")}.jpg`)),
+      );
 
       const sideMat = new THREE.MeshStandardMaterial({ color: GOLD_DEEP, metalness: 0.8, roughness: 0.35 });
-      const faceMat = (map: InstanceType<typeof THREE.Texture>) =>
-        new THREE.MeshStandardMaterial({ map, metalness: 0.25, roughness: 0.5 });
-      const cardGeo = new THREE.BoxGeometry(2.1, 2.94, 0.07);
-      const cardMats = [sideMat, sideMat, sideMat, sideMat, faceMat(front), faceMat(back)];
+      // the FRONT face swaps maps during the montage; the back stays sealed
+      const frontMat = new THREE.MeshStandardMaterial({ map: seal, metalness: 0.25, roughness: 0.5 });
+      const backMat = new THREE.MeshStandardMaterial({ map: seal, metalness: 0.25, roughness: 0.5 });
+      const cardGeo = new THREE.BoxGeometry(2.55, 2.55, 0.07);
+      const cardMats = [sideMat, sideMat, sideMat, sideMat, frontMat, backMat];
 
       // 1 card solo, 2–3 fanned, more = one card + a DOM x-count badge
       const cardCount = Math.min(ids.length, 3);
@@ -182,9 +165,18 @@ export default function MintRevealFX({ ids, onClose }: { ids: number[]; onClose:
       scene.add(burst);
 
       // ---- timeline ----
-      // 0.0–1.0 materialize · 1.0–2.4 bound idle · 2.4–2.9 shatter · 2.9–4.4 flip · then settled
+      // 0–1.0 materialize · 1.0–2.4 bound · 2.4–2.9 shatter · 2.4–3.4 flip ·
+      // 3.4–5.2 art montage (slot machine over real pool art) · 5.2 lock on the seal · settled
       const SHATTER = 2.4;
-      const REVEAL_DONE = 4.4;
+      const FLIP_DONE = 3.4;
+      const MONTAGE_END = 5.2;
+      const REVEAL_DONE = MONTAGE_END;
+      // swap moments ease from frantic to deliberate across the montage window
+      const SWAPS = 14;
+      const swapTimes = Array.from({ length: SWAPS }, (_, i) => {
+        const x = (i + 1) / SWAPS;
+        return SHATTER + 1.0 + (MONTAGE_END - SHATTER - 1.0) * (1 - Math.pow(1 - x, 2.2));
+      });
       const clock = new THREE.Clock();
       let skewed = 0; // added to the clock so "skip" fast-forwards deterministically
       let burstAt = -1;
@@ -196,6 +188,7 @@ export default function MintRevealFX({ ids, onClose }: { ids: number[]; onClose:
       skipRef.current = () => {
         const t = clock.getElapsedTime() + skewed;
         if (t < SHATTER) skewed += SHATTER - t; // land exactly on the shatter beat
+        else if (t < MONTAGE_END) skewed += MONTAGE_END - t; // second click skips the montage
       };
       if (reduced) skewed = REVEAL_DONE; // straight to the settled reveal frame
 
@@ -247,18 +240,37 @@ export default function MintRevealFX({ ids, onClose }: { ids: number[]; onClose:
           }
         }
 
-        // flip to the sealed face
+        // flip forward, then the montage spins real art across the face before locking on the seal
         if (t >= SHATTER) {
-          const ft = easeOut(Math.min((t - SHATTER) / (REVEAL_DONE - SHATTER), 1));
+          const ft = easeOut(Math.min((t - SHATTER) / (FLIP_DONE - SHATTER), 1));
           for (const card of cards) {
             card.rotation.y = Math.PI * (1 - ft);
             card.rotation.z = (card.userData.baseRotZ as number) * ft;
           }
           cardRoot.rotation.y = Math.sin(t * 0.5) * 0.1 * ft;
           cardRoot.rotation.x = -0.06 * ft;
-          if (ft >= 1 && !revealedFlag) {
-            revealedFlag = true;
-            setPhase("revealed");
+
+          if (t < MONTAGE_END) {
+            // slot machine: count how many swap moments have passed; odd steps show pool art,
+            // the sequence naturally slows into the lock
+            let step = 0;
+            for (const st of swapTimes) if (t >= st) step++;
+            const want = step === 0 || step >= SWAPS ? seal : previews[step % previews.length];
+            if (frontMat.map !== want && (want === seal || want.image)) {
+              frontMat.map = want;
+              frontMat.needsUpdate = true;
+            }
+          } else {
+            if (frontMat.map !== seal) {
+              frontMat.map = seal;
+              frontMat.needsUpdate = true;
+              setFlash(true); // the lock beat gets its own pulse
+              window.setTimeout(() => setFlash(false), 200);
+            }
+            if (!revealedFlag) {
+              revealedFlag = true;
+              setPhase("revealed");
+            }
           }
         }
 
@@ -288,8 +300,8 @@ export default function MintRevealFX({ ids, onClose }: { ids: number[]; onClose:
         cancelAnimationFrame(raf);
         [cardGeo, ringGeo, emberGeo, burstGeo].forEach((g) => g.dispose());
         [sideMat, emberMat, burstMat, ringMat, ...cardMats, ...rings.map((r) => r.material as InstanceType<typeof THREE.Material>)].forEach((m) => m.dispose());
-        front.dispose();
-        back.dispose();
+        seal.dispose();
+        previews.forEach((p) => p.dispose());
         renderer.dispose();
         renderer.domElement.remove();
       };
@@ -343,7 +355,10 @@ export default function MintRevealFX({ ids, onClose }: { ids: number[]; onClose:
           {shown.map((i) => `#${i}`).join("  ")}
           {ids.length > shown.length ? `  +${ids.length - shown.length} more` : ""}
         </div>
-        <div className="fx-sub">Sealed until sellout — every Pal is already a ticket in every hourly giveaway.</div>
+        <div className="fx-sub">
+          Your Pal&apos;s art is one of the 2,222 already committed — sealed until sellout. Every Pal is a ticket in
+          every hourly giveaway right now.
+        </div>
         <div className="fx-ctas" onClick={(e) => e.stopPropagation()}>
           <Link href="/inventory" className="sc-btn sc-btn-primary" style={{ padding: "10px 18px", fontSize: 13 }}>
             View in Inventory
