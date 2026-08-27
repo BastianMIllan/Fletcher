@@ -18,6 +18,7 @@ import type { OfferInput } from "./orchestrator/offer";
 import type { MemberBuyInput } from "./orchestrator/member-buy";
 import type { SellInput } from "./orchestrator/sell";
 import { xLinkMessage, xUnlinkMessage, xTagVisibilityMessage, type XLinkStore } from "./xbot";
+import type { PalsArtProvider } from "./pals-art";
 import { maintenanceUntil, setMaintenance } from "./maintenance";
 import { pinProfileImage, cleanProfileText, type ProfileStore } from "./profiles";
 import { cleanPostText, mentionTokens, POST_SLABS_MAX, type PostStore, type Post, type PostSlab, type PostMention } from "./posts";
@@ -194,7 +195,8 @@ export async function route(
   search?: string,
   posts?: PostStore,
   follows?: FollowStore,
-  notifs?: NotificationStore
+  notifs?: NotificationStore,
+  palsArt?: PalsArtProvider
 ): Promise<RouteResult> {
   // Indexers/wallets often probe with HEAD before GET (notably for /meta tokenURIs); a 404 on
   // HEAD makes them mark the URI dead. Node strips the body for HEAD responses automatically.
@@ -818,6 +820,18 @@ export async function route(
     const b = (body ?? {}) as { mint?: string; symbol?: string; usd?: number; side?: "pay" | "cashout" };
     const ok = !!b.mint && setPaidWith(b.mint, b.symbol, b.usd, b.side === "cashout" ? "cashout" : "pay");
     return { status: ok ? 200 : 400, body: { ok } };
+  }
+  if (method === "GET" && path === "/pals/art") {
+    // REVEAL-ON-MINT: art rows for token ids that ALREADY EXIST on-chain; unminted ids are
+    // silently omitted (sequential ids + art encodes rarity => serving ahead of totalSupply
+    // would let snipers scout future Mythics). Gating lives in palsArtEngine.
+    if (!palsArt) return { status: 404, body: { error: "pals art not armed" } };
+    const ids = (new URLSearchParams(search ?? "").get("ids") ?? "")
+      .split(",")
+      .map((s) => Number(s.trim()));
+    const out = await palsArt.artFor(ids);
+    // no-store: the same query starts returning MORE rows as supply grows
+    return { status: 200, body: out, headers: { "cache-control": "no-store" } };
   }
   if (method === "GET" && path === "/giveaways") {
     // Holder-flywheel history + the real next-drop schedule for the frontend countdown (newest first).
@@ -1520,7 +1534,7 @@ async function readJsonBody(req: IncomingMessage, maxBytes: number): Promise<unk
   return JSON.parse(raw);
 }
 
-export function createHandler(worker: Worker, log: (m: string) => void = () => {}, offers?: OffersProvider, grail?: GrailProvider, hyper?: HyperProvider, slabz?: SlabzProvider, xlinks?: XLinkStore, giveaway?: GiveawayProvider, acp?: AcpProvider, profiles?: ProfileStore, stakeRaffle?: StakeRaffleProvider, posts?: PostStore, follows?: FollowStore, notifs?: NotificationStore) {
+export function createHandler(worker: Worker, log: (m: string) => void = () => {}, offers?: OffersProvider, grail?: GrailProvider, hyper?: HyperProvider, slabz?: SlabzProvider, xlinks?: XLinkStore, giveaway?: GiveawayProvider, acp?: AcpProvider, profiles?: ProfileStore, stakeRaffle?: StakeRaffleProvider, posts?: PostStore, follows?: FollowStore, notifs?: NotificationStore, palsArt?: PalsArtProvider) {
   // CORS: a request Origin is allowed if it's in the explicit CORS_ORIGIN list ("*" or a
   // comma-separated list) OR it matches a built-in pattern — any FLETCHER domain/subdomain,
   // any *.onrender.com preview, or localhost. This means NEW custom domains "just work" with
@@ -1553,7 +1567,7 @@ export function createHandler(worker: Worker, log: (m: string) => void = () => {
       let result: RouteResult;
       try {
         const body = await readJsonBody(req, path === "/profile-media" ? BODY_CAP_MEDIA : BODY_CAP_DEFAULT);
-        result = await route(worker, req.method ?? "GET", path, body, offers, grail, hyper, slabz, xlinks, giveaway, acp, profiles, stakeRaffle, search, posts, follows, notifs);
+        result = await route(worker, req.method ?? "GET", path, body, offers, grail, hyper, slabz, xlinks, giveaway, acp, profiles, stakeRaffle, search, posts, follows, notifs, palsArt);
       } catch (e) {
         log(`request error ${req.method} ${path}: ${String(e)}`);
         result = { status: e instanceof BodyTooLargeError ? 413 : e instanceof SyntaxError ? 400 : 500, body: { error: String(e) } };
@@ -1616,6 +1630,8 @@ export type ServeOpts = {
   follows?: FollowStore;
   /** Per-user notifications inbox (GET /notifications; POST /notifications/read). */
   notifs?: NotificationStore;
+  /** Reveal-on-mint art gate — GET /pals/art?ids=… (see src/pals-art.ts). */
+  palsArt?: PalsArtProvider;
   tickMs?: number;
   fromBlock?: number;
   log?: (m: string) => void;
@@ -1629,7 +1645,7 @@ export async function startServer(opts: ServeOpts): Promise<{ server: Server; st
   // legitimately block for minutes (e.g. waiting on a bridge fill). If that ran before listen(),
   // the host never bound its port and Render's port scan killed the deploy (seen live 2026-07-11).
   // Handlers only read stores, so serving during resume is safe.
-  const server = createServer(createHandler(opts.worker, log, opts.offers, opts.grail, opts.hyper, opts.slabz, opts.xlinks, opts.giveaway, opts.acp, opts.profiles, opts.stakeRaffle, opts.posts, opts.follows, opts.notifs));
+  const server = createServer(createHandler(opts.worker, log, opts.offers, opts.grail, opts.hyper, opts.slabz, opts.xlinks, opts.giveaway, opts.acp, opts.profiles, opts.stakeRaffle, opts.posts, opts.follows, opts.notifs, opts.palsArt));
   await new Promise<void>((resolve) => server.listen(opts.port, resolve));
   log(`worker host listening on :${opts.port}`);
 

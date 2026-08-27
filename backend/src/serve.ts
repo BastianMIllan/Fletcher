@@ -16,6 +16,7 @@ import { JsonRpcProvider, NonceManager, Wallet, parseUnits } from "ethers";
 import { Worker } from "./worker";
 import { startServer } from "./server";
 import { giveawayEngine, loadPassRarities } from "./giveaway";
+import { loadPalsArt, palsArtEngine } from "./pals-art";
 import { stakeRaffleEngine } from "./stake-raffle";
 import { acpRip } from "./acp-rip";
 import { telegramFeed } from "./telegram";
@@ -528,7 +529,20 @@ async function main(): Promise<void> {
 
   // NOTE: the background TreasuryManager (rebalance + settlement cranks) slots in via
   // startServer({ manager }) once its sources are fully wired. The host runs RIP/SELL today.
-  await startServer({ worker, port: Number(process.env.PORT || "8080"), fromBlock, grail, hyper, slabz, xlinks, giveaway, acp, stakeRaffle, profiles: profileStore(dataDir), posts: postStore(dataDir), follows: followStore(dataDir), notifs: notificationStore(dataDir), log });
+  // REVEAL-ON-MINT art gate — PALS_ART_FILE (the secret id->art assignment) + the pass contract
+  // address. Serves each Pal's true art only once its id exists on-chain (see src/pals-art.ts).
+  // Both-or-neither: the file without an address (or vice versa) is a misconfig, fail loud.
+  const palsAddr = process.env.PALS_ADDR || process.env.GIVEAWAY_PASS_ADDR;
+  const palsArt = process.env.PALS_ART_FILE
+    ? (() => {
+        if (!palsAddr) throw new Error("PALS_ART_FILE is set but no pass address — set PALS_ADDR (or GIVEAWAY_PASS_ADDR)");
+        const f = loadPalsArt(process.env.PALS_ART_FILE);
+        log(`PALS ART: reveal-on-mint armed — ${Object.keys(f.byId).length} assignments, images at ${f.imagesBase}`);
+        return palsArtEngine({ file: f, passAddr: palsAddr, provider, log });
+      })()
+    : undefined;
+
+  await startServer({ worker, port: Number(process.env.PORT || "8080"), fromBlock, grail, hyper, slabz, xlinks, giveaway, acp, stakeRaffle, profiles: profileStore(dataDir), posts: postStore(dataDir), follows: followStore(dataDir), notifs: notificationStore(dataDir), palsArt, log });
   writeCursor(chainHead); // boot catch-up is complete through chainHead — record it so a crash now doesn't re-replay from scratch
   log("SCALPERS worker host up");
 

@@ -1068,6 +1068,43 @@ async function main(): Promise<void> {
       "weighted snapshot: raritiesHash + each holder's owned ids ride the file — the draw is recomputable end to end");
   }
 
+  console.log("\nPals art gate (reveal-on-mint)");
+  {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const os = require("node:os") as typeof import("node:os");
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const nfs = require("node:fs") as typeof import("node:fs");
+    const { loadPalsArt, palsArtEngine, PALS_TOTAL } = await import("./pals-art");
+    const dir = nfs.mkdtempSync(`${os.tmpdir()}/fletcher-palsart-`);
+    const throws = (fn: () => unknown): boolean => { try { fn(); return false; } catch { return true; } };
+
+    const byId: Record<string, { img: string; rarity: string; tickets: number; type: string }> = {};
+    for (let i = 1; i <= PALS_TOTAL; i++) byId[String(i)] = { img: `fire/common-${i}.jpg`, rarity: "Common", tickets: 1, type: "Fire" };
+    const fileOf = (over: Record<string, unknown> = {}): string => {
+      const p = `${dir}/f${Math.floor(Math.random() * 1e9)}.json`;
+      nfs.writeFileSync(p, JSON.stringify({ imagesBase: "ipfs://cid/", byId, ...over }));
+      return p;
+    };
+    const good = loadPalsArt(fileOf());
+    ok(Object.keys(good.byId).length === PALS_TOTAL, "pals art: a complete assignment file loads");
+    ok(throws(() => loadPalsArt(fileOf({ imagesBase: "ipfs://cid" }))), "pals art: imagesBase without trailing slash is rejected");
+    ok(throws(() => loadPalsArt(fileOf({ byId: { ...byId, "2222": undefined } }))), "pals art: a missing id is rejected");
+
+    // The GATE: only ids <= live totalSupply come back — unminted stay sealed.
+    const eng = palsArtEngine({ file: good, passAddr: "0x" + "11".repeat(20), provider: null as never, log: () => {}, readSupply: async () => 10n });
+    const res = await eng.artFor([1, 5, 10, 11, 2222, 999999, -3, 2.5 as unknown as number]);
+    ok(res.supply === 10 && !!res.arts["1"] && !!res.arts["10"] && !("11" in res.arts) && !("2222" in res.arts),
+      "pals art GATE: ids above totalSupply are omitted — unminted Pals stay sealed");
+    ok(!("999999" in res.arts) && Object.keys(res.arts).length === 3 && res.arts["5"]!.image === "ipfs://cid/fire/common-5.jpg",
+      "pals art: junk ids are dropped and image = imagesBase + assignment");
+
+    // FAIL CLOSED: a supply read that errors serves the last known supply (0 at boot => nothing).
+    const dead = palsArtEngine({ file: good, passAddr: "0x" + "11".repeat(20), provider: null as never, log: () => {}, readSupply: async () => { throw new Error("rpc down"); } });
+    const deadRes = await dead.artFor([1, 2, 3]);
+    ok(deadRes.supply === 0 && Object.keys(deadRes.arts).length === 0,
+      "pals art FAIL-CLOSED: an unreadable supply serves nothing, never everything");
+  }
+
   console.log(`\n${pass} passed, ${fail} failed\n`);
   process.exit(fail === 0 ? 0 : 1);
 }
