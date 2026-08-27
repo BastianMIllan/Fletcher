@@ -126,6 +126,8 @@ const STYLES = `
 .fp-mintbtn { width: 100%; margin-top: 12px; padding: 12px 14px; font-size: 13px; }
 .fp-err { margin-top: 10px; color: var(--sc-red); font-size: 12.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .fp-note { margin-top: 10px; color: var(--sc-gold); font-size: 12.5px; line-height: 1.5; }
+.fp-invlink { color: var(--sc-text-hi); text-decoration: underline; text-underline-offset: 3px; }
+.fp-invlink:hover { color: var(--sc-gold); }
 .fp-fine { margin: 6px 0 10px; color: var(--sc-text-mute); font-size: 11.5px; line-height: 1.5; }
 
 /* ---------- how the draw works: full-width 3-card strip ---------- */

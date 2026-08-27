@@ -5,6 +5,7 @@ import { useScalpers } from "@/components/providers";
 import InventoryCard from "@/components/InventoryCard";
 import InventoryDetail from "@/components/InventoryDetail";
 import InventoryGifts from "@/components/InventoryGifts";
+import PalsShelf from "@/components/PalsShelf";
 import DelistConfirm from "@/components/DelistConfirm";
 import ActivityPanel from "@/components/ActivityPanel";
 import { useSignMessage } from "wagmi";
@@ -184,6 +185,7 @@ export default function InventoryPage() {
               Points
             </a>
           </div>
+          <PalsShelf />
           {mounted && owned.length === 0 ? (
             <div className="sc-panel center" style={{ padding: "64px 20px" }}>
               <span className="inv-empty-art" aria-hidden>

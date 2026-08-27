@@ -15,9 +15,11 @@
 //
 // All money math is bigint (qty * unitPrice) — no float ever touches it.
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
+import Link from "next/link";
 import { useAccount, useBalance, usePublicClient, useReadContract, useWriteContract } from "wagmi";
-import { formatEther, formatUnits } from "viem";
+import { formatEther, formatUnits, parseEther, parseEventLogs } from "viem";
 import { ROBINHOOD_CHAIN_ID } from "@/lib/chain";
 import {
   passAddr,
@@ -33,6 +35,25 @@ import {
 } from "@/lib/pass";
 
 type Phase = "idle" | "approving" | "minting";
+
+// The reveal cinematic ships only to sessions that actually mint — never in the initial bundle.
+const MintRevealFX = dynamic(() => import("./MintRevealFX"), { ssr: false });
+
+// For parsing the minted token ids straight out of the confirmed receipt.
+const TRANSFER_ABI = [
+  {
+    type: "event",
+    name: "Transfer",
+    inputs: [
+      { name: "from", type: "address", indexed: true },
+      { name: "to", type: "address", indexed: true },
+      { name: "tokenId", type: "uint256", indexed: true },
+    ],
+  },
+] as const;
+
+/** ETH kept aside for gas so a mint can't strand the wallet unable to pay for its own tx. */
+const GAS_HEADROOM = parseEther("0.0008");
 
 const fmtTok = (base: bigint): string =>
   Number(formatUnits(base, FLETCHER_DECIMALS)).toLocaleString("en-US", { maximumFractionDigits: 2 });
@@ -81,6 +102,15 @@ export default function MintPanel() {
   const [phase, setPhase] = useState<Phase>("idle");
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
+  const [fxIds, setFxIds] = useState<number[] | null>(null); // non-null => the reveal cinematic is up
+
+  // DEV-ONLY: /mint?fxtest=N previews the cinematic with N fake ids — no wallet, no chain.
+  // Guarded so production builds strip it.
+  useEffect(() => {
+    if (process.env.NODE_ENV === "production") return;
+    const n = Number(new URLSearchParams(window.location.search).get("fxtest") ?? "");
+    if (Number.isInteger(n) && n >= 1) setFxIds(Array.from({ length: Math.min(n, 50) }, (_, i) => 1000 + i));
+  }, []);
 
   const maxQty = Math.max(1, Math.min(PASS_MAX_PER_TX, remaining));
   const boundedQty = Math.max(1, Math.min(qty, maxQty));
@@ -120,6 +150,15 @@ export default function MintPanel() {
     clear();
     try {
       if (balance < cost) throw new Error(`cost exceeds your ${payWith === "eth" ? "ETH" : "$FLETCHER"} balance`);
+      // Gas sanity on BOTH lanes: an ETH mint must leave headroom for its own gas, and a
+      // $FLETCHER mint still needs native ETH to pay for the approve + mint transactions.
+      const native = ethBal?.value ?? 0n;
+      if (payWith === "eth" && native < cost + GAS_HEADROOM) {
+        throw new Error("that spends your whole ETH balance with nothing left for gas — lower the quantity a touch");
+      }
+      if (payWith === "fletcher" && native < GAS_HEADROOM) {
+        throw new Error("you need a little ETH for gas (~0.001) to send the approve and mint transactions");
+      }
       // Fresh supply read at submit time — the 15s poll can be a full sellout stale, and a doomed
       // mint still burns the user's gas.
       const fresh = (await publicClient.readContract({ address: pass, abi: PASS_ABI, functionName: "totalSupply" })) as bigint;
@@ -159,10 +198,15 @@ export default function MintPanel() {
             args: [pass, (1n << 256n) - 1n],
             chainId: ROBINHOOD_CHAIN_ID,
           });
-          await publicClient.waitForTransactionReceipt({ hash: approveHash });
-          for (let i = 0; i < 15 && (await readAllowance()) < cost; i++) {
+          const approveReceipt = await publicClient.waitForTransactionReceipt({ hash: approveHash });
+          if (approveReceipt.status !== "success") throw new Error("the approve transaction reverted on-chain — nothing was spent; try again");
+          let approved = false;
+          for (let i = 0; i < 15; i++) {
+            if ((await readAllowance()) >= cost) { approved = true; break; }
             await new Promise((r) => setTimeout(r, 1500));
           }
+          // Never fall through to a mint that is guaranteed to revert on allowance.
+          if (!approved) throw new Error("the approval hasn't propagated to the RPC yet — wait a few seconds and press mint again (no need to re-approve)");
         }
         // 2) The ceiling is the price THIS PANEL SHOWED. If the owner repriced upward in the
         // meantime the contract reverts rather than charging the new price against the max
@@ -177,10 +221,22 @@ export default function MintPanel() {
         });
       }
 
-      await publicClient.waitForTransactionReceipt({ hash });
+      const receipt = await publicClient.waitForTransactionReceipt({ hash });
+      // A mined-but-reverted mint (sellout race, repricing) must NEVER celebrate: viem resolves
+      // reverted receipts without throwing, so check status explicitly.
+      if (receipt.status !== "success") {
+        refetchAll();
+        throw new Error("the mint transaction reverted on-chain — you were not charged for any Pal. Check the supply and price above and try again.");
+      }
+      // The receipt is the truth: the minted ids come from its Transfer logs, not from math.
+      const mintedIds = parseEventLogs({ abi: TRANSFER_ABI, logs: receipt.logs, eventName: "Transfer" })
+        .filter((l) => l.address.toLowerCase() === pass.toLowerCase() && l.args.to.toLowerCase() === address.toLowerCase())
+        .map((l) => Number(l.args.tokenId))
+        .sort((a, b) => a - b);
       setNote(
         `Minted ${boundedQty} Pal${boundedQty === 1 ? "" : "s"}! Each one is a ticket in every hourly giveaway from the next snapshot on.`,
       );
+      if (mintedIds.length > 0) setFxIds(mintedIds); // the cinematic plays over the page
       refetchAll();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -194,13 +250,17 @@ export default function MintPanel() {
       } else if (/mint closed/i.test(msg)) {
         refetchAll();
         setErr("This payment option was just closed. Try the other one.");
+      } else if (/sold out/i.test(msg)) {
+        // Covers both our fresh-read guard and the contract's own revert reason racing past it.
+        refetchAll();
+        setErr("Sold out — all 2,222 Pals are minted.");
       } else {
         setErr(msg);
       }
     } finally {
       setPhase("idle");
     }
-  }, [pass, address, publicClient, soldOut, balance, cost, unitPrice, laneClosed, payWith, boundedQty, writeContractAsync]);
+  }, [pass, address, publicClient, soldOut, balance, ethBal, cost, unitPrice, laneClosed, payWith, boundedQty, writeContractAsync]);
 
   // ---- "minting soon" state: no contract deployed yet ----
   if (!pass) {
@@ -229,6 +289,8 @@ export default function MintPanel() {
         <button className="sc-btn sc-btn-primary fp-mintbtn" disabled>
           Minting opens soon
         </button>
+        {/* the dev-only ?fxtest hook works pre-deploy too — the cinematic has no chain dependency */}
+        {fxIds && <MintRevealFX ids={fxIds} onClose={() => setFxIds(null)} />}
       </div>
     );
   }
@@ -287,9 +349,14 @@ export default function MintPanel() {
       {!isConnected ? (
         <p className="fp-dim">Connect your wallet to mint.</p>
       ) : laneClosed ? (
-        <p className="fp-dim">
-          This payment option is closed right now — switch to {payWith === "eth" ? "$FLETCHER" : "ETH"} above.
-        </p>
+        // setPrices(0,0) is the contract's whole-mint pause — don't point at another closed door.
+        ethPrice === 0n && fletPrice === 0n ? (
+          <p className="fp-dim">Minting is paused right now. Follow the announcements — it reopens the same way it closed.</p>
+        ) : (
+          <p className="fp-dim">
+            This payment option is closed right now — switch to {payWith === "eth" ? "$FLETCHER" : "ETH"} above.
+          </p>
+        )
       ) : (
         <>
           {/* ---- quantity stepper ---- */}
@@ -350,9 +417,18 @@ export default function MintPanel() {
           </button>
 
           {err && <div className="fp-err">{err}</div>}
-          {note && <div className="fp-note">{note}</div>}
+          {note && (
+            <div className="fp-note">
+              {note}{" "}
+              <Link href="/inventory" className="fp-invlink">
+                View in Inventory →
+              </Link>
+            </div>
+          )}
         </>
       )}
+
+      {fxIds && <MintRevealFX ids={fxIds} onClose={() => setFxIds(null)} />}
     </div>
   );
 }
