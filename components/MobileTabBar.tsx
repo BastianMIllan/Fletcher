@@ -17,6 +17,14 @@ function PackIcon() {
     </svg>
   );
 }
+function MintIcon() {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M4 8.5A1.5 1.5 0 0 1 5.5 7h13A1.5 1.5 0 0 1 20 8.5v1.6a2 2 0 0 0 0 3.8v1.6A1.5 1.5 0 0 1 18.5 17h-13A1.5 1.5 0 0 1 4 15.5v-1.6a2 2 0 0 0 0-3.8V8.5z" />
+      <path d="M12.5 9.5v5" strokeDasharray="1.4 1.8" />
+    </svg>
+  );
+}
 function MarketIcon() {
   return (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -60,6 +68,9 @@ export default function MobileTabBar() {
   // feed, where connect + search live.
   const profileHref = mounted && walletConnected && user.address ? `/profile/${user.address}` : "/holders";
   const TABS: { href: string; label: string; Icon: () => React.JSX.Element }[] = [
+    // Mint leads while the 2,222 are open — same order as the desktop nav. Six tabs still fit:
+    // .sc-tab is flex:1, so each one narrows rather than wrapping. Drop it at sellout.
+    { href: "/mint", label: "Mint", Icon: MintIcon },
     { href: "/gacha", label: "Gacha", Icon: PackIcon },
     { href: "/market", label: "Market", Icon: MarketIcon },
     { href: profileHref, label: "Profile", Icon: ProfileIcon },
