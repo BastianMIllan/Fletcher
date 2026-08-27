@@ -14,8 +14,10 @@ import { memberBuySaga, type MemberBuyInput } from "./orchestrator/member-buy";
 import { FileStore } from "./store/file";
 import { makeRipExecutor, makeSellExecutor, makeOfferExecutor, makeMemberBuyExecutor, type Deps } from "./executors";
 import { liveMirror } from "./adapters/mirror.live";
-import { liveWallet, filePayoutStore } from "./adapters/wallet.live";
+import { liveWallet, filePayoutStore, usdcBalance } from "./adapters/wallet.live";
+import type { TreasuryWallet } from "./adapters/wallet";
 import { liveIntake, type LiveIntake } from "./adapters/intake.live";
+import { flFloatFloorUsd } from "./fletcher-lane";
 import { mockBridge, mockCc } from "./adapters/mocks";
 import { acrossBridge, fileBridgeStore, type BridgeStore } from "./adapters/across.live";
 import { acrossSolana } from "./adapters/across.solana";
@@ -33,6 +35,11 @@ export type LiveConfig = {
   evm: { signer: Signer }; // Base treasury/operator signer (ethers, connected to a provider)
   mirror: { address: string; abi: ReadonlyArray<unknown> };
   intake: { address: string; abi: ReadonlyArray<unknown> };
+  /** SECOND Intake instance holding $FLETCHER (same contract, token-generic constructor).
+   *  Optional — absent = the pay-with-$FLETCHER lane is fully dark. */
+  fletcherIntake?: { address: string; abi: ReadonlyArray<unknown> };
+  /** $FLETCHER ERC-20 (18dp) — required when fletcherIntake is set (in-kind refunds). */
+  fletcherToken?: string;
   usdc: string;
   treasury: string; // Base treasury address (custodies escrowed mirrors + holds the float)
   /** SettlementDesk address — the verified contract users approve for mirror transfers. */
@@ -136,14 +143,43 @@ function buildBridge(cfg: LiveConfig) {
   return mkRelay(); // default
 }
 
+/** Everything the $FLETCHER lane's executor branches need. The lane's iron rule: a
+ *  fletcher-paid user is only ever made whole in $FLETCHER, in the exact wei deposited. */
+export type FletcherLaneDeps = {
+  intake: LiveIntake; // the FletcherIntake instance (token deposits)
+  wallet: TreasuryWallet; // liveWallet over the $FLETCHER token (post-sweep in-kind refunds)
+  signer: Signer; // for the treasury USDG float read
+  usdgAddr: string;
+  floatFloorBase: () => bigint; // USDG (6dp) the treasury must keep after fronting a bridge leg
+};
+
 /** RIP executor for live ops: the Intake watcher confirms deposits (WATCH_DEPOSIT
- * is a no-op here) and refunds use the on-chain, idempotent Intake.refund. */
-export function makeLiveRipExecutor(deps: Deps, intake: LiveIntake, treasury: string): Executor<RipContext, RipEvent> {
+ * is a no-op here) and refunds use the on-chain, idempotent Intake.refund.
+ * ctx.payLane === "fletcher" branches EXPLICITLY to the FletcherIntake — a fletcher saga
+ * must never touch the USDG Intake (its sweep's "nothing" swallow would silently bridge
+ * treasury funds with no deposit behind them). */
+export function makeLiveRipExecutor(deps: Deps, intake: LiveIntake, treasury: string, fletcher?: FletcherLaneDeps): Executor<RipContext, RipEvent> {
   const base = makeRipExecutor(deps);
+  const laneIntake = (ctx: RipContext): LiveIntake => {
+    if (ctx.payLane !== "fletcher") return intake;
+    if (!fletcher) throw new PermanentError(`saga ${ctx.id} pays in $FLETCHER but FLETCHER_INTAKE_ADDR is not configured — do not touch the USDG intake`);
+    return fletcher.intake;
+  };
   return async (cmd, ctx) => {
     if (cmd.kind === "WATCH_DEPOSIT") return []; // the watcher drives DEPOSIT_CONFIRMED
     if (cmd.kind === "REFUND_USER") {
-      const r = await intake.refund(cmd.sagaId as Hex);
+      const r = await laneIntake(ctx).refund(cmd.sagaId as Hex);
+      return [{ type: "REFUND_CONFIRMED", txHash: r.txHash }];
+    }
+    if (cmd.kind === "RESOLVE_BUY_FAILURE" && ctx.payLane === "fletcher") {
+      // Post-sweep failure on the token lane: the USDG the treasury fronted comes back over the
+      // bridge (replenishing the float), and the user is refunded their EXACT $FLETCHER deposit
+      // from the treasury's token custody. Same idemKeys as the base path so a saga that crashed
+      // mid-refund before/after a code deploy can never double-move either leg.
+      if (!fletcher) throw new PermanentError(`saga ${ctx.id}: fletcher refund needs FLETCHER_INTAKE_ADDR configured`);
+      if (ctx.fletcherAmountWei === undefined) throw new PermanentError(`saga ${ctx.id}: fletcher saga has no fletcherAmountWei — refund manually`);
+      await deps.bridge.bridge({ from: "solana", to: "base", amount: cmd.bridgeAmount, idemKey: `${cmd.sagaId}:refundbridge` });
+      const r = await fletcher.wallet.sendUsdc({ chain: "base", to: cmd.to, amount: BigInt(ctx.fletcherAmountWei), idemKey: `${cmd.sagaId}:RESOLVE_BUY_FAILURE` });
       return [{ type: "REFUND_CONFIRMED", txHash: r.txHash }];
     }
     if (cmd.kind === "FUND_RIP") {
@@ -158,10 +194,32 @@ export function makeLiveRipExecutor(deps: Deps, intake: LiveIntake, treasury: st
         try {
           await deps.cc.probeAvailability(ctx.machineSlug, ctx.turbo);
         } catch (probeErr) {
-          const r = await intake.refund(cmd.sagaId as Hex);
+          const r = await laneIntake(ctx).refund(cmd.sagaId as Hex);
           throw new PermanentError(
             `machine ${ctx.machineSlug} unavailable at CC (${String(probeErr instanceof Error ? probeErr.message : probeErr).slice(0, 140)}) — deposit auto-refunded (${r.txHash})`
           );
+        }
+      }
+      // $FLETCHER LANE FLOAT FLOOR: the deposit is tokens, so the USDG bridge leg is fronted
+      // from the treasury float. Refuse (and refund the tokens — deposit still intact in the
+      // FletcherIntake) rather than drain the float below what concurrent USDG rips/refunds
+      // need. "deposit auto-refunded" in the message settles the saga to refunded cleanly.
+      if (ctx.payLane === "fletcher") {
+        if (!fletcher) throw new PermanentError(`saga ${ctx.id} pays in $FLETCHER but the lane is not configured`);
+        const bal = await usdcBalance(fletcher.signer, fletcher.usdgAddr, treasury);
+        if (bal < ctx.gachaCostUsdc + fletcher.floatFloorBase()) {
+          try {
+            const r = await fletcher.intake.refund(cmd.sagaId as Hex);
+            throw new PermanentError(
+              `🚨 FLETCHER LANE: treasury USDG float ${bal} cannot front ${ctx.gachaCostUsdc} + floor ${fletcher.floatFloorBase()} for ${ctx.id} — deposit auto-refunded (${r.txHash}). Top up the float or lower FL caps.`
+            );
+          } catch (e) {
+            if (e instanceof PermanentError) throw e;
+            // "nothing" = the deposit was already swept by a PRIOR attempt of this command —
+            // refusing now would strand a rip whose tokens the treasury already took. Fall
+            // through and finish it (the float dip is one gachaCost, already committed).
+            if (!/nothing/i.test(String(e))) throw e;
+          }
         }
       }
       // NO FLOAT: sweep the USER's deposit Intake->treasury, THEN let the base executor bridge
@@ -173,10 +231,13 @@ export function makeLiveRipExecutor(deps: Deps, intake: LiveIntake, treasury: st
           `FUND_RIP ${ctx.id}: gachaCost ${ctx.gachaCostUsdc} > pricePaid ${ctx.pricePaidUsdc} — refusing to bridge more than the user deposited`
         );
       }
+      // $FLETCHER lane: sweep the WHOLE token deposit to treasury custody with fee=0 — the
+      // (discounted) margin is embedded in the token amount and accounted off-chain from the
+      // quote; the USDG intake's fee math never applies to token deposits.
       const markup = ctx.pricePaidUsdc - ctx.gachaCostUsdc;
-      const fee = markup > 0n ? markup : 0n;
+      const fee = ctx.payLane === "fletcher" ? 0n : markup > 0n ? markup : 0n;
       try {
-        await intake.sweep(cmd.sagaId as Hex, treasury, fee);
+        await laneIntake(ctx).sweep(cmd.sagaId as Hex, treasury, fee);
       } catch (e) {
         // Idempotent on retry: Intake reverts "nothing" once already swept. The funds are
         // already in the treasury — swallow and proceed to (idempotent) bridge.
@@ -246,20 +307,37 @@ export type LiveEngines = {
   offerStore: FileStore<OfferState, OfferContext>;
   memberBuyStore: FileStore<MemberBuyState, MemberBuyContext>;
   intake: LiveIntake;
+  /** The $FLETCHER Intake instance — present only when the lane is configured. */
+  fletcherIntake?: LiveIntake;
   deps: Deps;
 };
 
 export function buildLiveEngines(cfg: LiveConfig, onAudit?: (l: string) => void): LiveEngines {
   const deps = liveDeps(cfg);
   const intake = liveIntake({ signer: cfg.evm.signer, address: cfg.intake.address, abi: cfg.intake.abi });
+  // $FLETCHER lane plumbing — same audited Intake bytecode holding the token, plus a second
+  // liveWallet over the token (own durable payout store) for post-sweep in-kind refunds.
+  const fletcherIntake = cfg.fletcherIntake
+    ? liveIntake({ signer: cfg.evm.signer, address: cfg.fletcherIntake.address, abi: cfg.fletcherIntake.abi })
+    : undefined;
+  const fletcher =
+    fletcherIntake && cfg.fletcherToken
+      ? {
+          intake: fletcherIntake,
+          wallet: liveWallet({ signer: cfg.evm.signer, usdc: cfg.fletcherToken, payoutStore: filePayoutStore(`${cfg.dataDir}/fletcher-payouts.json`) }) as TreasuryWallet,
+          signer: cfg.evm.signer,
+          usdgAddr: cfg.usdc,
+          floatFloorBase: () => BigInt(Math.round(flFloatFloorUsd() * 1_000_000)),
+        }
+      : undefined;
   const ripStore = new FileStore<RipState, RipContext>(`${cfg.dataDir}/rip.json`);
   const sellStore = new FileStore<SellState, SellContext>(`${cfg.dataDir}/sell.json`);
   const offerStore = new FileStore<OfferState, OfferContext>(`${cfg.dataDir}/offer.json`);
   const memberBuyStore = new FileStore<MemberBuyState, MemberBuyContext>(`${cfg.dataDir}/member-buy.json`);
   const opts = { maxAttempts: 3, onAudit };
-  const rip = new Engine(ripSaga, ripStore, makeLiveRipExecutor(deps, intake, cfg.treasury), opts);
+  const rip = new Engine(ripSaga, ripStore, makeLiveRipExecutor(deps, intake, cfg.treasury, fletcher), opts);
   const sell = new Engine(sellSaga, sellStore, makeSellExecutor(deps), opts);
   const offer = new Engine(offerSaga, offerStore, makeLiveOfferExecutor(deps, intake, cfg.treasury), opts);
   const memberBuy = new Engine(memberBuySaga, memberBuyStore, makeLiveMemberBuyExecutor(deps, intake, cfg.treasury), opts);
-  return { rip, sell, offer, memberBuy, ripStore, sellStore, offerStore, memberBuyStore, intake, deps };
+  return { rip, sell, offer, memberBuy, ripStore, sellStore, offerStore, memberBuyStore, intake, fletcherIntake, deps };
 }

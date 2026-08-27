@@ -1117,6 +1117,77 @@ async function main(): Promise<void> {
     if (prevEnforce !== undefined) process.env.RIP_MARGIN_ENFORCE = prevEnforce;
   }
 
+  console.log("\n$FLETCHER pay lane (discounted rips paid in the token)");
+  {
+    const lane = await import("./fletcher-lane");
+    const prev = {
+      mode: process.env.FLETCHER_LANE, disc: process.env.FL_DISCOUNT_BPS, hair: process.env.FL_HAIRCUT_BPS,
+      tol: process.env.FL_TOLERANCE_BPS, ttl: process.env.FL_QUOTE_TTL_MS, grace: process.env.FL_QUOTE_GRACE_MS,
+    };
+    const restore = () => {
+      for (const [k, v] of [["FLETCHER_LANE", prev.mode], ["FL_DISCOUNT_BPS", prev.disc], ["FL_HAIRCUT_BPS", prev.hair], ["FL_TOLERANCE_BPS", prev.tol], ["FL_QUOTE_TTL_MS", prev.ttl], ["FL_QUOTE_GRACE_MS", prev.grace]] as const) {
+        if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      }
+    };
+
+    // Quote math — bigint, treasury-favoring rounding.
+    delete process.env.FL_DISCOUNT_BPS; // default: FULL margin waiver (the founder's call)
+    delete process.env.FL_HAIRCUT_BPS;
+    const q = lane.buildQuote("pokemon_25", false, 25, 0.0004);
+    ok(q.gachaCostUsdc === "25275000" && q.usdTotal === "25275000",
+      "quote: full waiver — usdTotal == gachaCost (ccBase + bridge buffer), margin gone");
+    // wei = 25.275 * 1.015 / 0.0004 * 1e18 = 64,135.3125e18 (divides exactly — no ceil bump)
+    ok(q.fletcherBase === "64135312500000000000000",
+      "quote: token amount = usdTotal x (1 + 1.5% haircut) / price, exact in wei");
+    process.env.FL_DISCOUNT_BPS = "5000";
+    const half = lane.buildQuote("pokemon_25", false, 25, 0.0004);
+    ok(half.usdTotal === "26275000",
+      "quote: a partial discount keeps the remaining margin in usdTotal ($1 of the $2)");
+    delete process.env.FL_DISCOUNT_BPS;
+    ok(lane.fletcherWeiForUsd(1n, 0.0004, 0) === 2500000000000000n,
+      "wei math: 1 micro-USD at $0.0004 = 2.5e15 wei — no float in the money path");
+    ok((() => { try { lane.fletcherWeiForUsd(1000000n, 0, 150); return false; } catch { return true; } })(),
+      "wei math: a zero/negative price throws, never quotes");
+
+    // /rip validation — the quote-equality check that REPLACES enforcePackMargin.
+    process.env.FLETCHER_LANE = "1";
+    lane.saveQuote(q);
+    const base = { id: "0xsaga1", machineSlug: "pokemon_25", pricePaidUsdc: q.usdTotal, gachaCostUsdc: q.gachaCostUsdc };
+    ok(lane.checkFletcherRip(base, q.id).ok, "checkFletcherRip: matching amounts + machine pass");
+    ok(!lane.checkFletcherRip({ ...base, pricePaidUsdc: "25274999" }, q.id).ok,
+      "checkFletcherRip: one micro-unit off the quote is rejected — amounts are never client-priced");
+    ok(!lane.checkFletcherRip({ ...base, machineSlug: "water_100" }, q.id).ok,
+      "checkFletcherRip: quote is machine-bound");
+    ok(!lane.checkFletcherRip({ ...base, gift: true }, q.id).ok && !lane.checkFletcherRip({ ...base, referrer: "0xabc" }, q.id).ok && !lane.checkFletcherRip({ ...base, listing: {} }, q.id).ok,
+      "checkFletcherRip: gifts, referrals, and listing buys are USDG-only");
+    ok(!lane.checkFletcherRip(base, "flq_nope").ok, "checkFletcherRip: unknown quote id is rejected");
+    lane.bindQuote(q.id, "0xsaga1");
+    ok(lane.checkFletcherRip(base, q.id).ok && !lane.checkFletcherRip({ ...base, id: "0xsaga2" }, q.id).ok,
+      "checkFletcherRip: a bound quote is single-use — same saga re-arms, a different saga is rejected");
+    ok(!lane.checkFletcherRip(base, q.id, Date.now() + 10 * 60_000).ok,
+      "checkFletcherRip: an expired quote is rejected, never re-priced");
+    process.env.FLETCHER_LANE = "quote";
+    ok(!lane.checkFletcherRip(base, q.id).ok, "checkFletcherRip: quote-only mode still rejects /rip (staged deploy)");
+    delete process.env.FLETCHER_LANE;
+    ok(!lane.checkFletcherRip(base, q.id).ok && lane.fletcherLaneMode() === "off",
+      "lane is OFF by default — unset env means fully dark");
+
+    // Deposit verdicts — judged against the FROZEN amount + saga age only.
+    delete process.env.FL_TOLERANCE_BPS; delete process.env.FL_QUOTE_TTL_MS; delete process.env.FL_QUOTE_GRACE_MS;
+    const declared = 1_000_000_000_000_000_000_000n; // 1000 tokens
+    const now = Date.now();
+    ok(lane.fletcherDepositVerdict(declared, declared, now, now) === "confirm",
+      "deposit verdict: exact amount inside the TTL confirms");
+    ok(lane.fletcherDepositVerdict(declared, (declared * 9950n) / 10000n, now, now) === "confirm"
+      && lane.fletcherDepositVerdict(declared, (declared * 9950n) / 10000n - 1n, now, now) === "underpaid",
+      "deposit verdict: 50bps tolerance exactly — one wei below parks for a human");
+    ok(lane.fletcherDepositVerdict(declared, declared, now - 151_000, now) === "expired",
+      "deposit verdict: past TTL(90s)+grace(60s) the deposit is refunded, not confirmed");
+    ok(lane.fletcherDepositVerdict(declared, declared * 2n, now, now) === "confirm",
+      "deposit verdict: overpayment confirms (sweep takes what's held; refund returns declared)");
+    restore();
+  }
+
   console.log("\nPals art gate (reveal-on-mint)");
   {
     // eslint-disable-next-line @typescript-eslint/no-var-requires

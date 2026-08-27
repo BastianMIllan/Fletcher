@@ -237,6 +237,27 @@ are decimal strings in 6-decimal base units (JSON has no bigint): `"50000000"` =
    resolved automatically by the worker's heal sweep — you will always reach card-or-refund without
    contacting anyone.
 
+### Pay a rip in $FLETCHER (fee-waived lane)
+
+A pack rip can be paid entirely in the $FLETCHER token — the pack fee (`feeUsd`) is waived, so
+you pay only gachaCost-equivalent in tokens at live price. Everything is server-quoted; never
+compute the token amount yourself.
+
+1. `GET /fletcher-lane` — render/attempt the lane only when `enabled: true` (it closes on a
+   stale price feed, exhausted daily cap, or operator switch). `maxRipUsd` caps eligible packs.
+2. `POST /fletcher-quote { machineSlug, turbo }` → `{ quoteId, fletcherBase, usdTotal,
+   gachaCostUsdc, expiresAt }`. The quote is SINGLE-USE and expires at `expiresAt` (~90s) —
+   past it, request a fresh one; never re-price locally.
+3. `POST /rip` with the usual body plus `payFletcher: { quoteId }`, `pricePaidUsdc: usdTotal`,
+   `gachaCostUsdc` — both copied from the quote VERBATIM (any mismatch is a 400). No referral,
+   gift, or listing fields on this lane.
+4. Fund on-chain into the **FLETCHER intake** (address in `GET /config` as `fletcherIntake`;
+   token as `fletcherToken`, 18 decimals): `FLETCHER.approve(fletcherIntake, fletcherBase)` then
+   `FletcherIntake.deposit(sagaId, fletcherBase)` — deposit EXACTLY `fletcherBase`, promptly
+   (a deposit landing well past the TTL is auto-refunded in-kind).
+5. Poll `GET /rip/<id>` as normal. Refunds on this lane always return the exact $FLETCHER
+   deposited, never USDG.
+
 ### Inventory and metadata
 
 - `GET /rips/<0xwallet>` — `{ "rips": [...], "sells": [...] }`: your terminal rips and sells, the
