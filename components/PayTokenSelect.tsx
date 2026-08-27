@@ -6,13 +6,14 @@
 // number the swap executes against, so what you see is what you sign.
 //
 // The $FLETCHER row appears only when the worker says the lane is open (GET /fletcher-lane)
-// and shows an approximate token cost with the fee-waiver hook; the EXACT amount comes from
-// a fresh server quote at click time (the token is too volatile to trust a 20s-old number).
+// and quotes from the V2 pools' live reserves — the same math the swap executes against.
+// Paying with $FLETCHER waives the pack fee, so the row quotes the DISCOUNTED (margin-free)
+// deposit, not the sticker.
 
 import { useEffect, useState } from "react";
 import { STOCKS, stockBySymbol, canPayWithStock } from "@/lib/stocks";
 import { quoteStockForExactUsdg, fmtStock } from "@/lib/stock-swap";
-import { fetchFletcherLane, previewFletcherTokens, type FletcherLane } from "@/lib/fletcher-pay";
+import { fetchFletcherLane, quoteFletcherForExactUsdg, fmtFletcher, type FletcherLane } from "@/lib/fletcher-pay";
 import { ripLiveConfig } from "@/lib/rip-live";
 import type { RipPayWith } from "@/lib/useRipLive";
 import TokenPicker, { type TokenOption } from "./TokenPicker";
@@ -34,9 +35,10 @@ export default function PayTokenSelect({
 }) {
   const [quotes, setQuotes] = useState<Record<string, string | null>>({});
   const [lane, setLane] = useState<FletcherLane | null>(null);
+  const [flQuote, setFlQuote] = useState<string | null>(null);
 
-  // Lane discovery — 30s refresh; a closed/unreachable lane simply hides the row (and if it
-  // was selected, falls back to USDG so the button never shows a dead option).
+  // Lane discovery — 30s refresh; a closed/unreachable lane hides the row (and if it was
+  // selected, falls back to USDG so the button never shows a dead option).
   useEffect(() => {
     let alive = true;
     const cfg = ripLiveConfig();
@@ -53,18 +55,41 @@ export default function PayTokenSelect({
     };
   }, []);
   useEffect(() => {
-    if (value === "fletcher" && !(lane?.enabled && priceUsd <= lane.maxRipUsd)) onChange(null);
-  }, [lane, value, priceUsd, onChange]);
+    if (value === "fletcher" && !lane?.enabled) onChange(null);
+  }, [lane, value, onChange]);
 
-  const fletcherOk = !!lane?.enabled && priceUsd <= (lane?.maxRipUsd ?? 0);
-  const fletcherPreview = (() => {
-    if (!lane?.enabled) return null;
-    const t = previewFletcherTokens(priceUsd, feeUsd, lane);
-    return t ? `≈ ${Math.ceil(t).toLocaleString("en-US")} FLETCHER` : null;
-  })();
+  // $FLETCHER row quote — the margin-free deposit (base + bridge buffer, fee waived) priced
+  // through the live V2 reserves, refreshed every 20s. Its own effect: the 30s lane tick and
+  // this must never re-trigger the stock QuoterV2 fan-out below.
+  useEffect(() => {
+    if (!lane?.enabled) {
+      setFlQuote(null);
+      return;
+    }
+    let alive = true;
+    const base = Math.max(0, priceUsd - feeUsd);
+    const depositBase = BigInt(Math.round(base * 1e6)) + 250_000n + BigInt(Math.round(base * 1e6)) / 1000n;
+    const tick = async () => {
+      try {
+        const q = await quoteFletcherForExactUsdg(depositBase);
+        if (alive) setFlQuote(`≈ ${fmtFletcher(q.fletcherBase)}`);
+      } catch {
+        if (alive) setFlQuote(null);
+      }
+    };
+    void tick();
+    const iv = setInterval(tick, 20_000);
+    return () => {
+      alive = false;
+      clearInterval(iv);
+    };
+  }, [lane?.enabled, priceUsd, feeUsd]);
+  useEffect(() => {
+    if (value === "fletcher") onSelectedQuote?.(flQuote);
+    else if (!value) onSelectedQuote?.(null);
+  }, [value, flQuote, onSelectedQuote]);
 
-  // quote every eligible stock in parallel, refresh every 20s. The $FLETCHER label lives in
-  // its own effect below — its 30s lane tick must NOT re-run this QuoterV2 fan-out.
+  // quote every eligible stock in parallel, refresh every 20s
   useEffect(() => {
     let alive = true;
     const usdgBase = BigInt(Math.round(priceUsd * 1e6));
@@ -93,12 +118,6 @@ export default function PayTokenSelect({
     };
   }, [priceUsd, value, onSelectedQuote]);
 
-  // selected-label sync for the non-stock options (cheap — no RPC behind it)
-  useEffect(() => {
-    if (value === "fletcher") onSelectedQuote?.(fletcherPreview);
-    else if (!value) onSelectedQuote?.(null);
-  }, [value, fletcherPreview, onSelectedQuote]);
-
   const options: TokenOption[] = [
     { symbol: "USDG", name: "Global Dollar" },
     ...(lane?.enabled
@@ -106,9 +125,7 @@ export default function PayTokenSelect({
           {
             symbol: "FLETCHER",
             name: feeUsd > 0 ? `$FLETCHER · no $${feeUsd} fee` : "$FLETCHER",
-            quote: fletcherOk ? fletcherPreview ?? "quoting…" : null,
-            disabled: !fletcherOk,
-            disabledLabel: `$FLETCHER · packs up to $${lane.maxRipUsd}`,
+            quote: flQuote ?? "quoting…",
           } satisfies TokenOption,
         ]
       : []),

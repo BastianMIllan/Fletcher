@@ -10,6 +10,7 @@ import { ROBINHOOD_CHAIN_ID } from "@/lib/chain";
 import {
   ripLiveConfig,
   buildRip,
+  buildFletcherRip,
   resolveReferralWallet,
   buildBuy,
   buildGift,
@@ -45,7 +46,7 @@ import {
 } from "./rip-live";
 import { stockBySymbol, canPayWithStock, type StockToken } from "./stocks";
 import { swapStockToExactUsdg } from "./stock-swap";
-import { fetchFletcherLane, fetchFletcherQuote } from "./fletcher-pay";
+import { fetchFletcherLane, swapFletcherToExactUsdg } from "./fletcher-pay";
 
 /** What a rip can be paid with: USDG (undefined), a whitelisted stock, or $FLETCHER. */
 export type RipPayWith = StockToken | "fletcher";
@@ -100,112 +101,74 @@ export function useRipLive() {
         /* network error reaching our own route — don't block; worker probe still guards funds */
       }
 
-      // PAY WITH $FLETCHER: a fully separate deposit rail — server-quoted token amount into the
-      // FletcherIntake, pack fee waived. The quote is single-use with a hard TTL: past it the
-      // worker refunds the tokens in-kind instead of pricing stale, so the flow NEVER deposits
-      // against an expired quote (fresh quote per click; TTL re-checked right before deposit).
-      // All token math is bigint 18dp (the MintPanel pattern) — never the 6dp float rail below.
-      // No referral on this lane (worker rejects it) and it never touches the USDG approve path.
+      // PAY WITH $FLETCHER (edge-swap, fee waived): sell $FLETCHER for EXACTLY the margin-free
+      // deposit in the buyer's own wallet (UniversalRouter, FLETCHER->VIRTUAL->USDG — the same
+      // rail as a stock payment), then run the completely NORMAL USDG deposit below. The swap's
+      // tx hash rides the POST /rip as the discount proof; the worker verifies the sale
+      // on-chain before waiving the pack fee. Swap BEFORE postRip (stock-lane order) so the
+      // proof exists when the saga is armed. No referral on this lane (the worker rejects it).
       if (payWith === "fletcher") {
+        if (!walletClient) throw new Error("wallet not ready for the $FLETCHER swap — try again");
         const lane = await fetchFletcherLane(cfg.workerUrl);
-        if (!lane?.enabled || !lane.fletcherIntake || !lane.fletcherToken) {
-          throw new Error("the $FLETCHER lane just closed — pay with USDG instead");
-        }
-        const quote = await fetchFletcherQuote(cfg.workerUrl, machine.slug, turbo);
-        const fletcherBase = BigInt(quote.fletcherBase);
-        const bal = (await publicClient.readContract({
-          address: lane.fletcherToken,
-          abi: ERC20_APPROVE_ABI,
-          functionName: "balanceOf",
-          args: [address],
-        })) as bigint;
-        if (bal < fletcherBase) throw new Error("not enough $FLETCHER for this pack — top up or pay USDG");
+        if (!lane?.enabled) throw new Error("the $FLETCHER lane just closed — pay with USDG instead");
+        const { input, depositBase } = await buildFletcherRip(cfg, machine, address, turbo);
+        onPhase?.("swapping");
+        const swap = await swapFletcherToExactUsdg(walletClient, publicClient, depositBase, address);
+        input.payFletcher = { swapTxHash: swap.txHash };
+        await postRip(cfg.workerUrl, input); // arm the watcher BEFORE the deposit moves
 
-        // Arm the worker FIRST (Intake-watcher-before-money, same as the USDG rail). The worker
-        // re-validates the quote and assigns the lane server-side.
-        const input = {
-          id: genSagaId(),
-          user: { base: address },
-          machineSlug: machine.slug,
-          pricePaidUsdc: quote.usdTotal,
-          gachaCostUsdc: quote.gachaCostUsdc,
-          vaultRecipient: cfg.vaultRecipient,
-          turbo,
-          payFletcher: { quoteId: quote.quoteId },
-        };
-        await postRip(cfg.workerUrl, input);
-
-        // Approve $FLETCHER -> FletcherIntake (one-time infinite; the stale-node re-poll THROWS
-        // if the allowance never reflects — never fall through to a guaranteed-revert deposit).
+        // From here the flow IS a USDG rip: same approve, same Intake.deposit, same poll.
         onPhase?.("approving");
         const readAllowance = async () =>
           (await publicClient.readContract({
-            address: lane.fletcherToken!,
+            address: cfg.usdcAddress,
             abi: ERC20_APPROVE_ABI,
             functionName: "allowance",
-            args: [address, lane.fletcherIntake!],
+            args: [address, cfg.intakeAddress],
           })) as bigint;
-        if ((await readAllowance()) < fletcherBase) {
+        if ((await readAllowance()) < depositBase) {
           const approveHash = await writeContractAsync({
-            address: lane.fletcherToken,
+            address: cfg.usdcAddress,
             abi: ERC20_APPROVE_ABI,
             functionName: "approve",
-            args: [lane.fletcherIntake, (1n << 256n) - 1n],
+            args: [cfg.intakeAddress, (1n << 256n) - 1n],
             chainId: ROBINHOOD_CHAIN_ID,
           });
           await publicClient.waitForTransactionReceipt({ hash: approveHash });
-          let reflected = false;
-          for (let i = 0; i < 15 && !reflected; i++) {
-            reflected = (await readAllowance()) >= fletcherBase;
-            if (!reflected) await new Promise((r) => setTimeout(r, 1500));
+          for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) {
+            await new Promise((r) => setTimeout(r, 1500));
           }
-          if (!reflected) throw new Error("the approval hasn’t propagated yet — press open again in a few seconds (no need to re-approve)");
         }
-
-        // TTL guard (LOCAL deadline — clock-skew safe): never send a deposit the worker would
-        // refund as expired. The user re-clicks for a fresh quote instead (nothing has moved —
-        // the saga just never gets funded).
-        if (Date.now() >= quote.localDeadline) {
-          throw new Error("the $FLETCHER quote expired while approving — press open again for a fresh one (nothing was charged)");
-        }
-
         onPhase?.("depositing");
         let depositHash: `0x${string}` | undefined;
-        let alreadyDeposited = false;
         let lastErr: unknown;
-        for (let i = 0; i < 3 && !depositHash && !alreadyDeposited; i++) {
+        for (let i = 0; i < 3 && !depositHash; i++) {
           try {
             depositHash = await writeContractAsync({
-              address: lane.fletcherIntake,
+              address: cfg.intakeAddress,
               abi: INTAKE_DEPOSIT_ABI,
               functionName: "deposit",
-              args: [input.id, fletcherBase],
+              args: [input.id, depositBase],
               chainId: ROBINHOOD_CHAIN_ID,
             });
           } catch (e) {
             lastErr = e;
             const msg = e instanceof Error ? e.message : String(e);
             if (/user rejected|user denied|rejected the request/i.test(msg)) throw e;
-            // "saga used": a prior attempt actually BROADCAST (wallet/RPC raced the error) —
-            // the deposit is on-chain. Not a failure: fall through to polling the rip.
-            if (/saga used/i.test(msg)) {
-              alreadyDeposited = true;
-              break;
-            }
             await new Promise((r) => setTimeout(r, 2500)); // stale node — give it a beat, retry
           }
         }
-        if (!depositHash && !alreadyDeposited) throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
-        if (depositHash) await publicClient.waitForTransactionReceipt({ hash: depositHash });
+        if (!depositHash) throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
+        await publicClient.waitForTransactionReceipt({ hash: depositHash });
+        const paidUsd = Number(depositBase) / 1e6;
 
         onPhase?.("processing");
         const final = await waitForRip(cfg.workerUrl, input.id, { onUpdate: (s) => onPhase?.("processing", s) });
         onPhase?.(final.status === "done" ? "done" : final.status === "manual" ? "manual" : "error", final);
         if (final.status === "done" && final.card?.mint) {
-          void postRipFunding(cfg.workerUrl, final.card.mint, "FLETCHER", Number(BigInt(quote.usdTotal)) / 1e6, "pay");
+          void postRipFunding(cfg.workerUrl, final.card.mint, "FLETCHER", paidUsd, "pay");
         }
-        // paidUsd 0: no USDG left the wallet — the USD display ledger must not be debited.
-        return { ...final, paidUsd: 0 };
+        return { ...final, paidUsd };
       }
 
       // REFERRAL GACHA: if opened through a ?ref=<handle> link, resolve the creator wallet. A valid ref
@@ -296,7 +259,9 @@ export function useRipLive() {
       }
       return { ...final, paidUsd };
     },
-    [address, publicClient, writeContractAsync]
+    // walletClient IS a real dependency (stock + fletcher swap branches use it) — omitting it
+    // was a staleness trap flagged in review: a reconnected wallet kept the old client.
+    [address, publicClient, writeContractAsync, walletClient]
   );
 
   // ONE-TIME SELLER APPROVAL: the instant-sell escrow is transferFrom(user -> treasury) signed

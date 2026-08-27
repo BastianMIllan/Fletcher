@@ -74,9 +74,9 @@ export type RipInput = {
   listing?: ListingBuyInput; // set => buy this specific CC marketplace card (not a random pack)
   referrer?: string; // referral gacha creator wallet — owed 1% of the pack price
   referralFeeUsdc?: string; // that 1%, in 6-dec base units
-  /** $FLETCHER lane: reference a server-issued quote. The worker validates the amounts against
-   *  the quote and assigns the lane itself — nothing else about the lane rides this input. */
-  payFletcher?: { quoteId: string };
+  /** $FLETCHER lane: the swap tx that funded this deposit by selling $FLETCHER. The worker
+   *  verifies it on-chain (net sale >= deposit, recent, single-use) and waives the pack fee. */
+  payFletcher?: { swapTxHash: `0x${string}` };
 };
 
 export type RipStatus = {
@@ -1209,6 +1209,42 @@ export async function buildRip(
       vaultRecipient: cfg.vaultRecipient,
       turbo,
       ...(referral ? { referrer: referral.wallet, referralFeeUsdc: referralFee.toString() } : {}),
+    },
+  };
+}
+
+/** Build the RipInput for a $FLETCHER-funded rip: the pack margin is WAIVED (the discount),
+ *  so the deposit is gachaCost only — CC's raw price + the bridge buffer, all of which
+ *  bridges. No referral on this lane (the worker rejects it). The caller attaches
+ *  payFletcher.swapTxHash after the funding swap confirms; until then the input must NOT be
+ *  posted (the worker would 400 it). */
+export async function buildFletcherRip(
+  cfg: RipLiveConfig,
+  machine: { slug: string; priceUsd: number },
+  user: `0x${string}`,
+  turbo = false
+): Promise<{ input: RipInput; depositBase: bigint; livePriceUsd: number }> {
+  const livePriceUsd = await fetchLivePriceUsd(machine.slug);
+  // Same raw-to-raw drift guard as buildRip: the sticker includes the margin, the live quote
+  // is CC's raw price.
+  if (livePriceUsd > machine.priceUsd - packFeeUsd(machine.slug) + 0.01) {
+    throw new Error(
+      `the pack price changed ($${machine.priceUsd} → $${livePriceUsd + packFeeUsd(machine.slug)}) — refresh the page to see current prices`
+    );
+  }
+  const ccBase = toUsdcBase(livePriceUsd);
+  const deposit = ccBase + bridgeFeeBuffer(ccBase); // margin-free: gachaCost IS the deposit
+  return {
+    depositBase: deposit,
+    livePriceUsd,
+    input: {
+      id: genSagaId(),
+      user: { base: user },
+      machineSlug: machine.slug,
+      pricePaidUsdc: deposit.toString(),
+      gachaCostUsdc: deposit.toString(), // everything bridges; the waived margin never existed
+      vaultRecipient: cfg.vaultRecipient,
+      turbo,
     },
   };
 }

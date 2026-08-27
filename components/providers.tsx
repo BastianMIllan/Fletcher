@@ -405,12 +405,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
             );
             setPhase("error");
           } else if (final.state === "refunded") {
-            // Refunded on-chain. On the token lane the refund is in-kind $FLETCHER and can also
-            // mean an expired quote or a closed lane — not only a dead machine.
+            // Machine dead at the source — the worker already refunded the deposit on-chain.
+            // ($FLETCHER-funded rips deposit USDG after the edge swap, so this copy holds for
+            // them too: the USDG comes back.)
             setRipError(
-              payWith === "fletcher"
-                ? "This rip couldn’t go through, so your $FLETCHER was automatically refunded to your wallet in full. Try again for a fresh quote."
-                : "That machine is sold out or offline at the source right now — your payment was automatically refunded to your wallet. Try another pack."
+              "That machine is sold out or offline at the source right now — your payment was automatically refunded to your wallet. Try another pack."
             );
             setPhase("error");
           } else {
