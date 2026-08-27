@@ -79,17 +79,16 @@ const STYLES = `
 .fp-tk-mult { font-size: 19px; font-weight: 900; letter-spacing: 1px; color: var(--sc-gold); text-shadow: 0 0 18px rgba(154,255,0,0.5); }
 .fp-tk-mid { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 0 18px; }
 .fp-tk-mid::before { content: "2222"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--font-mono), ui-monospace, monospace; font-size: 118px; font-weight: 700; letter-spacing: -4px; color: rgba(255,255,255,0.035); pointer-events: none; }
-.fp-tk-admit { position: relative; font-family: var(--font-display), system-ui, sans-serif; font-weight: 700; font-size: 30px; line-height: 1.05; letter-spacing: 1px; color: var(--sc-gold); text-shadow: 0 0 32px rgba(154,255,0,0.5); }
+.fp-tk-admit { position: relative; font-family: var(--font-display), system-ui, sans-serif; font-weight: 900; font-style: italic; transform: skewX(-8deg); font-size: 30px; line-height: 1.05; letter-spacing: 0.5px; color: var(--sc-gold); text-shadow: 0 0 32px rgba(154,255,0,0.5), 0 2px 0 rgba(10,14,6,0.9); }
 .fp-tk-sub { position: relative; font-size: 9.5px; font-weight: 800; letter-spacing: 2.8px; text-transform: uppercase; color: var(--sc-text-dim); }
 .fp-tk-perf { position: relative; margin: 0 22px; border-top: 2px dashed rgba(154,255,0,0.28); }
 .fp-tk-perf i { position: absolute; top: -12px; width: 22px; height: 22px; border-radius: 50%; background: var(--sc-bg); border: 1px solid rgba(154,255,0,0.3); }
 .fp-tk-perf i:first-child { left: -34px; }
 .fp-tk-perf i:last-child { right: -34px; }
-.fp-tk-stub { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 22px 20px; }
-.fp-tk-no { display: flex; align-items: center; gap: 10px; font-size: 11px; color: var(--sc-text-dim); letter-spacing: 1px; }
-.fp-tk-barcode { width: 42px; height: 20px; border-radius: 2px; opacity: 0.65;
+.fp-tk-stub { display: flex; flex-direction: column; align-items: center; gap: 7px; padding: 13px 22px 18px; }
+.fp-tk-serial { font-size: 11.5px; color: var(--sc-text-dim); letter-spacing: 2px; }
+.fp-tk-barcode { width: 120px; height: 18px; border-radius: 2px; opacity: 0.65;
   background: repeating-linear-gradient(90deg, var(--sc-text-dim) 0 1.5px, transparent 1.5px 3.5px, var(--sc-text-dim) 3.5px 6px, transparent 6px 7px); }
-.fp-tk-price { font-size: 12px; font-weight: 700; letter-spacing: 0.5px; color: var(--sc-gold); }
 .fp-visual-cap { margin: 0; font-size: 11.5px; color: var(--sc-text-mute); text-align: center; }
 
 /* ---------- mint panel (rendered by MintPanel inside the left column) ---------- */
@@ -238,18 +237,15 @@ export default function MintPage() {
               </div>
               <div className="fp-tk-mid">
                 <span className="fp-tk-admit">FLETCHPALS</span>
-                <span className="fp-tk-sub">HR slab draw ticket</span>
+                <span className="fp-tk-sub">Slab draw ticket</span>
               </div>
               <div className="fp-tk-perf">
                 <i />
                 <i />
               </div>
               <div className="fp-tk-stub">
-                <span className="fp-tk-no">
-                  <span className="fp-tk-barcode" />
-                  <span className="mono">Nº 0001–2222</span>
-                </span>
-                <span className="mono fp-tk-price">ETH or $FLETCHER</span>
+                <span className="mono fp-tk-serial">Nº 0001–2222</span>
+                <span className="fp-tk-barcode" />
               </div>
               <div className="fp-tk-sheen" />
             </div>

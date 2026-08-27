@@ -40,6 +40,7 @@ function drawTicket(
   art: HTMLImageElement | null,
   fallback: HTMLImageElement | null,
   mult: number | null,
+  fam: string,
 ): void {
   c.clearRect(0, 0, W, H);
 
@@ -95,20 +96,28 @@ function drawTicket(
   c.roundRect(ax, ay, as, as, 26);
   c.stroke();
 
-  // ADMIT ONE
+  // the big wordmark — the logo's slanted attitude: site display font, italic shear, dark
+  // outline under a lime glow
   c.textAlign = "center";
+  c.save();
+  c.translate(W / 2, ay + as + 142);
+  c.transform(1, 0, -0.18, 1, 0, 0); // shear left like the FLETCHER wordmark
+  c.font = `italic 900 116px ${fam}, system-ui, sans-serif`;
+  c.lineWidth = 10;
+  c.strokeStyle = "rgba(10,14,6,0.9)";
+  c.strokeText("FLETCHPALS", 0, 0);
   c.fillStyle = "#9aff00";
-  c.font = "900 118px system-ui, sans-serif";
-  c.shadowColor = "rgba(154,255,0,0.55)";
-  c.shadowBlur = 40;
-  c.fillText("FLETCHPALS", W / 2, ay + as + 150);
+  c.shadowColor = "rgba(154,255,0,0.6)";
+  c.shadowBlur = 44;
+  c.fillText("FLETCHPALS", 0, 0);
   c.shadowBlur = 0;
+  c.restore();
   c.fillStyle = "rgba(255,255,255,0.72)";
   c.font = "700 33px system-ui, sans-serif";
-  c.fillText("H R   S L A B   D R A W   T I C K E T", W / 2, ay + as + 212);
+  c.fillText("S L A B   D R A W   T I C K E T", W / 2, ay + as + 208);
 
   // perforation + notches
-  const py = H - 190;
+  const py = H - 168;
   c.setLineDash([14, 18]);
   c.strokeStyle = "rgba(154,255,0,0.28)";
   c.lineWidth = 4;
@@ -124,24 +133,28 @@ function drawTicket(
     c.fill();
   }
 
-  // stub: barcode · serial · payment
-  let bx = 64;
-  let s = (id * 2654435761) % 2 ** 31;
-  c.fillStyle = "rgba(255,255,255,0.85)";
-  while (bx < 240) {
-    s = (s * 1103515245 + 12345) % 2 ** 31;
-    const w = 3 + (s % 9);
-    c.fillRect(bx, H - 150, w, 92);
-    bx += w + 5 + (s % 6);
-  }
-  c.textAlign = "left";
+  // stub — fully symmetric: serial centered, barcode centered beneath it
+  c.textAlign = "center";
   c.fillStyle = "#ffffff";
-  c.font = "700 40px ui-monospace, monospace";
-  c.fillText(`Nº ${String(id).padStart(4, "0")}-2222`, 280, H - 88);
-  c.textAlign = "right";
-  c.fillStyle = "#9aff00";
-  c.font = "700 36px ui-monospace, monospace";
-  c.fillText("ETH or $FLETCHER", W - 64, H - 88);
+  c.font = "700 38px ui-monospace, monospace";
+  c.fillText(`Nº ${String(id).padStart(4, "0")} / 2222`, W / 2, py + 58);
+  // deterministic bars, laid out first so the strip can be exactly centered
+  let s = (id * 2654435761) % 2 ** 31;
+  const bars: { w: number; gap: number }[] = [];
+  let total = 0;
+  for (let i = 0; i < 34; i++) {
+    s = (s * 1103515245 + 12345) % 2 ** 31;
+    const bw = 3 + (s % 8);
+    const gap = 4 + (s % 6);
+    bars.push({ w: bw, gap });
+    total += bw + gap;
+  }
+  let bx = W / 2 - total / 2;
+  c.fillStyle = "rgba(255,255,255,0.8)";
+  for (const b of bars) {
+    c.fillRect(bx, py + 78, b.w, 52);
+    bx += b.w + b.gap;
+  }
 }
 
 export default function MintRevealFX({
@@ -172,6 +185,12 @@ export default function MintRevealFX({
     void (async () => {
       const THREE = await import("three");
       const sealImg = await loadImg("/mint/pal-sealed.jpg");
+      // the ticket wordmark uses the SITE's display font — resolve the real family name from
+      // the CSS var and wait for it to be loaded so the canvas doesn't rasterize a fallback
+      const fam =
+        getComputedStyle(document.documentElement).getPropertyValue("--font-display").split(",")[0]?.trim() ||
+        "system-ui";
+      await document.fonts.ready.catch(() => undefined);
       if (disposed || !mountRef.current) return;
 
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -245,7 +264,7 @@ export default function MintRevealFX({
         canvas.width = 1024;
         canvas.height = 1424;
         const ctx = canvas.getContext("2d")!;
-        drawTicket(ctx, canvas.width, canvas.height, ids[i], null, sealImg, null);
+        drawTicket(ctx, canvas.width, canvas.height, ids[i], null, sealImg, null, fam);
         const tex = new THREE.CanvasTexture(canvas);
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.anisotropy = maxAniso;
@@ -318,7 +337,7 @@ export default function MintRevealFX({
         burstAt = t;
         for (const b of bits) {
           const real = realArt.get(b.id);
-          drawTicket(b.ctx, b.canvas.width, b.canvas.height, b.id, real?.img ?? null, sealImg, real?.row.tickets ?? null);
+          drawTicket(b.ctx, b.canvas.width, b.canvas.height, b.id, real?.img ?? null, sealImg, real?.row.tickets ?? null, fam);
           b.tex.needsUpdate = true;
         }
         setFlash(true);
@@ -358,7 +377,7 @@ export default function MintRevealFX({
             rollStep = step;
             for (const [i, b] of bits.entries()) {
               // the multiplier flickers x1/x2/x3 with the roll — it locks with the art
-              drawTicket(b.ctx, b.canvas.width, b.canvas.height, b.id, rollPool[(step + i * 3) % rollPool.length], sealImg, (step % 3) + 1);
+              drawTicket(b.ctx, b.canvas.width, b.canvas.height, b.id, rollPool[(step + i * 3) % rollPool.length], sealImg, (step % 3) + 1, fam);
               b.tex.needsUpdate = true;
             }
             rim.intensity = 55; // pulse, decays below
