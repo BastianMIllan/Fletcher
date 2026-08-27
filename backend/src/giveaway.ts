@@ -12,7 +12,7 @@
 // (< GIVEAWAY_MIN_TOKENS) are never eligible.
 //
 // NFT MODE (GIVEAWAY_PASS_ADDR set): eligibility flips from $FLETCHER balances to holders of the
-// Fletcher Pass ERC-721 — every pass held = one ticket (weighted draw), no USD/token floor. All
+// FLETCHPALS ERC-721 — every pass held = one ticket (weighted draw), no USD/token floor. All
 // exclusions and the verifiable-draw proof pipeline are unchanged. Unset env = legacy behavior.
 //
 // RARITY-WEIGHTED PASS MODE (GIVEAWAY_PASS_RARITIES also set): tickets per pass come from the
@@ -72,13 +72,13 @@ export type GiveawayProof = {
 };
 
 // ---------------------------------------------------------------------------
-// RARITY MANIFEST (GIVEAWAY_PASS_RARITIES) — the pre-committed tier map for the Fletcher Pass.
+// RARITY MANIFEST (GIVEAWAY_PASS_RARITIES) — the pre-committed tier map for the FLETCHPALS.
 // The collection publishes ONLY the provenance hash before reveal; the manifest file itself stays
 // secret until it is deployed (deploying it IS the reveal, because weighted snapshots expose
 // per-holder ticket counts). Everything here fails LOUD: a manifest that doesn't validate throws,
 // because a silent fall-back to flat tickets would un-weight draws without anyone noticing.
 
-/** The Fletcher Pass supply the manifest must cover exactly — a manifest of any other length maps
+/** The FLETCHPALS supply the manifest must cover exactly — a manifest of any other length maps
  *  tickets onto the wrong ids (or leaves ids unweighted), so it is rejected outright. */
 export const PASS_TOTAL = 2222;
 
@@ -365,7 +365,7 @@ export type GiveawayConfig = {
   machineSlug: string; // "pokemon_25"
   minUsd: number; // eligibility floor in USD — holders must hold >= this much $FLETCHER by market value
   minTokensOverride?: bigint; // optional absolute floor (GIVEAWAY_MIN_TOKENS); when set, skips live pricing
-  /** GIVEAWAY_PASS_ADDR — when set, eligibility switches to holders of THIS ERC-721 (Fletcher Pass):
+  /** GIVEAWAY_PASS_ADDR — when set, eligibility switches to holders of THIS ERC-721 (FLETCHPALS):
    *  every pass = 1 ticket (weight by count), NO USD/token floor, holdersApi must point at this
    *  address. All exclusions (treasury, giveaway wallet, zero, contracts) and the whole verifiable-
    *  draw proof pipeline stay identical. Unset => exact legacy $FLETCHER token-holder behavior.
@@ -408,8 +408,8 @@ export type GiveawayStatus = {
   enabled: boolean;
   intervalMs: number;
   nextDropAt: number;
-  /** eligibility mode: "pass" = Fletcher Pass NFT holders (1 pass = 1 ticket, no floor);
-   *  "pass-weighted" = Fletcher Pass holders with tickets from the published rarity manifest;
+  /** eligibility mode: "pass" = FLETCHPALS NFT holders (1 pass = 1 ticket, no floor);
+   *  "pass-weighted" = FLETCHPALS holders with tickets from the published rarity manifest;
    *  "token" = legacy $FLETCHER floor */
   eligibility: "pass" | "pass-weighted" | "token";
   passAddr?: string; // the ERC-721 (pass modes only)
@@ -425,7 +425,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
   preview: () => Promise<{ source: "blockscout" | "rpc"; floorLabel: string; floorTokens: string; count: number; sample: { addr: string; tokens: string }[] }>;
 } {
   const log = cfg.log;
-  // ELIGIBILITY MODE — token (legacy, default) vs Fletcher Pass NFT (GIVEAWAY_PASS_ADDR set),
+  // ELIGIBILITY MODE — token (legacy, default) vs FLETCHPALS NFT (GIVEAWAY_PASS_ADDR set),
   // optionally rarity-weighted (rarities manifest also set).
   const passMode = !!cfg.passAddr;
   const weightedMode = passMode && !!cfg.rarities;
@@ -440,9 +440,9 @@ export function giveawayEngine(cfg: GiveawayConfig): {
   const snapshotToken = cfg.passAddr ?? cfg.fletcherToken;
   log(
     weightedMode
-      ? `giveaway eligibility: Fletcher Pass holders at ${cfg.passAddr} (RARITY-WEIGHTED — ${cfg.rarities!.total} passes, provenance ${cfg.rarities!.provenanceHash})`
+      ? `giveaway eligibility: FLETCHPALS holders at ${cfg.passAddr} (RARITY-WEIGHTED — ${cfg.rarities!.total} passes, provenance ${cfg.rarities!.provenanceHash})`
       : passMode
-        ? `giveaway eligibility: Fletcher Pass holders at ${cfg.passAddr} (1 pass = 1 ticket, no USD floor)`
+        ? `giveaway eligibility: FLETCHPALS holders at ${cfg.passAddr} (1 pass = 1 ticket, no USD floor)`
         : `giveaway eligibility: $FLETCHER token holders (USD/token floor, 1 holder = 1 ticket)`,
   );
   // eslint-disable-next-line @typescript-eslint/no-var-requires
@@ -723,9 +723,9 @@ export function giveawayEngine(cfg: GiveawayConfig): {
     let minTokens: bigint;
     let floorLabel: string;
     if (passMode) {
-      // NFT mode: any Fletcher Pass holder is eligible — no USD floor, no price read.
+      // NFT mode: any FLETCHPALS holder is eligible — no USD floor, no price read.
       minTokens = 1n;
-      floorLabel = weightedMode ? `1 Fletcher Pass (rarity-weighted tickets)` : `1 Fletcher Pass (1 pass = 1 ticket)`;
+      floorLabel = weightedMode ? `1 Pal (rarity-weighted tickets)` : `1 Pal (1 pal = 1 ticket)`;
     } else if (cfg.minTokensOverride && cfg.minTokensOverride > 0n) {
       minTokens = cfg.minTokensOverride;
       floorLabel = `${fmtWhole(Number(formatUnits(minTokens, 18)))} $FLETCHER (pinned)`;
@@ -957,12 +957,12 @@ export function giveawayEngine(cfg: GiveawayConfig): {
       const holding = weightedMode
         ? `${rec.tokens} ticket${rec.tokens === "1" ? "" : "s"}`
         : passMode
-          ? `${rec.tokens} Fletcher Pass${rec.tokens === "1" ? "" : "es"}`
+          ? `${rec.tokens} Pal${rec.tokens === "1" ? "" : "s"}`
           : `${rec.tokens} $FLETCHER`;
       const text =
-        `Flywheel giveaway — ${passMode ? "Fletcher Pass" : "$FLETCHER"} holders.\n\n` +
+        `Flywheel giveaway — ${passMode ? "FLETCHPALS" : "$FLETCHER"} holders.\n\n` +
         `${who} (${holding}) just won a free rip: ${rec.card?.name ?? "a graded card"}${worth}.` +
-        `${tx}\n\nHold ${passMode ? "a Fletcher Pass" : "$FLETCHER"}, get picked. Next drop in ${everyH}h.`;
+        `${tx}\n\nHold ${passMode ? "a Pal" : "$FLETCHER"}, get picked. Next drop in ${everyH}h.`;
       const imgUrl = cardImageUrl(cfg.siteUrl, rec.card ?? {}, parseCardMeta(rec.card?.name ?? ""), { mirrorTokenId: rec.mirrorTokenId });
       const mediaId = await uploadMedia(cfg.x, imgUrl, log);
       return await postTweet(cfg.x, text, mediaId ? [mediaId] : undefined);
@@ -1153,12 +1153,12 @@ export function giveawayEngine(cfg: GiveawayConfig): {
         // Eligibility floor: a live USD value (default $50) unless an absolute token count is pinned.
         // Price only decides WHO qualifies; the spend is one pack capped by the wallet, so a price
         // swing can never change how much money leaves. In PASS mode there is NO floor: holding any
-        // Fletcher Pass qualifies (>= 1 NFT), and no price read happens at all.
+        // FLETCHPALS qualifies (>= 1 NFT), and no price read happens at all.
         let minTokens: bigint;
         let floorLabel: string;
         if (passMode) {
           minTokens = 1n;
-          floorLabel = weightedMode ? `1 Fletcher Pass (rarity-weighted tickets)` : `1 Fletcher Pass (1 pass = 1 ticket)`;
+          floorLabel = weightedMode ? `1 Pal (rarity-weighted tickets)` : `1 Pal (1 pal = 1 ticket)`;
         } else if (cfg.minTokensOverride && cfg.minTokensOverride > 0n) {
           minTokens = cfg.minTokensOverride;
           floorLabel = `${fmtWhole(Number(formatUnits(minTokens, 18)))} $FLETCHER (pinned)`;

@@ -1,4 +1,4 @@
-// FLETCHER PASS metadata — REVEAL-TIME tool, v2 (unique art per token).
+// FLETCHPALS metadata — REVEAL-TIME tool, v2 (unique art per token).
 //
 // Assigns each token id ONE unique image from the 2,222-piece art pool and emits per-token
 // JSON + the public provenance artifacts. Run ONLY at reveal (sellout): the output maps
@@ -22,7 +22,7 @@
 //   is secret, so the id->image (and id->type) mapping is unpredictable; post-reveal
 //   anyone can regenerate the exact assignment from provenance.json.
 //
-// Files land as <OUT_DIR>/<id> — extensionless, because FletcherPass.tokenURI is
+// Files land as <OUT_DIR>/<id> — extensionless, because Fletchpals.tokenURI is
 // baseURI + tokenId with no ".json" suffix. Pin OUT_DIR, setBaseURI("ipfs://<cid>/"),
 // eyeball tokenURI(1) on chain, then freezeMetadata (ONE-WAY).
 
@@ -59,7 +59,7 @@ function shuffled(list, seed) {
 }
 
 function main() {
-  // SELLOUT GATE — running this script produces the PUBLIC reveal. FletcherPass mints
+  // SELLOUT GATE — running this script produces the PUBLIC reveal. Fletchpals mints
   // sequential ids, so revealing while mint is open makes every remaining Mythic id
   // deterministically snipeable. Confirm totalSupply() == 2222 (or the mint is permanently
   // closed) before revealing.
@@ -118,9 +118,9 @@ function main() {
     const { tickets } = manifest.tiers[tier];
     assignments[id] = rel;
     const meta = {
-      name: `Fletcher Pass #${id}`,
+      name: `FLETCHPALS #${id}`,
       description:
-        "Fletcher Pass — one Pass = 1-3 standing tickets in every hourly Fletcher giveaway, by rarity. " +
+        "FLETCHPALS — one Pal = 1-3 standing tickets in every hourly Fletcher giveaway, by rarity. " +
         `Rarity assignment committed before mint: provenance ${hash}.`,
       image: IMAGES_BASE + rel,
       attributes: [
