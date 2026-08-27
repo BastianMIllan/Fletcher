@@ -933,6 +933,18 @@ async function main(): Promise<void> {
     ok(winningPalId([{ bal: 2n }], 0, valid.ticketsById) === undefined,
       "winning PAL: holders without ids (flat/token modes) resolve to undefined, never a guess");
 
+    // --- the tweet composite URL carries the winner's Pal ---
+    const { cardImageUrl } = await import("./xbot");
+    const palUrl = new URL(cardImageUrl("https://fletcher.cards", { name: "Test Slab" }, {}, {
+      mirrorTokenId: "9",
+      pal: { id: 42, img: "https://gw/ipfs/x/shadow/uncommon-009.jpg", type: "Shadow", tickets: 2 },
+    }));
+    ok(palUrl.searchParams.get("pal") === "42" && palUrl.searchParams.get("palimg")!.endsWith("uncommon-009.jpg")
+      && palUrl.searchParams.get("paltype") === "Shadow" && palUrl.searchParams.get("palmult") === "2",
+      "tweet composite: pal id, art, type and multiplier ride the card-image URL");
+    ok(!new URL(cardImageUrl("https://fletcher.cards", {}, {})).searchParams.has("pal"),
+      "tweet composite: non-giveaway tweets carry no pal params");
+
     // --- redo, not re-roll: a published round file replays through computeDraw to the SAME winner ---
     // (this is the crash-retry path in verifiableDraw — the published holders + block hash must
     // reproduce byte-identically, or a pre-commit crash would let the retry re-roll the winner)

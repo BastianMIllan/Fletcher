@@ -359,6 +359,10 @@ async function main(): Promise<void> {
   // HOLDER FLYWHEEL GIVEAWAY — hourly, off unless GIVEAWAY_ENABLED=1 + a funded GIVEAWAY_PRIVATE_KEY
   // wallet + the X creds (for the announce tweet). Delivers a free rip to a random eligible $FLETCHER
   // holder and tweets it. The wallet's balance is the natural spend cap; GIVEAWAY_MAX_PER_DAY bounds it.
+  // Winner-Pal art for the giveaway tweet composite. The giveaway engine is constructed before
+  // the PALS_ART_FILE loads (further down), so it takes this lazy ref; the loader fills it in.
+  const palArtRef: { current?: (id: number) => { image: string; type: string; tickets: number } | undefined } = {};
+
   const giveaway = (() => {
     // RARITY MISCONFIG gate — GIVEAWAY_PASS_RARITIES without GIVEAWAY_PASS_ADDR can never mean
     // anything, so fail LOUD at boot (even with the giveaway off) rather than run a server whose
@@ -408,6 +412,7 @@ async function main(): Promise<void> {
       ccGachaUrl: process.env.CC_GACHA || "https://gacha.collectorcrypt.com",
       passAddr,
       rarities,
+      palArt: (id) => palArtRef.current?.(id),
       // pass mode snapshots the ERC-721's holders (Blockscout v2 serves the same shape; value = NFT count)
       holdersApi: `https://robinhoodchain.blockscout.com/api/v2/tokens/${passAddr || fletcherToken}/holders`,
       // weighted mode snapshots token INSTANCES instead — tickets hang off individual pass ids
@@ -538,6 +543,11 @@ async function main(): Promise<void> {
         if (!palsAddr) throw new Error("PALS_ART_FILE is set but no pass address — set PALS_ADDR (or GIVEAWAY_PASS_ADDR)");
         const f = loadPalsArt(process.env.PALS_ART_FILE);
         log(`PALS ART: reveal-on-mint armed — ${Object.keys(f.byId).length} assignments, images at ${f.imagesBase}`);
+        // arm the giveaway tweet's winner-Pal lookup from the same table
+        palArtRef.current = (id) => {
+          const e = f.byId[String(id)];
+          return e ? { image: f.imagesBase + e.img, type: e.type, tickets: e.tickets } : undefined;
+        };
         return palsArtEngine({ file: f, passAddr: palsAddr, provider, log });
       })()
     : undefined;

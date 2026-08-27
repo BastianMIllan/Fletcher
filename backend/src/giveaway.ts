@@ -395,6 +395,9 @@ export type GiveawayConfig = {
    *  MUST be a vanilla ERC-721 (FletcherPass is): the RPC-fallback replay counts standard 4-topic
    *  Transfer events only — ERC-721A/2309 batch mints or ERC-404 hybrids would be miscounted. */
   passAddr?: string;
+  /** Winner-Pal art lookup for the tweet composite (wired from the PALS_ART_FILE data in
+   *  serve.ts). Only ever called with the WINNING Pal's id — minted by definition. */
+  palArt?: (id: number) => { image: string; type: string; tickets: number } | undefined;
   /** Parsed GIVEAWAY_PASS_RARITIES manifest (loadPassRarities). Set => rarity-weighted pass mode:
    *  tickets(holder) = Σ tiers[byId[id-1]].tickets over their owned pass ids, proof.mode
    *  "pass-weighted", snapshots publish raritiesHash + per-holder ids. Requires passAddr — a
@@ -998,7 +1001,18 @@ export function giveawayEngine(cfg: GiveawayConfig): {
         : `Flywheel giveaway — ${passMode ? "FLETCHPALS" : "$FLETCHER"} holders.\n\n` +
           `${who} (${holding}) just won a free rip: ${rec.card?.name ?? "a graded card"}${worth}.` +
           `${tx}\n\n${passMode ? `Next drop in ${everyH}h. To enter the SLAB DRAW, mint your Pal now:\nfletcher.cards/mint` : `Hold $FLETCHER, get picked. Next drop in ${everyH}h.`}`;
-      const imgUrl = cardImageUrl(cfg.siteUrl, rec.card ?? {}, parseCardMeta(rec.card?.name ?? ""), { mirrorTokenId: rec.mirrorTokenId });
+      // slab-draw composites carry the winner's Pal (art via a public gateway — the OG route
+      // fetches it server-side and can't resolve ipfs://)
+      const pa = rec.palId ? cfg.palArt?.(rec.palId) : undefined;
+      const pal = rec.palId && pa
+        ? {
+            id: rec.palId,
+            img: pa.image.startsWith("ipfs://") ? `https://gateway.pinata.cloud/ipfs/${pa.image.slice(7)}` : pa.image,
+            type: pa.type,
+            tickets: pa.tickets,
+          }
+        : undefined;
+      const imgUrl = cardImageUrl(cfg.siteUrl, rec.card ?? {}, parseCardMeta(rec.card?.name ?? ""), { mirrorTokenId: rec.mirrorTokenId, pal });
       const mediaId = await uploadMedia(cfg.x, imgUrl, log);
       return await postTweet(cfg.x, text, mediaId ? [mediaId] : undefined);
     } catch (e) {

@@ -450,7 +450,7 @@ export function cardImageUrl(
   siteUrl: string,
   card: { name?: string; rarity?: string; insuredUsd?: number; image?: string },
   meta: { year?: string; grade?: string },
-  opts: { soldUsd?: number; mirrorTokenId?: string } = {}
+  opts: { soldUsd?: number; mirrorTokenId?: string; pal?: { id: number; img: string; type?: string; tickets?: number } } = {}
 ): string {
   const q = new URLSearchParams();
   q.set("name", card.name ?? "Your pull");
@@ -461,6 +461,13 @@ export function cardImageUrl(
   if (opts.mirrorTokenId) q.set("token", opts.mirrorTokenId); // Base MirrorCard token id (NOT the Solana mint)
   if (card.image) q.set("img", card.image);
   if (opts.soldUsd) q.set("sold", opts.soldUsd.toFixed(2));
+  if (opts.pal) {
+    // slab-draw composites pin the WINNER'S PAL over the slab corner (see /api/x/card-image)
+    q.set("pal", String(opts.pal.id));
+    q.set("palimg", opts.pal.img);
+    if (opts.pal.type) q.set("paltype", opts.pal.type);
+    if (opts.pal.tickets) q.set("palmult", String(opts.pal.tickets));
+  }
   return `${siteUrl}/api/x/card-image?${q.toString()}`;
 }
 
