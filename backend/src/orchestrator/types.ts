@@ -95,6 +95,9 @@ export type RipContext = {
   referrer?: Hex; // referral gacha creator — owed 1% of the pack price on completion
   referralFeeUsdc?: bigint; // that 1%, funded by the buyer's +1% deposit
   referralPaid?: { txHash: Hex }; // set once the 1% has been wired (idempotency latch)
+  // $FLETCHER lane: the verified funding-swap tx (margin waived). Its single-use claim is made
+  // when THIS saga's deposit confirms — never at POST — so a griefer can't burn it unfunded.
+  fletcherSwapTx?: string;
   deposit?: { txHash: Hex };
   funded?: boolean; // latch: the user's USDC has been swept + bridged + minted on Solana
   bridge?: { burnRef: string; mintRef: string }; // Base burn tx + Solana mint sig

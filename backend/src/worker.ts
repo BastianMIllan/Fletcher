@@ -22,7 +22,7 @@ import type { SellInput } from "./orchestrator/sell";
 import type { OfferInput } from "./orchestrator/offer";
 import type { MemberBuyInput } from "./orchestrator/member-buy";
 import type { DepositSeen } from "./adapters/intake.live";
-import { verifyFletcherSwap, markSwapUsed } from "./fletcher-lane";
+import { verifyFletcherSwap, markSwapUsed, swapOwner } from "./fletcher-lane";
 import type { CardRef, Hex } from "./orchestrator/types";
 import { parseWon } from "./adapters/cc.live";
 import { isReferralPaid, markReferralPaid } from "./referral";
@@ -334,17 +334,18 @@ export class Worker {
     this.log(`startRip ${input.id} -> await_deposit`);
   }
 
-  /** $FLETCHER lane: verify that `swapTxHash` proves `user` funded a `minUsdgOut` deposit by
-   *  selling $FLETCHER (net-delta proof, recent, tx sent by the user), then claim the swap for
-   *  `sagaId` — one swap funds one rip, ever. Returns null when the discount is earned, else
-   *  the rejection to 400 with. Everything reads through the worker's own provider. */
+  /** $FLETCHER lane: verify that `swapTxHash` proves `user` sold >= `minUsdgOut`-worth of
+   *  $FLETCHER through the route (recent, tx sent by the user), reading through the worker's
+   *  own provider. Returns null when the discount is earned, else the rejection to 400 with.
+   *  Does NOT claim the swap — the single-use claim is made when this saga's deposit confirms
+   *  (onDeposit), so a caller who never funds can't burn someone's swap. A fast, best-effort
+   *  reject when the swap is already owned by a different saga keeps a doomed saga off the rail. */
   async verifyFletcherRip(swapTxHash: string, user: string, minUsdgOut: bigint, sagaId: string): Promise<string | null> {
     const provider = this.cfg.evm.signer.provider;
     if (!provider) return "worker has no chain provider — try again shortly";
-    const err = await verifyFletcherSwap(provider, this.cfg.usdc, swapTxHash, user, minUsdgOut);
-    if (err) return err;
-    if (!markSwapUsed(swapTxHash, sagaId)) return "this swap already funded another rip — sell again for a new one";
-    return null;
+    const owner = swapOwner(swapTxHash);
+    if (owner !== undefined && owner !== sagaId) return "this swap already funded another rip — sell again for a new one";
+    return await verifyFletcherSwap(provider, this.cfg.usdc, swapTxHash, user, minUsdgOut);
   }
 
   /** Start a SELL saga (escrow -> CC buyback -> pay the user). AUTH: the caller must OWN the
@@ -3011,6 +3012,22 @@ export class Worker {
           `🚨 ALERT — needs a human: deposit ${d.sagaId} UNDERPAID (${d.amount} < declared ${declared}) — saga held, deposit parked in Intake`,
         );
         return;
+      }
+      // $FLETCHER LANE single-use claim — made HERE, on real money arriving, not at the
+      // unauthenticated POST. If another saga already funded with this same swap (a user trying
+      // to fund two rips off one sale), refund THIS deposit rather than grant a second
+      // margin-free rip. Idempotent for the same saga (a re-delivered event re-claims cleanly).
+      if (inst.state === "await_deposit" && inst.ctx?.fletcherSwapTx) {
+        if (!markSwapUsed(inst.ctx.fletcherSwapTx, d.sagaId)) {
+          this.log(`$FLETCHER deposit ${d.sagaId}: swap ${inst.ctx.fletcherSwapTx.slice(0, 12)}… already funded another rip — refunding this deposit`);
+          try {
+            const r = await this.engines.intake.refund(d.sagaId);
+            await this.engines.rip.dispatch(d.sagaId, { type: "INTAKE_REFUNDED", txHash: r.txHash });
+          } catch (e) {
+            if (!/nothing/i.test(String(e))) this.log(`🚨 ALERT — double-swap refund failed for ${d.sagaId}: ${String(e).slice(0, 160)} — deposit parked, needs a human`);
+          }
+          return;
+        }
       }
       this.log(`deposit ${d.sagaId} confirmed (${d.txHash.slice(0, 12)}…)`);
       await this.engines.rip.dispatch(d.sagaId, { type: "DEPOSIT_CONFIRMED", txHash: d.txHash as Hex });

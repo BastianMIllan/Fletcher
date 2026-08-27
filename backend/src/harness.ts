@@ -1117,14 +1117,16 @@ async function main(): Promise<void> {
     if (prevEnforce !== undefined) process.env.RIP_MARGIN_ENFORCE = prevEnforce;
   }
 
-  console.log("\n$FLETCHER pay lane (swap-proof margin waiver)");
+  console.log("\n$FLETCHER pay lane (route-bound swap-proof margin waiver)");
   {
     const lane = await import("./fletcher-lane");
     const T = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
     const USER = "0x" + "ab".repeat(20);
-    const OTHER = "0x" + "cd".repeat(20);
     const USDG = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168";
     const FL = lane.FLETCHER_TOKEN_DEFAULT;
+    const VIRT = lane.VIRTUAL_TOKEN;
+    const FV = lane.FLETCHER_VIRTUAL_PAIR; //  FLETCHER/VIRTUAL pair
+    const VU = lane.VIRTUAL_USDG_PAIR; //     VIRTUAL/USDG pair
     const pad = (a: string) => "0x" + "0".repeat(24) + a.slice(2).toLowerCase();
     const xfer = (token: string, from: string, to: string, v: bigint) => ({ address: token, topics: [T, pad(from), pad(to)], data: "0x" + v.toString(16) });
     const now = Date.now();
@@ -1132,32 +1134,39 @@ async function main(): Promise<void> {
       status: 1, from: USER, logs, blockTimestampMs: now - 60_000, ...over,
     });
     const opts = { user: USER, usdg: USDG, fletcher: FL, minUsdgOut: 25_275_000n, now };
-    // A real exact-output swap: FLETCHER leaves the user, exactly gachaCost USDG arrives.
-    const honest = [xfer(FL, USER, OTHER, 10n ** 22n), xfer(USDG, OTHER, USER, 25_275_000n)];
-    ok(lane.checkSwapProof(rcpt(honest), opts) === null, "swap proof: a genuine FLETCHER sale covering the deposit passes");
+    // A genuine contiguous 2-hop exact-out: user->FLETCHER->FV, FV->VIRTUAL->VU, VU->USDG->user.
+    const honest = [
+      xfer(FL, USER, FV, 110_000n * 10n ** 18n), // FLETCHER sold into the FLETCHER pool
+      xfer(VIRT, FV, VU, 34n * 10n ** 18n), //     intermediate VIRTUAL flows pool->pool
+      xfer(USDG, VU, USER, 25_275_000n), //        USDG out of the USDG pool to the user
+    ];
+    ok(lane.checkSwapProof(rcpt(honest), opts) === null, "swap proof: a genuine routed FLETCHER sale covering the deposit passes");
     ok(lane.checkSwapProof(rcpt(honest), { ...opts, minUsdgOut: 25_275_001n }) !== null,
       "swap proof: one micro-USDG short of the deposit is rejected");
-    ok(lane.checkSwapProof(rcpt(honest, { from: OTHER }), opts) !== null,
+    ok(lane.checkSwapProof(rcpt(honest, { from: "0x" + "cd".repeat(20) }), opts) !== null,
       "swap proof: someone else's swap tx never earns YOUR discount");
     ok(lane.checkSwapProof(rcpt(honest, { status: 0 }), opts) !== null, "swap proof: a reverted swap is rejected");
     ok(lane.checkSwapProof(rcpt(honest, { blockTimestampMs: now - 16 * 60_000 }), opts) !== null,
-      "swap proof: a stale swap (>15 min) is rejected — sell and rip in the same session");
-    ok(lane.checkSwapProof(rcpt([xfer(USDG, OTHER, USER, 25_275_000n)]), opts) !== null,
-      "swap proof: USDG arriving WITHOUT selling FLETCHER is rejected (no free discounts)");
-    // NET-delta soundness: a same-tx round trip (buy X, sell X) nets zero on both counts.
-    const roundTrip = [
-      xfer(USDG, USER, OTHER, 25_275_000n), xfer(FL, OTHER, USER, 10n ** 22n),
-      xfer(FL, USER, OTHER, 10n ** 22n), xfer(USDG, OTHER, USER, 25_275_000n),
+      "swap proof: a stale swap (>15 min) is rejected");
+    // THE BYPASS THE AUDIT FOUND: shed 1 wei FLETCHER, fund the USDG leg from FOREIGN VIRTUAL.
+    const bypass = [
+      xfer(FL, USER, FV, 1n), //                        dust FLETCHER into the FLETCHER pool
+      xfer(VIRT, USER, VU, 40n * 10n ** 18n), //        user's OWN VIRTUAL funds the USDG pool
+      xfer(USDG, VU, USER, 25_275_000n), //             full deposit-worth USDG out
     ];
-    ok(lane.checkSwapProof(rcpt(roundTrip), opts) !== null,
-      "swap proof: a same-tx USDG->FLETCHER->USDG round trip nets zero and is rejected");
-    ok(lane.checkSwapProof(rcpt([...honest, xfer(USDG, USER, USER, 10n ** 12n)]), opts) === null,
-      "swap proof: self-transfers cancel in the net math — they neither help nor hurt");
-    // Single-use registry: one swap funds one rip, same-saga retry is idempotent.
+    ok(lane.checkSwapProof(rcpt(bypass), opts) !== null,
+      "swap proof BYPASS BLOCKED: funding the USDG leg with foreign VIRTUAL is rejected (route not bound to the FLETCHER sale)");
+    ok(lane.checkSwapProof(rcpt([xfer(USDG, VU, USER, 25_275_000n)]), opts) !== null,
+      "swap proof: USDG arriving with NO FLETCHER sold is rejected");
+    ok(lane.checkSwapProof(rcpt([xfer(FL, USER, FV, 110_000n * 10n ** 18n), xfer(VIRT, FV, VU, 34n * 10n ** 18n), xfer(USDG, VU, USER, 25_275_000n), xfer(VIRT, USER, VU, 1n)]), opts) !== null,
+      "swap proof: even ONE wei of foreign VIRTUAL into the USDG pool breaks the binding");
+    // Single-use registry: one swap funds one rip, same-saga re-claim (re-delivered deposit) is idempotent.
     lane.__resetSwapRegistryForTest();
     const tx = "0x" + "77".repeat(32);
     ok(lane.markSwapUsed(tx, "0xsagaA") && lane.markSwapUsed(tx, "0xsagaA") && !lane.markSwapUsed(tx, "0xsagaB"),
-      "swap registry: first claim + same-saga retry pass, a second saga is refused");
+      "swap registry: first claim + same-saga re-claim pass, a second saga is refused");
+    ok(lane.swapOwner(tx) === "0xsagaA" && lane.swapOwner("0x" + "00".repeat(32)) === undefined,
+      "swap registry: swapOwner reports the claiming saga (for the POST-time fast reject)");
     ok(lane.fletcherLaneOn() === false, "lane is OFF by default — unset env means fully dark");
   }
 

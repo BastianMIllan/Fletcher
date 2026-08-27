@@ -23,6 +23,11 @@ export const FLETCHER_TOKEN_DEFAULT = "0x5f18b02b8320ef1c5b7d7a5a8bad482a767f471
 export const VIRTUAL_TOKEN = "0xc6911796042b15d7fa4f6cde69e245ddcd3d9c31";
 export const fletcherTokenAddr = (): string => process.env.FLETCHER_TOKEN || FLETCHER_TOKEN_DEFAULT;
 
+// The two V2 pairs the sale route rides — factory.getPair-canonical, verified on-chain.
+// Overridable in case the token's liquidity migrates. Lowercased for log comparison.
+export const FLETCHER_VIRTUAL_PAIR = (process.env.FL_FV_PAIR || "0x3859304dB902E3cc529e4418FE200A22B8De027B").toLowerCase();
+export const VIRTUAL_USDG_PAIR = (process.env.FL_VU_PAIR || "0xee8D21C0E5AAA31269867Db4E3C66a90C3D5951D").toLowerCase();
+
 /** Lane switch: FLETCHER_LANE=1 shows the option and accepts proofs; anything else = dark. */
 export const fletcherLaneOn = (): boolean => process.env.FLETCHER_LANE === "1";
 
@@ -81,10 +86,17 @@ export type SwapProofReceipt = {
 
 const topicAddr = (t: string | undefined): string => "0x" + String(t ?? "").slice(-40).toLowerCase();
 
-/** Judge a swap receipt as proof that `user` funded a `minUsdgOut` deposit by selling
- *  $FLETCHER. Returns null when the proof holds, else a human-readable rejection.
- *  NET deltas, not individual transfers: self-transfers and same-tx round trips cancel out,
- *  so only a genuine sale of >= minUsdgOut-worth of $FLETCHER passes. */
+/** Judge a swap receipt as proof that `user` funded a `minUsdgOut` deposit by SELLING
+ *  $FLETCHER through the canonical route. Returns null when the proof holds, else a
+ *  human-readable rejection.
+ *
+ *  ROUTE-BOUND, not merely net-delta (the fix for the decoupling bypass): a proof passes
+ *  only if the deposit-worth USDG the user received is provably the OUTPUT of selling
+ *  $FLETCHER — traced through the pool transfers user→FLETCHER→FV pair→VIRTUAL→VU pair→
+ *  USDG→user. It is NOT enough to shed dust $FLETCHER and fund the USDG leg from some other
+ *  asset: every VIRTUAL that entered the VU pair must have come FROM the FV pair, so the
+ *  USDG output is backed solely by the user's $FLETCHER sale (magnitude enforced by the
+ *  pools' constant-product math). */
 export function checkSwapProof(
   r: SwapProofReceipt,
   opts: { user: string; usdg: string; fletcher: string; minUsdgOut: bigint; now?: number }
@@ -98,10 +110,19 @@ export function checkSwapProof(
 
   const usdg = opts.usdg.toLowerCase();
   const fletcher = opts.fletcher.toLowerCase();
-  let usdgIn = 0n, usdgOut = 0n, flIn = 0n, flOut = 0n;
+  const virtual = VIRTUAL_TOKEN.toLowerCase();
+  const fv = FLETCHER_VIRTUAL_PAIR;
+  const vu = VIRTUAL_USDG_PAIR;
+
+  let flUserToFv = 0n; //  $FLETCHER: user -> FV pair (the sale INPUT)
+  let usdgVuToUser = 0n; // USDG:   VU pair -> user (the sale OUTPUT)
+  let usdgUserOut = 0n; //  USDG:   user -> anywhere (must net out of the credit)
+  let virtToVu = 0n; //     VIRTUAL: any -> VU pair (all USDG-side liquidity input)
+  let virtFvToVu = 0n; //   VIRTUAL: FV pair -> VU pair (the connecting hop)
+
   for (const l of r.logs) {
+    if (l.topics[0] !== TRANSFER_TOPIC || l.topics.length < 3) continue;
     const token = l.address.toLowerCase();
-    if ((token !== usdg && token !== fletcher) || l.topics[0] !== TRANSFER_TOPIC || l.topics.length < 3) continue;
     let value: bigint;
     try {
       value = BigInt(l.data === "0x" || !l.data ? 0 : l.data);
@@ -110,17 +131,23 @@ export function checkSwapProof(
     }
     const from = topicAddr(l.topics[1]);
     const to = topicAddr(l.topics[2]);
-    if (token === usdg) {
-      if (to === user) usdgIn += value;
-      if (from === user) usdgOut += value;
-    } else {
-      if (to === user) flIn += value;
-      if (from === user) flOut += value;
+    if (token === fletcher && from === user && to === fv) flUserToFv += value;
+    else if (token === usdg && from === vu && to === user) usdgVuToUser += value;
+    else if (token === usdg && from === user) usdgUserOut += value;
+    else if (token === virtual && to === vu) {
+      virtToVu += value;
+      if (from === fv) virtFvToVu += value;
     }
   }
-  if (flOut <= flIn) return "swap did not sell $FLETCHER from the ripping wallet";
-  if (usdgIn - usdgOut < opts.minUsdgOut) {
-    return "swap produced less USDG than this rip's deposit — sell at least the deposit amount";
+  if (flUserToFv <= 0n) return "swap did not sell $FLETCHER into the FLETCHER pool";
+  if (usdgVuToUser - usdgUserOut < opts.minUsdgOut) {
+    return "the $FLETCHER sale produced less USDG than this rip's deposit — sell at least the deposit amount of $FLETCHER";
+  }
+  // Every VIRTUAL that fed the USDG pool must have come from the FLETCHER pool, so the USDG
+  // the user received is backed by the $FLETCHER they sold and nothing else. A tx that funds
+  // the USDG leg with foreign VIRTUAL (or a different asset entirely) fails here.
+  if (virtToVu <= 0n || virtToVu !== virtFvToVu) {
+    return "the USDG must come from selling $FLETCHER through the FLETCHER -> VIRTUAL -> USDG route";
   }
   return null;
 }
@@ -175,13 +202,23 @@ function loadUsed(): Record<string, string> {
   return used;
 }
 
+/** Which saga (if any) already owns `swapTxHash`. For a fast, non-authoritative POST-time
+ *  reject — the authoritative single-use claim happens at deposit confirmation via markSwapUsed. */
+export function swapOwner(swapTxHash: string): string | undefined {
+  return loadUsed()[swapTxHash.toLowerCase()];
+}
+
 /** Claim `swapTxHash` for `sagaId`. True on first claim (or an idempotent re-claim by the
- *  SAME saga — a client retrying a timed-out POST); false once another saga owns it. */
+ *  SAME saga — a re-delivered deposit event); false once another saga owns it. Called at
+ *  DEPOSIT CONFIRMATION, never at the unauthenticated POST (or an attacker could burn a
+ *  victim's swap by pre-claiming it without ever funding). The persist is fail-CLOSED: a
+ *  write error rolls back the in-memory claim and refuses, so the single-use guarantee can't
+ *  silently break across a restart. */
 export function markSwapUsed(swapTxHash: string, sagaId: string): boolean {
   const m = loadUsed();
   const key = swapTxHash.toLowerCase();
   const owner = m[key];
-  if (owner !== undefined && owner !== sagaId) return false;
+  if (owner !== undefined) return owner === sagaId; // already claimed: only the SAME saga passes
   m[key] = sagaId;
   try {
     mkdirSync(dirname(USED_FILE), { recursive: true });
@@ -189,7 +226,8 @@ export function markSwapUsed(swapTxHash: string, sagaId: string): boolean {
     writeFileSync(tmp, JSON.stringify(m));
     renameSync(tmp, USED_FILE);
   } catch {
-    /* in-memory claim already made — a crash before flush costs at most one re-verified swap */
+    delete m[key]; // roll back — refuse the claim rather than grant an unpersisted one
+    return false;
   }
   return true;
 }

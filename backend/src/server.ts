@@ -1387,6 +1387,9 @@ export async function route(
   if (method === "POST" && path === "/rip") {
     const input = body as RipInput & { payFletcher?: { swapTxHash?: string } };
     if (!input || typeof input.id !== "string") return { status: 400, body: { error: "missing/invalid RipInput.id" } };
+    // NEVER trust the lane marker from the wire — the server sets fletcherSwapTx only after it
+    // verifies the swap proof below. A client can't self-declare a margin-waived rip.
+    delete (input as Record<string, unknown>).fletcherSwapTx;
     // EXISTS-GUARD (load-bearing): Engine.start unconditionally overwrites a saga back to
     // await_deposit with a rebuilt ctx — a routine client network-retry of this POST landing
     // after the deposit confirmed would reset a LIVE saga mid-sweep/bridge. A re-POST of an id
@@ -1424,6 +1427,8 @@ export async function route(
       }
       const proofErr = await worker.verifyFletcherRip(swapTxHash, userBase, paid, input.id);
       if (proofErr) return { status: 400, body: { error: proofErr } };
+      // Mark the saga margin-waived; the single-use swap claim happens when its deposit confirms.
+      input.fletcherSwapTx = swapTxHash;
       await worker.startRip(input);
       return { status: 202, body: { started: "rip", id: input.id, lane: "fletcher" } };
     }
