@@ -41,8 +41,8 @@ const { ethers, network } = require("hardhat");
 const FLETCHER_MAINNET = "0x5f18b02B8320Ef1C5B7d7a5A8BAd482a767f4716";
 const ETH_PRICE_DEFAULT = "0.004";
 const FLETCHER_PRICE_DEFAULT = "45000";
-const BASE_URI_DEFAULT = "https://meta.fletcher.cards/pass/";
-const CONTRACT_URI_DEFAULT = "https://meta.fletcher.cards/pass/collection.json";
+const BASE_URI_DEFAULT = "ipfs://QmdtmExJhoyQ4xzuY45AMtP1TbMNPwEKwQNKe5LvoyYYqA/"; // pinned "unrevealed" JSONs, files named 1..2222 with no extension
+const CONTRACT_URI_DEFAULT = ""; // no collection.json pinned yet — empty beats advertising a dead URL; set it with set-uris-pass.cjs once it exists
 
 async function main() {
   const [deployer] = await ethers.getSigners();
