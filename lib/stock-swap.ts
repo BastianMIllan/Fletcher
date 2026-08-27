@@ -72,11 +72,13 @@ const ROUTER_ABI = [
 // FREE quote RPC. Every price read (5 tokens x every 20s) goes here, NOT through
 // wagmi's transport which in production is a metered Alchemy/QuickNode endpoint.
 // A single eth_call per quote against the chain's own public node costs nothing.
-const FREE_RPC = "https://rpc.mainnet.chain.robinhood.com";
+// Prefer the key-gated endpoint when one is configured — the public RPC rate-limits and
+// drops connections under load. Falls back to public so nothing breaks without the env.
+const RPC_URL = process.env.NEXT_PUBLIC_ROBINHOOD_RPC || "https://rpc.mainnet.chain.robinhood.com";
 let _quoteClient: PublicClient | null = null;
 export function quoteClient(): PublicClient {
   if (!_quoteClient) {
-    _quoteClient = createPublicClient({ chain: robinhoodChain, transport: http(FREE_RPC, { batch: true }) }) as PublicClient;
+    _quoteClient = createPublicClient({ chain: robinhoodChain, transport: http(RPC_URL, { batch: true }) }) as PublicClient;
   }
   return _quoteClient;
 }

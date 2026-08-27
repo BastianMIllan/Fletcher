@@ -48,11 +48,13 @@ async function fetchViaBlockscout(pass: `0x${string}`, owner: `0x${string}`): Pr
 
 // Ownership reads go to the chain's own public node, NOT wagmi's transport, which in
 // production is a metered endpoint (same rule as lib/stock-swap.ts quote reads).
-const FREE_RPC = "https://rpc.mainnet.chain.robinhood.com";
+// Prefer the key-gated endpoint when one is configured — the public RPC rate-limits and
+// drops connections under load. Falls back to public so nothing breaks without the env.
+const RPC_URL = process.env.NEXT_PUBLIC_ROBINHOOD_RPC || "https://rpc.mainnet.chain.robinhood.com";
 let _palsClient: PublicClient | null = null;
 function palsClient(): PublicClient {
   if (!_palsClient) {
-    _palsClient = createPublicClient({ chain: robinhoodChain, transport: http(FREE_RPC, { batch: true }) }) as PublicClient;
+    _palsClient = createPublicClient({ chain: robinhoodChain, transport: http(RPC_URL, { batch: true }) }) as PublicClient;
   }
   return _palsClient;
 }

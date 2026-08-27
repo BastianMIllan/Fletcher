@@ -11,9 +11,14 @@ export const robinhoodChain = defineChain({
   id: ROBINHOOD_CHAIN_ID,
   name: "Robinhood Chain",
   nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+  // Both endpoints, key-gated first: anything that builds its own client off this chain object
+  // gets the public RPC as a backup instead of a single point of failure. WalletProvider wraps
+  // the same pair in a viem fallback() transport, which is what actually rotates on error.
   rpcUrls: {
     default: {
-      http: [process.env.NEXT_PUBLIC_ROBINHOOD_RPC || "https://rpc.mainnet.chain.robinhood.com"],
+      http: [process.env.NEXT_PUBLIC_ROBINHOOD_RPC, "https://rpc.mainnet.chain.robinhood.com"].filter(
+        (u): u is string => !!u,
+      ),
     },
   },
   blockExplorers: {

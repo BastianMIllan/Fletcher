@@ -50,7 +50,7 @@ export const PASS_TIERS = [
 
 /** keccak256 commitment to the shuffled rarity manifest + salt, published before mint.
  *  Full mapping + salt go public at sellout; anyone can keccak-check them against this. */
-export const PASS_RARITY_PROVENANCE = "0x26a1717b8af75089507837f5ee62485909af8c27dad1b711693afdce0becdbcc" as const;
+export const PASS_RARITY_PROVENANCE = "0x8e610cf84f0d6321775147d10e8f6f14f6d2ccbce27cc791edf9ddaaeebcf5be" as const;
 
 // Minimal ERC-20 surface the $FLETCHER lane needs (allowance-check -> approve -> mint).
 export const PASS_ERC20_ABI = [
