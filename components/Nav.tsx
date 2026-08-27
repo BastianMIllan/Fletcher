@@ -164,6 +164,7 @@ function TelegramLogo({ size = 16 }: { size?: number }) {
 const LINKS: [string, string][] = [
   // /feed (the community social timeline) is UNLISTED while we polish the look — the page +
   // routes still work by direct URL; re-add this entry when it's ready. Same as /stake.
+  ["/mint", "Mint"], // FLETCHPALS — first while the 2,222 are open; drop it when sold out
   ["/gacha", "Gacha"],
   ["/battles", "Battles"], // PvP slab battles — highest card takes all
   ["/market", "Market"],
