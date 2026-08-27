@@ -181,9 +181,11 @@ export default function MintPage() {
             <b>somebody wins.</b>
           </h1>
           <p>
-            A FLETCHPAL is a standing ticket into every hourly giveaway. Hold one and
-            you&apos;re in every draw; a rarer Pal counts double or triple. No staking, no
-            lockups, no re-entry — if it sits in your wallet at snapshot time, it counts.
+            A FLETCHPAL is your standing ticket into the one-hour <b className="fp-green">SLAB DRAW</b> — every
+            hour, one holder wins a graded-slab pack rip, free. A rarer Pal counts double or triple in every
+            draw, and Pals unlock extra abilities in <b className="fp-green">POKEMUSEUM</b> plus perks across the
+            whole FLETCHER ecosystem. No staking, no lockups — if it sits in your wallet at snapshot time, it
+            counts.
           </p>
           <div className="fp-stats">
             <div className="fp-stat">

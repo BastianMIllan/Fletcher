@@ -16,13 +16,25 @@ export default function PalsShelf() {
   // useOwnedPals is [] whenever the wallet is off or NEXT_PUBLIC_PASS_ADDRESS is unset.
   const { ids } = useOwnedPals(owner);
 
-  // DEV-ONLY preview (?palstest=1): mock ids, no wallet needed. NODE_ENV is statically
-  // inlined by the bundler, so production builds eliminate this whole branch.
+  // DEV-ONLY preview (?palstest=1): mock ids + mock art rows, no wallet, no worker. NODE_ENV
+  // is statically inlined by the bundler, so production builds eliminate this whole branch.
   const [testIds, setTestIds] = useState<number[] | null>(null);
+  const [testArt, setTestArt] = useState<Map<number, { image: string; rarity?: string; tickets?: number; type?: string }> | null>(null);
   useEffect(() => {
     if (process.env.NODE_ENV !== "production") {
       if (new URLSearchParams(window.location.search).get("palstest") === "1") {
-        setTestIds([7, 42, 1337]);
+        const ids = [7, 42, 613, 1337, 2049];
+        const rows: [string, number, string, string][] = [
+          ["Common", 1, "Fire", "p01"],
+          ["Uncommon", 2, "Shadow", "p04"],
+          ["Common", 1, "Water", "p02"],
+          ["Mythic", 3, "Cosmic", "p08"],
+          ["Common", 1, "Clockwork", "p10"],
+        ];
+        setTestIds(ids);
+        setTestArt(
+          new Map(ids.map((id, i) => [id, { image: `/mint/preview/${rows[i]![3]}.jpg`, rarity: rows[i]![0], tickets: rows[i]![1], type: rows[i]![2] }])),
+        );
       }
     }
   }, []);
@@ -37,6 +49,10 @@ export default function PalsShelf() {
   const idsKey = shown.join(",");
   useEffect(() => {
     if (!idsKey) return;
+    if (testArt) {
+      setArt(testArt);
+      return;
+    }
     let stale = false;
     const ids = idsKey.split(",").map(Number);
     void Promise.all([fetchMintedArt(ids), fetchRevealedArt(ids)]).then(([minted, revealed]) => {
@@ -49,7 +65,7 @@ export default function PalsShelf() {
     return () => {
       stale = true;
     };
-  }, [idsKey]);
+  }, [idsKey, testArt]);
 
   if (shown.length === 0) return null;
 
