@@ -21,6 +21,7 @@ import Link from "next/link";
 import { useAccount, useBalance, usePublicClient, useReadContract, useWriteContract } from "wagmi";
 import { formatEther, formatUnits, parseEther, parseEventLogs } from "viem";
 import { ROBINHOOD_CHAIN_ID } from "@/lib/chain";
+import { PALS_MINTED_EVENT } from "@/lib/pals";
 import {
   passAddr,
   FLETCHER_TOKEN,
@@ -253,6 +254,8 @@ export default function MintPanel() {
         `Minted ${boundedQty} Pal${boundedQty === 1 ? "" : "s"}! Each one is a ticket in every hourly giveaway from the next snapshot on.`,
       );
       if (mintedIds.length > 0) setFxIds(mintedIds); // the cinematic plays over the page
+      // Tell the inventory shelf now rather than letting it find out on its own 30s tick.
+      window.dispatchEvent(new Event(PALS_MINTED_EVENT));
       refetchAll();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);

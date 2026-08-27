@@ -253,6 +253,11 @@ export async function fetchRevealedArt(ids: number[]): Promise<Map<number, Revea
 
 const REFRESH_MS = 30_000;
 
+/** Fired by the mint flow the moment a mint receipt lands, so the shelf picks the new Pal up
+ *  immediately instead of on the next 30s tick — a freshly minted NFT taking half a minute to
+ *  appear reads as "it didn't work", and people re-mint. */
+export const PALS_MINTED_EVENT = "fletchpals:minted";
+
 /** Owned Pal ids for a wallet — loads on mount, re-polls every 30s while mounted. */
 export function useOwnedPals(owner: `0x${string}` | undefined): {
   ids: number[];
@@ -280,7 +285,17 @@ export function useOwnedPals(owner: `0x${string}` | undefined): {
     setLoading(true);
     void refresh();
     const t = setInterval(() => void refresh(), REFRESH_MS);
-    return () => clearInterval(t);
+    // Two refreshes on a mint: one now, one after a beat. The first covers the common case; the
+    // second covers an RPC that has the receipt but is a block behind on state.
+    const onMinted = () => {
+      void refresh();
+      setTimeout(() => void refresh(), 2500);
+    };
+    window.addEventListener(PALS_MINTED_EVENT, onMinted);
+    return () => {
+      clearInterval(t);
+      window.removeEventListener(PALS_MINTED_EVENT, onMinted);
+    };
   }, [refresh]);
 
   return { ids, loading, refresh };
