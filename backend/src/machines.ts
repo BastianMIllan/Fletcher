@@ -14,13 +14,15 @@
 // being served (per-tier stock unknown -> zeros, total = fallback total).
 // ============================================================
 
+import { packMarginUsd } from "./margin";
+
 export type MachineCategory = "Pokemon" | "One Piece" | "Sports" | "Marvel";
 
 export type CatalogMachine = {
   slug: string; // CC machine code
   name: string; // FLETCHER display name (ours, never CC's — CC's own names have typos)
   category: MachineCategory;
-  priceUsd: number; // fallback; live CC price overlays (FLETCHER adds no fee)
+  priceUsd: number; // fallback RAW CC price; live overlays it, and the served row adds the FLETCHER margin (src/margin.ts)
   evUsd: number; // fallback; live EV overlays
   buybackPct: number; // fallback; live instantBuyback overlays (pinned 0 when noBuyback)
   stock: number; // fallback TOTAL stock (per-tier unknown offline)
@@ -33,7 +35,9 @@ export type MachineRow = {
   slug: string;
   name: string;
   category: MachineCategory;
-  priceUsd: number;
+  priceUsd: number; // STICKER: CC's live price + the FLETCHER margin — what a buyer pays
+  basePriceUsd: number; // CC's raw price — what actually bridges (gachaCost derives from this)
+  feeUsd: number; // the FLETCHER margin (priceUsd - basePriceUsd), per src/margin.ts
   evUsd: number;
   buybackPct: number;
   noTurbo: boolean;
@@ -111,7 +115,11 @@ function fallbackRow(m: CatalogMachine): MachineRow {
     slug: m.slug,
     name: m.name,
     category: m.category,
-    priceUsd: m.priceUsd,
+    // the advertised price = CC's price + the FLETCHER margin (what a buyer actually pays);
+    // catalog fallbacks stay raw so they keep documenting CC's own numbers
+    priceUsd: m.priceUsd + packMarginUsd(m.slug),
+    basePriceUsd: m.priceUsd,
+    feeUsd: packMarginUsd(m.slug),
     evUsd: m.evUsd,
     buybackPct: m.noBuyback ? 0 : m.buybackPct,
     noTurbo: Boolean(m.noTurbo),
@@ -139,7 +147,8 @@ function overlayLive(m: CatalogMachine, r: Record<string, unknown> | undefined):
   stock.total = stock.common + stock.uncommon + stock.rare + stock.epic;
   return {
     ...base,
-    priceUsd: Number(r.price) || m.priceUsd,
+    priceUsd: (Number(r.price) || m.priceUsd) + packMarginUsd(m.slug),
+    basePriceUsd: Number(r.price) || m.priceUsd,
     evUsd: Math.round(Number(r.ev)) || m.evUsd,
     // A noBuyback machine stays 0% no matter what CC's metadata claims (ev90s_500 reports
     // instantBuyback:90 but its cards aren't buyback-eligible — advertising it would promise

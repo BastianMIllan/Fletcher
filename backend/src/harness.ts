@@ -1090,6 +1090,33 @@ async function main(): Promise<void> {
       "weighted snapshot: raritiesHash + each holder's owned ids ride the file — the draw is recomputable end to end");
   }
 
+  console.log("\nPack margin (treasury fee on gacha packs)");
+  {
+    const { packMarginUsd, packMarginBase } = await import("./margin");
+    const { enforcePackMargin } = await import("./server");
+    ok(packMarginUsd("pokemon_25") === 2 && packMarginUsd("pokemon_50") === 5 && packMarginUsd("echarizard_250") === 5,
+      "margin table: $2 starter, $5 elite and everything else");
+    ok(packMarginBase("pokemon_25") === 2_000_000n && packMarginBase("water_100") === 5_000_000n,
+      "margin in USDG base units: 6-dec, bigint, no float");
+
+    const prevEnforce = process.env.RIP_MARGIN_ENFORCE;
+    process.env.RIP_MARGIN_ENFORCE = "1";
+    ok(enforcePackMargin("pokemon_25", "27000000", "25000000", false) === null,
+      "enforce: raw cost + full margin passes");
+    ok(enforcePackMargin("pokemon_25", "26999999", "25000000", false) !== null,
+      "enforce: one micro-unit short of the margin is rejected");
+    ok(enforcePackMargin("water_100", "100000000", "100000000", false) !== null,
+      "enforce: margin-free pack purchase through the external door is rejected");
+    ok(enforcePackMargin("", "1000000", "1000000", false) === null && enforcePackMargin("pokemon_25", "1", "1", true) === null,
+      "enforce: no machineSlug (buys) and listing purchases are exempt");
+    ok(enforcePackMargin("pokemon_25", "not-a-number", "25000000", false) !== null,
+      "enforce: malformed amounts are their own rejection, never a throw");
+    delete process.env.RIP_MARGIN_ENFORCE;
+    ok(enforcePackMargin("pokemon_25", "25000000", "25000000", false) === null,
+      "enforce: OFF by default — the env gate lets the frontend deploy first");
+    if (prevEnforce !== undefined) process.env.RIP_MARGIN_ENFORCE = prevEnforce;
+  }
+
   console.log("\nPals art gate (reveal-on-mint)");
   {
     // eslint-disable-next-line @typescript-eslint/no-var-requires

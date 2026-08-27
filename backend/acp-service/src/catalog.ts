@@ -12,7 +12,8 @@ export type Machine = {
   slug: string; // CC machine code, e.g. "pokemon_50"
   name: string; // FLETCHER display name, e.g. "Elite Pokemon Pack"
   category: string; // Pokemon | One Piece | Sports | Marvel
-  priceUsd: number; // LIVE CC price (FLETCHER adds no fee)
+  priceUsd: number; // STICKER: live CC price + the FLETCHER margin — what offerings quote
+  basePriceUsd: number; // live CC RAW price — the actual cost-to-serve (deposit derives from this)
   evUsd: number; // live EV
   buybackPct: number; // 0 when noBuyback
   noTurbo: boolean;
@@ -60,11 +61,17 @@ export function parseMachine(v: unknown): Machine | undefined {
   const name = typeof r.name === "string" ? r.name.trim() : "";
   const priceUsd = typeof r.priceUsd === "number" && Number.isFinite(r.priceUsd) ? r.priceUsd : NaN;
   if (!slug || !name || !(priceUsd > 0)) return undefined;
+  // basePriceUsd = CC's raw price (what the rip actually costs to serve); priceUsd is the
+  // STICKER incl. the FLETCHER margin. Old /machines payloads lack the field — fall back to
+  // priceUsd so a mixed-version window degrades to the old (margin-free-cost) behavior.
+  const basePriceUsd =
+    typeof r.basePriceUsd === "number" && Number.isFinite(r.basePriceUsd) && r.basePriceUsd > 0 ? r.basePriceUsd : priceUsd;
   return {
     slug,
     name,
     category: typeof r.category === "string" ? r.category : "",
     priceUsd,
+    basePriceUsd,
     evUsd: typeof r.evUsd === "number" && Number.isFinite(r.evUsd) ? r.evUsd : 0,
     buybackPct: typeof r.buybackPct === "number" && Number.isFinite(r.buybackPct) ? r.buybackPct : 0,
     noTurbo: r.noTurbo === true,

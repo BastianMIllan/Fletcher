@@ -152,7 +152,9 @@ are decimal strings in 6-decimal base units (JSON has no bigint): `"50000000"` =
 }
 ```
 
-  `priceUsd` is the live Collector Crypt price — FLETCHER adds no fee. `odds` are percentages;
+  `priceUsd` is the STICKER price a buyer pays: Collector Crypt's live price plus the FLETCHER
+  pack margin. `basePriceUsd` is CC's raw price and `feeUsd` is the margin ($2 on the starter
+  pack, $5 on every other machine) — `priceUsd = basePriceUsd + feeUsd`. `odds` are percentages;
   `buybackPct` is the instant-buyback rate (0 when `noBuyback`). `live: false` means the upstream
   machine feed was unreachable and static fallback numbers are being served (per-tier stock reads
   as zeros, `total` is the last-known total) — prices may be slightly stale during such windows.
@@ -173,9 +175,13 @@ are decimal strings in 6-decimal base units (JSON has no bigint): `"50000000"` =
 1. **Compute the deposit.** All USDG amounts in 6-dec base units:
 
    ```
-   ccBase   = round(priceUsd * 1e6)          // live price from GET /machines
-   deposit  = ccBase + 250000 + ccBase/1000  // + $0.25 fixed + 0.10% bridge-fee buffer
+   ccBase    = round(basePriceUsd * 1e6)       // CC's RAW price from GET /machines
+   gachaCost = ccBase + 250000 + ccBase/1000   // + $0.25 fixed + 0.10% bridge-fee buffer
+   deposit   = gachaCost + round(feeUsd * 1e6) // + the FLETCHER pack margin
    ```
+
+   `pricePaidUsdc` is the full deposit; `gachaCostUsdc` is the pre-margin amount. A pack rip whose
+   `pricePaidUsdc` does not include the margin is rejected at `POST /rip` with a 400.
 
 2. **Generate a saga id** — 32 random bytes, hex-encoded (`0x` + 64 hex chars). It is both the rip
    id and the on-chain deposit tag.
@@ -187,15 +193,15 @@ are decimal strings in 6-decimal base units (JSON has no bigint): `"50000000"` =
      "id": "0x<64 hex>",
      "user": { "base": "0xYourWallet" },
      "machineSlug": "pokemon_50",
-     "pricePaidUsdc": "50300000",
+     "pricePaidUsdc": "55300000",
      "gachaCostUsdc": "50300000",
      "vaultRecipient": "<Solana vault address from /config>",
      "turbo": false
    }
    ```
 
-   `pricePaidUsdc` and `gachaCostUsdc` are both the deposit string from step 1 (they differ only on
-   referral rips). Response: `202 { "started": "rip", "id": "0x..." }`.
+   `pricePaidUsdc` is the full deposit from step 1 and `gachaCostUsdc` the pre-margin amount
+   (they also differ on referral rips). Response: `202 { "started": "rip", "id": "0x..." }`.
 
 4. **Fund it on-chain** (this is the authorization):
 

@@ -17,6 +17,7 @@
 import type { LiveConfig, LiveEngines } from "./wire.live";
 import { buildLiveEngines } from "./wire.live";
 import type { RipInput } from "./orchestrator/rip";
+import { packMarginBase } from "./margin";
 import type { SellInput } from "./orchestrator/sell";
 import type { OfferInput } from "./orchestrator/offer";
 import type { MemberBuyInput } from "./orchestrator/member-buy";
@@ -1762,7 +1763,10 @@ export class Worker {
     const baseUsdc = BigInt(Math.round(priceUsd * 1e6));
     // + bridge buffer ($0.25 + 0.10%), same formula as acp-rip.ts — battle rips are REAL
     // rips whose funds cross Across to Solana, unlike the redemption fee which stays home.
-    const depositUsdc = (baseUsdc + 250_000n + baseUsdc / 1000n).toString();
+    // + the FLETCHER pack margin: a battle seat is a pack purchase like any other. The margin
+    // rides pricePaid only (gachaCost at joinBattle stays raw), so it never bridges and stays
+    // in the treasury — without this, a 2-seat self-battle would be a margin-free rip channel.
+    const depositUsdc = (baseUsdc + 250_000n + baseUsdc / 1000n + packMarginBase(String(input.machineSlug))).toString();
 
     // TURBO DECISION — frozen at creation, before anyone pays. Regular stock → normal battle
     // (winner takes the slabs). No regular stock but turbo fills → a TURBO battle (pulls can
@@ -2982,6 +2986,18 @@ export class Worker {
     const inst = await this.engines.ripStore.load(d.sagaId);
     if (inst) {
       if (inst.status !== "running") return;
+      // UNDERPAYMENT GATE: the saga's declared pricePaidUsdc is what refunds pay out and what
+      // the margin sweep is computed from — confirming a deposit SMALLER than declared would
+      // let a hostile caller under-deposit past the /rip margin check and, on a failed buy, be
+      // refunded treasury money they never paid. Hold the saga instead (deposit stays safe in
+      // Intake; the alert is the operator's cue). Overpayment is fine — sweep takes what's held.
+      const declared = inst.ctx?.pricePaidUsdc !== undefined ? BigInt(inst.ctx.pricePaidUsdc) : 0n;
+      if (d.amount !== undefined && declared > 0n && BigInt(d.amount) < declared) {
+        this.log(
+          `🚨 ALERT — needs a human: deposit ${d.sagaId} UNDERPAID (${d.amount} < declared ${declared}) — saga held, deposit parked in Intake`,
+        );
+        return;
+      }
       this.log(`deposit ${d.sagaId} confirmed (${d.txHash.slice(0, 12)}…)`);
       await this.engines.rip.dispatch(d.sagaId, { type: "DEPOSIT_CONFIRMED", txHash: d.txHash as Hex });
       return;

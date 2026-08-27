@@ -652,7 +652,9 @@ async function main(): Promise<void> {
         // whole-dollar margin would otherwise make every job on this offering fee-negative (and
         // on fund-transfer jobs quote a transfer the escrow remainder cannot cover).
         const budgetMicro = BigInt(Math.round(offering.priceValue * 1_000_000));
-        if ((budgetMicro * 95n) / 100n < costToServeMicro(machine.priceUsd)) {
+        // cost-to-serve is the RAW pack price — the sticker (machine.priceUsd) includes the
+        // FLETCHER margin, and comparing against it would mark every offering stale
+        if ((budgetMicro * 95n) / 100n < costToServeMicro(machine.basePriceUsd)) {
           await session.sendMessage(`This offering's registered price is stale against the live pack price ($${machine.priceUsd}). It will be re-registered shortly — please try again later.`);
           await session.reject("registered price stale vs live pack cost");
           return;
@@ -669,7 +671,9 @@ async function main(): Promise<void> {
         // until delivery. Legacy offerings (requiredFunds:false) keep plain setBudget, which
         // requires the provider wallet to front the pack cost (the original float model).
         if (offering.requiredFunds) {
-          const transferUsd = transferAmountUsd(machine.priceUsd);
+          // the fund-transfer moves the RAW cost-to-serve; the margin + platform fee stay in
+          // escrow and release to the seller wallet on delivery
+          const transferUsd = transferAmountUsd(machine.basePriceUsd);
           await session.setBudgetWithFundRequest(
             AssetToken.usdc(offering.priceValue, session.chainId),
             AssetToken.usdc(transferUsd, session.chainId),

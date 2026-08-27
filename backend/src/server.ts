@@ -19,6 +19,34 @@ import type { MemberBuyInput } from "./orchestrator/member-buy";
 import type { SellInput } from "./orchestrator/sell";
 import { xLinkMessage, xUnlinkMessage, xTagVisibilityMessage, type XLinkStore } from "./xbot";
 import type { PalsArtProvider } from "./pals-art";
+import { packMarginBase } from "./margin";
+
+/** Env-gated (RIP_MARGIN_ENFORCE=1) margin check for EXTERNAL pack purchases (/rip and
+ *  /gift/create). Returns an error string to 400 with, or null to proceed. Off by default so
+ *  the frontend's margin deploy can land first — flip the env only after it has. */
+export function enforcePackMargin(
+  machineSlug: string | undefined,
+  pricePaid: unknown,
+  gachaCost: unknown,
+  isListing: boolean,
+): string | null {
+  if (process.env.RIP_MARGIN_ENFORCE !== "1") return null;
+  if (!machineSlug || isListing) return null; // marketplace buys are not gacha packs
+  let paid: bigint;
+  let cost: bigint;
+  try {
+    paid = BigInt(String(pricePaid));
+    cost = BigInt(String(gachaCost));
+  } catch {
+    return "pricePaidUsdc/gachaCostUsdc must be integer USDG base units";
+  }
+  // a negative cost would make any paid value "cover" the margin and then wreck the sweep math
+  if (paid <= 0n || cost <= 0n) return "pricePaidUsdc/gachaCostUsdc must be positive";
+  if (paid < cost + packMarginBase(machineSlug)) {
+    return `pricePaid must include the pack margin ($${packMarginBase(machineSlug) / 1_000_000n} on top of the pack cost) — refresh the app and retry`;
+  }
+  return null;
+}
 import { maintenanceUntil, setMaintenance } from "./maintenance";
 import { pinProfileImage, cleanProfileText, type ProfileStore } from "./profiles";
 import { cleanPostText, mentionTokens, POST_SLABS_MAX, type PostStore, type Post, type PostSlab, type PostMention } from "./posts";
@@ -1340,6 +1368,12 @@ export async function route(
   if (method === "POST" && path === "/rip") {
     const input = body as RipInput;
     if (!input || typeof input.id !== "string") return { status: 400, body: { error: "missing/invalid RipInput.id" } };
+    // MARGIN ENFORCEMENT (env-gated so the frontend can deploy its side first): a gacha-pack
+    // rip arriving through this external door must carry the FLETCHER margin — pricePaid at
+    // least gachaCost + margin(slug). Listing buys have no machineSlug pricing and internal
+    // flows (giveaway/hyperpack/raffle/xbot/acp/battles) never enter here.
+    const marginErr = enforcePackMargin(input.machineSlug, input.pricePaidUsdc, input.gachaCostUsdc, Boolean(input.listing));
+    if (marginErr) return { status: 400, body: { error: marginErr } };
     await worker.startRip(input);
     return { status: 202, body: { started: "rip", id: input.id } };
   }
@@ -1351,6 +1385,9 @@ export async function route(
     if (!g.id || !g.payer || !/^0x[0-9a-fA-F]{40}$/.test(g.payer) || !g.machineSlug || !g.pricePaidUsdc || !g.gachaCostUsdc || !g.vaultRecipient) {
       return { status: 400, body: { error: "missing fields (id, payer, machineSlug, pricePaidUsdc, gachaCostUsdc, vaultRecipient)" } };
     }
+    // gifts are pack purchases too — same margin rule as /rip
+    const giftMarginErr = enforcePackMargin(g.machineSlug, g.pricePaidUsdc, g.gachaCostUsdc, false);
+    if (giftMarginErr) return { status: 400, body: { error: giftMarginErr } };
     return { status: 200, body: await worker.createGift({ id: g.id, payer: g.payer, machineSlug: g.machineSlug, pricePaidUsdc: g.pricePaidUsdc, gachaCostUsdc: g.gachaCostUsdc, vaultRecipient: g.vaultRecipient, name: g.name, image: g.image, boundWallet: g.boundWallet, boundXHandle: g.boundXHandle }) };
   }
   if (method === "POST" && path === "/gift/claim") {

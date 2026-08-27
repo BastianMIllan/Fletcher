@@ -34,7 +34,7 @@ Always discover contract addresses from `GET /config` at runtime rather than har
 | `GET /machine-stock/<slug>` | Can this machine serve a regular rip right now, or only turbo |
 | `GET /config` | Contract addresses + `vaultRecipient` (needed in POST /rip) |
 
-`priceUsd` is the live pack price. FLETCHER adds no markup on packs.
+`priceUsd` is the sticker price (`basePriceUsd + feeUsd`). `basePriceUsd` is Collector Crypt's raw pack price — the deposit math below uses THIS — and `feeUsd` is the FLETCHER pack margin.
 
 ### The gacha catalog
 
@@ -117,10 +117,14 @@ All base-unit amounts cross the wire as decimal **strings** (6-decimal base unit
 **Deposit formula** (6-decimal base units):
 
 ```
-ccBase   = round(priceUsd * 1e6)          // live price from GET /machines at rip time
-buffer   = 250000 + ccBase / 1000         // $0.25 fixed + 0.10% bridge buffer
-deposit  = ccBase + buffer                // + referral fee if attached, see section 11
+ccBase    = round(basePriceUsd * 1e6)      // CC's RAW price from GET /machines at rip time
+buffer    = 250000 + ccBase / 1000         // $0.25 fixed + 0.10% bridge buffer
+gachaCost = ccBase + buffer                // what bridges (send as gachaCostUsdc)
+deposit   = gachaCost + round(feeUsd*1e6)  // + the FLETCHER pack margin (+ referral fee, see §11)
 ```
+
+Send `pricePaidUsdc = deposit` and `gachaCostUsdc = gachaCost` — a pack rip that omits the
+margin is rejected at `POST /rip`.
 
 The buffer exists because pack funds bridge to Solana where the physical-card purchase settles; it is sized so the full pack price survives the bridge. Do not use a percentage-only buffer — the bridge cost is mostly fixed.
 
