@@ -9,7 +9,7 @@ import { PASS_TIERS } from "@/lib/pass";
 const TICKETS_MIN = Math.min(...PASS_TIERS.map((t) => t.tickets));
 const TICKETS_MAX = Math.max(...PASS_TIERS.map((t) => t.tickets));
 
-/** Inventory shelf — the wallet's minted FLETCHPALS, sealed until sellout. Hidden when empty. */
+/** Inventory shelf — the wallet's minted FLETCHPALS with their true art. Hidden when empty. */
 export default function PalsShelf() {
   const { user, mounted, walletConnected } = useScalpers();
   const owner = mounted && walletConnected && user.address ? (user.address as `0x${string}`) : undefined;

@@ -4,7 +4,7 @@ import { PASS_TIERS, PASS_RARITY_PROVENANCE } from "@/lib/pass";
 
 // /mint — FLETCHPALS. 2,222 ERC-721s on Robinhood Chain, payable in ETH or $FLETCHER;
 // every held Pal is 1–3 standing tickets in every hourly giveaway (rarity tiers —
-// Common / Uncommon / Mythic — committed pre-mint, revealed at sellout). Server-component shell
+// Common / Uncommon / Mythic — committed pre-mint, public from launch). Server-component shell
 // (hero + explainer are static SEO content); all wallet work lives in <MintPanel/>.
 // Styles are page-scoped fp- classes on the app's sc- variables, same convention as /stake,
 // so this feature stays inside its own new files.
@@ -16,7 +16,7 @@ import { PASS_TIERS, PASS_RARITY_PROVENANCE } from "@/lib/pass";
 export const metadata: Metadata = {
   title: "FLETCHPALS — 2,222 passes to every hourly giveaway",
   description:
-    "Mint a FLETCHPAL in ETH or $FLETCHER. 2,222 total across three rarity tiers — Common, Uncommon, Mythic — worth 1–3 tickets in every hourly giveaway. Rarity is committed before mint and revealed at sellout; every draw is verifiable from a published snapshot and a public block hash.",
+    "Mint a FLETCHPAL in ETH or $FLETCHER. 2,222 total across three rarity tiers — Common, Uncommon, Mythic — worth 1–3 tickets in every hourly giveaway. Rarity was committed before mint with a public keccak256 hash and the full mapping is published, so anyone can verify no rarity moved. Every draw is verifiable from a published snapshot and a public block hash.",
 };
 
 /** Middle-ellipsized commitment for the fine print; the full hash rides in the title attr. */
@@ -300,7 +300,7 @@ export default function MintPage() {
           <code className="mono" title={PASS_RARITY_PROVENANCE}>
             {PROV_SHORT}
           </code>
-          . Full mapping + salt published at sellout; anyone can verify no rarity moved.
+          . The full mapping and salt are published, so anyone can recompute this hash and confirm no rarity moved after the fact.
         </p>
       </section>
     </div>

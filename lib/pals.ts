@@ -59,6 +59,10 @@ function palsClient(): PublicClient {
   return _palsClient;
 }
 
+const BALANCE_OF_ABI = [
+  { type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ name: "owner", type: "address" }], outputs: [{ type: "uint256" }] },
+] as const;
+
 const TRANSFER_EVENT = parseAbiItem(
   "event Transfer(address indexed from, address indexed to, uint256 indexed tokenId)"
 );
@@ -91,17 +95,35 @@ async function fetchViaLogs(pass: `0x${string}`, owner: `0x${string}`): Promise<
 export async function fetchOwnedPals(owner: `0x${string}`): Promise<number[]> {
   const pass = passAddr();
   if (!pass) return [];
-  let ids: number[];
+  const asc = (xs: number[]): number[] => [...new Set(xs)].sort((a, b) => a - b);
+
+  // BLOCKSCOUT IS CHECKED AGAINST THE CHAIN, NOT TRUSTED. Its indexer lags a fresh contract by
+  // minutes, and while it lags it answers 200 with a SHORT list — three Pals minted, one
+  // returned. A try/catch cannot see that: nothing threw. So balanceOf(owner) comes straight
+  // from the chain and is treated as the truth; the indexed list is used only when its length
+  // agrees. Any disagreement falls through to the log replay, which reads the same events the
+  // indexer is still digesting.
+  let expected = null;
   try {
-    ids = await fetchViaBlockscout(pass, owner);
+    expected = Number(
+      (await palsClient().readContract({ address: pass, abi: BALANCE_OF_ABI, functionName: "balanceOf", args: [owner] })) as bigint,
+    );
   } catch {
-    try {
-      ids = await fetchViaLogs(pass, owner);
-    } catch {
-      return [];
-    }
+    expected = null; // RPC down: believe whichever source answers
   }
-  return [...new Set(ids)].sort((a, b) => a - b);
+  if (expected === 0) return [];
+
+  try {
+    const ids = asc(await fetchViaBlockscout(pass, owner));
+    if (expected === null || ids.length === expected) return ids;
+  } catch {
+    /* indexer unreachable — the replay below is the fallback */
+  }
+  try {
+    return asc(await fetchViaLogs(pass, owner));
+  } catch {
+    return [];
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -157,7 +179,11 @@ let _revealCache: { base: string | null; at: number } | null = null;
 export async function revealedBase(): Promise<string | null> {
   const pass = passAddr();
   if (!pass) return null;
-  if (_revealCache && Date.now() - _revealCache.at < 300_000) return _revealCache.base;
+  // Cache the ANSWER for 5 minutes but a FAILURE for 15 seconds. A single gateway hiccup used
+  // to pin every tile to the seal for the next five minutes, long after the metadata was
+  // reachable again — the failure mode looked exactly like "the collection is still sealed".
+  const ttl = _revealCache?.base ? 300_000 : 15_000;
+  if (_revealCache && Date.now() - _revealCache.at < ttl) return _revealCache.base;
   let base: string | null = null;
   try {
     const uri = (await palsClient().readContract({

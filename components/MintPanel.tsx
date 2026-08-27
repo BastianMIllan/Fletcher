@@ -399,8 +399,8 @@ export default function MintPanel() {
           </div>
           <p className="fp-fine">
             Up to {PASS_MAX_PER_TX} per transaction — no wallet cap. Your Pal&apos;s art and rarity (1–3 giveaway
-            tickets) reveal the instant you mint; the odds were committed before mint and the full collection
-            verifies at sellout.
+            tickets) reveal the instant you mint; the odds were committed before mint with a public hash and the
+            full mapping is published, so anyone can check it.
           </p>
 
           {/* ---- cost readout ---- */}

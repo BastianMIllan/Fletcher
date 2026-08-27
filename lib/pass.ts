@@ -38,7 +38,7 @@ export const PASS_MAX_PER_TX = 50;
 export type PayWith = "eth" | "fletcher";
 
 // ---- rarity tiers ----
-// Same mint price for every Pal; rarity is a pre-committed secret shuffle revealed at sellout,
+// Same mint price for every Pal; rarity is a pre-committed shuffle whose mapping is public from
 // so a mint can't be simulated or sniped for rares. Tickets scale 1–3 by tier.
 
 /** The three tiers, rarest last. Counts sum to PASS_MAX_SUPPLY (2,222). */
@@ -49,7 +49,7 @@ export const PASS_TIERS = [
 ] as const;
 
 /** keccak256 commitment to the shuffled rarity manifest + salt, published before mint.
- *  Full mapping + salt go public at sellout; anyone can keccak-check them against this. */
+ *  The full mapping and salt are published alongside it; anyone can keccak-check them. */
 export const PASS_RARITY_PROVENANCE = "0x8e610cf84f0d6321775147d10e8f6f14f6d2ccbce27cc791edf9ddaaeebcf5be" as const;
 
 // Minimal ERC-20 surface the $FLETCHER lane needs (allowance-check -> approve -> mint).
