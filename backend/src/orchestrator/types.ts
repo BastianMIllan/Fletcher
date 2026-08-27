@@ -95,13 +95,6 @@ export type RipContext = {
   referrer?: Hex; // referral gacha creator — owed 1% of the pack price on completion
   referralFeeUsdc?: bigint; // that 1%, funded by the buyer's +1% deposit
   referralPaid?: { txHash: Hex }; // set once the 1% has been wired (idempotency latch)
-  // $FLETCHER LANE: set => the user pays in $FLETCHER into the FletcherIntake instead of USDG.
-  // pricePaidUsdc/gachaCostUsdc stay USD-denominated (6dp) — they size the sweep-fee math and
-  // the USDG bridge leg the treasury fronts. fletcherAmountWei (18dp) is what the user actually
-  // deposits and the EXACT amount every refund on this lane returns (in-kind, never USDG).
-  payLane?: "fletcher";
-  fletcherAmountWei?: bigint; // quoted token deposit, 18-dec wei
-  fletcherQuoteId?: string; // the server quote this saga was bound to (audit trail)
   deposit?: { txHash: Hex };
   funded?: boolean; // latch: the user's USDC has been swept + bridged + minted on Solana
   bridge?: { burnRef: string; mintRef: string }; // Base burn tx + Solana mint sig

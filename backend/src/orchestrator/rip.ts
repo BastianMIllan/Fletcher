@@ -21,9 +21,6 @@ export type RipInput = {
   giftPayer?: Hex; // the buyer — refunds always go here, never to the (later) recipient
   referrer?: Hex; // referral gacha: pay this creator 1% of the pack price on completion
   referralFeeUsdc?: bigint | string; // that 1%, in 6-dec base units (arrives as a string over HTTP)
-  payLane?: "fletcher"; // set by the SERVER (never trusted from the client) after quote validation
-  fletcherAmountWei?: bigint | string; // quoted $FLETCHER deposit, 18-dec wei (string over HTTP)
-  fletcherQuoteId?: string;
 };
 
 export const ripSaga: SagaDef<RipState, RipContext, RipEvent, RipInput> = {
@@ -48,9 +45,6 @@ export const ripSaga: SagaDef<RipState, RipContext, RipEvent, RipInput> = {
       giftPayer: input.giftPayer,
       referrer: input.referrer,
       referralFeeUsdc: input.referralFeeUsdc !== undefined ? BigInt(input.referralFeeUsdc) : undefined,
-      payLane: input.payLane === "fletcher" ? "fletcher" : undefined,
-      fletcherAmountWei: input.fletcherAmountWei !== undefined ? BigInt(input.fletcherAmountWei) : undefined,
-      fletcherQuoteId: input.fletcherQuoteId,
       startedAt: Date.now(),
     };
     return { id: input.id, state: "await_deposit", ctx, commands: [{ kind: "WATCH_DEPOSIT", sagaId: input.id }] };

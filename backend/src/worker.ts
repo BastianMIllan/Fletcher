@@ -22,7 +22,6 @@ import type { SellInput } from "./orchestrator/sell";
 import type { OfferInput } from "./orchestrator/offer";
 import type { MemberBuyInput } from "./orchestrator/member-buy";
 import type { DepositSeen } from "./adapters/intake.live";
-import { fletcherDepositVerdict, countDailyUsd, dailySpentUsd, flDailyCapUsd } from "./fletcher-lane";
 import type { CardRef, Hex } from "./orchestrator/types";
 import { parseWon } from "./adapters/cc.live";
 import { isReferralPaid, markReferralPaid } from "./referral";
@@ -293,7 +292,6 @@ export class Worker {
   private readonly cfg: LiveConfig;
   private readonly log: (l: string) => void;
   private unwatch?: () => void;
-  private unwatchFletcher?: () => void;
   private readonly metaCache = new Map<string, Record<string, unknown>>();
   private readonly metaCachePath: string;
 
@@ -642,15 +640,9 @@ export class Worker {
     if (inst.ctx.funded || inst.ctx.card || inst.ctx.mirror || inst.ctx.refund) {
       return { ok: false, state: String(inst.state), error: "not a fund-stage escalation (already funded/bought/mirrored/refunded) — this route only returns deposits that never left Intake" };
     }
-    // LANE-AWARE: a $FLETCHER-paid saga's deposit sits in the FletcherIntake, not the USDG
-    // Intake — refunding the wrong contract would report "not in Intake" and strand the tokens.
-    const isFletcher = inst.ctx.payLane === "fletcher";
-    if (isFletcher && !this.cfg.fletcherIntake) {
-      return { ok: false, state: String(inst.state), error: "this saga paid in $FLETCHER but FLETCHER_INTAKE_ADDR is not configured — set it, then retry" };
-    }
     const { Contract } = await import("ethers");
     const intake = new Contract(
-      isFletcher ? this.cfg.fletcherIntake!.address : this.cfg.intake.address,
+      this.cfg.intake.address,
       ["function held(bytes32) view returns (uint256)", "function refund(bytes32)"],
       this.cfg.evm.signer
     ) as unknown as { held(id: string): Promise<bigint>; refund(id: string): Promise<{ wait(): Promise<{ hash: string }> }> };
@@ -658,7 +650,7 @@ export class Worker {
     if (held === 0n) {
       return { ok: false, state: String(inst.state), error: "deposit is NOT in Intake (already swept or refunded) — reconcile via the bridge-back path, not this route" };
     }
-    this.log(`refundRipDeposit ${id} — refunding ${isFletcher ? `${held} wei $FLETCHER` : `${Number(held) / 1e6} USDG`} from ${isFletcher ? "FletcherIntake" : "Intake"} to the original payer`);
+    this.log(`refundRipDeposit ${id} — refunding ${Number(held) / 1e6} USDG from Intake to the original payer`);
     const rcpt = await (await intake.refund(id)).wait();
     // A "refunding" rip already emitted REFUND_USER, so its reducer accepts REFUND_CONFIRMED;
     // a fund-stage manual_review/await_deposit refund uses INTAKE_REFUNDED. Both land "refunded".
@@ -933,7 +925,7 @@ export class Worker {
   /** Public deploy config the frontend needs (escrow/approval target + contract), plus the
    *  deposit rail (intake/usdg/chainId/vaultRecipient) so browserless agents can self-serve
    *  rips without reading frontend env. All addresses are already public on-chain. */
-  workerConfig(): { treasury: string; mirror: string; mover: string; intake: string; usdg: string; chainId: number; vaultRecipient?: string; fletcherIntake?: string; fletcherToken?: string } {
+  workerConfig(): { treasury: string; mirror: string; mover: string; intake: string; usdg: string; chainId: number; vaultRecipient?: string } {
     // mover = the address users grant setApprovalForAll to. The SettlementDesk (a verified
     // contract) when deployed — NEVER the treasury EOA (wallet-security tools rightly flag
     // EOA approvals as a drainer pattern).
@@ -945,8 +937,6 @@ export class Worker {
       usdg: this.cfg.usdc, // USDG on Robinhood Chain (the LiveConfig field predates the rename)
       chainId: 4663,
       ...(process.env.VAULT_ADDRESS ? { vaultRecipient: process.env.VAULT_ADDRESS } : {}),
-      // $FLETCHER lane deposit rail (approval target + token) — present only when deployed.
-      ...(this.cfg.fletcherIntake ? { fletcherIntake: this.cfg.fletcherIntake.address, fletcherToken: this.cfg.fletcherToken } : {}),
     };
   }
 
@@ -2996,19 +2986,6 @@ export class Worker {
     const inst = await this.engines.ripStore.load(d.sagaId);
     if (inst) {
       if (inst.status !== "running") return;
-      // CROSS-LANE GUARD: a $FLETCHER-lane saga must only ever be confirmed by the
-      // FletcherIntake watcher. A USDG deposit tagged with a fletcher saga id (client bug or
-      // margin-dodge attempt — the fletcher quote is margin-free) is auto-refunded on the spot:
-      // the saga stays at await_deposit for its real token deposit, nothing confirms here.
-      if (inst.ctx?.payLane === "fletcher") {
-        this.log(`🚨 ALERT — USDG deposit ${d.sagaId} tagged a $FLETCHER-lane saga; auto-refunding the USDG, saga unconfirmed`);
-        try {
-          await this.engines.intake.refund(d.sagaId);
-        } catch (e) {
-          if (!/nothing/i.test(String(e))) this.log(`   USDG misdeposit refund failed (deposit parked in Intake): ${String(e).slice(0, 160)}`);
-        }
-        return;
-      }
       // UNDERPAYMENT GATE: the saga's declared pricePaidUsdc is what refunds pay out and what
       // the margin sweep is computed from — confirming a deposit SMALLER than declared would
       // let a hostile caller under-deposit past the /rip margin check and, on a failed buy, be
@@ -3047,88 +3024,6 @@ export class Worker {
     this.log(`deposit for unknown saga ${d.sagaId} (frontend must start the saga first) — ignored`);
   }
 
-  /** A deposit seen on the FLETCHER Intake -> confirm the matching $FLETCHER-lane rip saga.
-   *  Judged ONLY against the token amount frozen in the saga at quote time and the saga's age —
-   *  never a live re-price (the TTL bounds price exposure; a re-price would refund users on
-   *  every feed blip). Re-delivered events are no-ops downstream, same as onDeposit. */
-  async onFletcherDeposit(d: DepositSeen): Promise<void> {
-    const fintake = this.engines.fletcherIntake;
-    if (!fintake) return; // watcher is only wired when the intake exists, but stay safe
-    const inst = await this.engines.ripStore.load(d.sagaId);
-    if (!inst) {
-      this.log(`$FLETCHER deposit for unknown saga ${d.sagaId} — ignored (frontend must start the saga first)`);
-      return;
-    }
-    if (inst.status !== "running") return;
-    // CROSS-LANE GUARD (mirror of onDeposit's): tokens tagged with a USDG-lane saga would be
-    // valued as 6dp USDG by everything downstream — 10^12 off. Auto-refund, never confirm.
-    if (inst.ctx?.payLane !== "fletcher") {
-      this.log(`🚨 ALERT — $FLETCHER deposit ${d.sagaId} tagged a USDG-lane saga; auto-refunding the tokens, saga unconfirmed`);
-      try {
-        await fintake.refund(d.sagaId);
-      } catch (e) {
-        if (!/nothing/i.test(String(e))) this.log(`   token misdeposit refund failed (parked in FletcherIntake): ${String(e).slice(0, 160)}`);
-      }
-      return;
-    }
-    // STATE GUARD (load-bearing): past await_deposit the deposit may be mid-sweep — a
-    // re-delivered event (boot replay) that hit the expiry branch here would refund tokens
-    // the sweep is about to take, and the sweep's idempotent "nothing" catch would then let
-    // the bridge move treasury USDG with no deposit behind it. Later-state re-deliveries are
-    // strict no-ops.
-    if (String(inst.state) !== "await_deposit") return;
-    const declared = inst.ctx.fletcherAmountWei !== undefined ? BigInt(inst.ctx.fletcherAmountWei) : 0n;
-    if (declared <= 0n) {
-      this.log(`🚨 ALERT — $FLETCHER saga ${d.sagaId} has no declared token amount; deposit parked, needs a human`);
-      return;
-    }
-    const verdict = fletcherDepositVerdict(declared, BigInt(d.amount), inst.ctx.startedAt ?? 0);
-    if (verdict === "underpaid") {
-      this.log(
-        `🚨 ALERT — needs a human: $FLETCHER deposit ${d.sagaId} UNDERPAID (${d.amount} < declared ${declared} − tolerance) — saga held, tokens parked in FletcherIntake`,
-      );
-      return;
-    }
-    // DAILY CAP — enforced HERE, where money actually arrives, and counted in the SAME
-    // synchronous block as the check (no await between them, so N concurrent deposit events
-    // cannot all read the pre-drain counter — Node runs this section atomically). The cap is
-    // the stated bound on the lane's oracle risk: without it, a burst of pre-opened sagas
-    // funded inside one TTL window would front unbounded treasury USDG at a stale price.
-    // A past-cap deposit takes the same in-kind refund exit as an expired one.
-    const stickerUsd = Number(BigInt(inst.ctx.pricePaidUsdc ?? 0n)) / 1e6;
-    const pastCap = dailySpentUsd() + stickerUsd > flDailyCapUsd();
-    if (!pastCap && verdict === "confirm") countDailyUsd(stickerUsd);
-    if (verdict === "expired" || pastCap) {
-      // Past the quote TTL + grace, the frozen price can no longer be trusted; past the cap,
-      // the exposure budget is spent. Either way: refund the EXACT tokens (on-chain idempotent)
-      // and settle the saga cleanly; INTAKE_REFUNDED is the await_deposit reducer's
-      // operator-refund event, reused verbatim.
-      this.log(`$FLETCHER deposit ${d.sagaId} ${pastCap ? "landed past the daily cap" : "arrived past quote TTL+grace"} — auto-refunding tokens, saga -> refunded`);
-      try {
-        const r = await fintake.refund(d.sagaId);
-        await this.engines.rip.dispatch(d.sagaId, { type: "INTAKE_REFUNDED", txHash: r.txHash });
-      } catch (e) {
-        if (/nothing/i.test(String(e))) {
-          // Refund already landed (a prior attempt whose INTAKE_REFUNDED dispatch was lost to a
-          // crash, or a re-delivered event) — settle the saga instead of leaving a zombie.
-          await this.engines.rip.dispatch(d.sagaId, { type: "INTAKE_REFUNDED", txHash: `0x${"0".repeat(64)}` as Hex });
-          return;
-        }
-        this.log(`🚨 ALERT — ${pastCap ? "past-cap" : "expired"} $FLETCHER deposit ${d.sagaId} refund FAILED (${String(e).slice(0, 160)}) — tokens parked, needs a human`);
-      }
-      return;
-    }
-    // Record what was ACTUALLY deposited (tolerance allows up to 50bps under; overpays happen
-    // too) — every later in-kind refund pays this, never the quoted figure, so the treasury
-    // can neither over-refund an underpayer nor pocket an overpayer's excess.
-    if (BigInt(d.amount) !== declared) {
-      inst.ctx.fletcherAmountWei = BigInt(d.amount);
-      await this.engines.ripStore.save(inst);
-    }
-    this.log(`$FLETCHER deposit ${d.sagaId} confirmed (${d.txHash.slice(0, 12)}…)`);
-    await this.engines.rip.dispatch(d.sagaId, { type: "DEPOSIT_CONFIRMED", txHash: d.txHash as Hex });
-  }
-
   /** The redemption shipping fee landed. Take the mirror off the user, then let a human ship.
    *
    *  Order is payment → escrow (not escrow → payment) so an abandoned request never strands
@@ -3165,21 +3060,6 @@ export class Worker {
 
   /** Boot: resume in-flight sagas, catch up missed deposits, then watch live. */
   async start(fromBlock = 0): Promise<void> {
-    // ROLLBACK GUARD: if FLETCHER_INTAKE_ADDR was unset while token-lane sagas are still in
-    // flight, this boot is DEAF to their deposits and their refunds cannot run. Scream on every
-    // boot (the alert webhook carries it) — the fix is always to restore the env, never to wait.
-    if (!this.engines.fletcherIntake) {
-      const stranded = [];
-      for (const id of this.engines.ripStore.runningIds()) {
-        const i = await this.engines.ripStore.load(id);
-        if (i?.ctx?.payLane === "fletcher") stranded.push(id);
-      }
-      if (stranded.length) {
-        this.log(
-          `🚨 ALERT — ${stranded.length} in-flight $FLETCHER saga(s) but FLETCHER_INTAKE_ADDR is UNSET — their deposits/refunds are STRANDED until it is restored: ${stranded.slice(0, 5).join(", ")}${stranded.length > 5 ? "…" : ""}`,
-        );
-      }
-    }
     for (const id of this.engines.ripStore.runningIds()) {
       this.log(`resume rip ${id}`);
       await this.engines.rip.resume(id);
@@ -3202,26 +3082,12 @@ export class Worker {
     this.unwatch = this.engines.intake.watch((d) => {
       void this.onDeposit(d).catch((e) => this.log(`onDeposit error: ${String(e)}`));
     });
-    // $FLETCHER Intake watcher — runs whenever the address is configured, INDEPENDENT of the
-    // FLETCHER_LANE mode: a rollback (lane off) must never go deaf to an already-sent deposit.
-    // Same catch-up cursor as the main intake (same chain, replay is idempotent).
-    if (this.engines.fletcherIntake) {
-      for (const d of await this.engines.fletcherIntake.pastDeposits(fromBlock)) {
-        await this.onFletcherDeposit(d);
-      }
-      this.unwatchFletcher = this.engines.fletcherIntake.watch((d) => {
-        void this.onFletcherDeposit(d).catch((e) => this.log(`onFletcherDeposit error: ${String(e)}`));
-      });
-      this.log("worker live — watching FletcherIntake deposits too");
-    }
     this.log("worker live — watching Intake deposits");
   }
 
   stop(): void {
     this.unwatch?.();
     this.unwatch = undefined;
-    this.unwatchFletcher?.();
-    this.unwatchFletcher = undefined;
     this.log("worker stopped");
   }
 }

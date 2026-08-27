@@ -126,13 +126,6 @@ deposit   = gachaCost + round(feeUsd*1e6)  // + the FLETCHER pack margin (+ refe
 Send `pricePaidUsdc = deposit` and `gachaCostUsdc = gachaCost` — a pack rip that omits the
 margin is rejected at `POST /rip`.
 
-**$FLETCHER lane (fee-waived):** rips can also be paid in the $FLETCHER token with the pack fee
-waived. Check `GET /fletcher-lane` (only when `enabled`), get a single-use quote from
-`POST /fletcher-quote {machineSlug, turbo}`, then `POST /rip` with `payFletcher: {quoteId}` and
-the quote's `usdTotal`/`gachaCostUsdc` verbatim, and deposit exactly `fletcherBase` tokens into
-the `fletcherIntake` from `GET /config` before the quote's ~90s TTL. Refunds return the exact
-tokens deposited. No referral fees on this lane.
-
 The buffer exists because pack funds bridge to Solana where the physical-card purchase settles; it is sized so the full pack price survives the bridge. Do not use a percentage-only buffer — the bridge cost is mostly fixed.
 
 **Flow:** generate sagaId, then

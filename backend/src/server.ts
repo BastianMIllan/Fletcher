@@ -20,22 +20,6 @@ import type { SellInput } from "./orchestrator/sell";
 import { xLinkMessage, xUnlinkMessage, xTagVisibilityMessage, type XLinkStore } from "./xbot";
 import type { PalsArtProvider } from "./pals-art";
 import { packMarginBase } from "./margin";
-import {
-  fletcherLaneMode,
-  fletcherPriceUsd,
-  fletcherTokenAddr,
-  buildQuote,
-  saveQuote,
-  bindQuote,
-  checkFletcherRip,
-  dailySpentUsd,
-  flDiscountBps,
-  flHaircutBps,
-  flMaxRipUsd,
-  flDailyCapUsd,
-  flQuoteTtlMs,
-  flPriceStaleMs,
-} from "./fletcher-lane";
 
 /** Env-gated (RIP_MARGIN_ENFORCE=1) margin check for EXTERNAL pack purchases (/rip and
  *  /gift/create). Returns an error string to 400 with, or null to proceed. Off by default so
@@ -261,73 +245,6 @@ export async function route(
     // Full machine catalog with the live CC overlay (price/EV/odds/stock/buyback). Public,
     // 30s-cached in the module — this is what agents + the ACP seller/offerings enumerate.
     return { status: 200, body: await listMachinesLive(), headers: { "cache-control": "public, max-age=30" } };
-  }
-  if (method === "GET" && path === "/fletcher-lane") {
-    // Pay-with-$FLETCHER lane status. The frontend renders the token option ONLY when
-    // `enabled` — a closed lane (env off, stale price, missing intake) simply hides it and
-    // the USDG rail is untouched. Short cache: the price/caps move.
-    const mode = fletcherLaneMode();
-    const intakeAddr = process.env.FLETCHER_INTAKE_ADDR || "";
-    const price = mode === "off" || !intakeAddr ? null : await fletcherPriceUsd();
-    const fresh = price !== null && Date.now() - price.at < flPriceStaleMs();
-    const remaining = Math.max(0, flDailyCapUsd() - dailySpentUsd());
-    return {
-      status: 200,
-      body: {
-        enabled: mode === "live" && fresh && remaining > 0,
-        quoteOnly: mode === "quote",
-        discountBps: flDiscountBps(),
-        haircutBps: flHaircutBps(),
-        maxRipUsd: flMaxRipUsd(),
-        dailyRemainingUsd: remaining,
-        quoteTtlMs: flQuoteTtlMs(),
-        priceUsd: fresh ? price.px : null,
-        priceAgeMs: price ? Date.now() - price.at : null,
-        fletcherToken: fletcherTokenAddr(),
-        fletcherIntake: intakeAddr || null,
-      },
-      headers: { "cache-control": "public, max-age=10" },
-    };
-  }
-  if (method === "POST" && path === "/fletcher-quote") {
-    // Issue a single-use, TTL'd $FLETCHER quote for one pack rip. EVERYTHING is computed
-    // server-side from CC's live price and the DexScreener feed — the client only names the
-    // machine. 503s (not 400s) when the lane can't quote: the client falls back to USDG.
-    const q = (body ?? {}) as { machineSlug?: string; turbo?: boolean };
-    const mode = fletcherLaneMode();
-    if (mode === "off") return { status: 503, body: { error: "the $FLETCHER lane is disabled" } };
-    if (!process.env.FLETCHER_INTAKE_ADDR) return { status: 503, body: { error: "the $FLETCHER intake is not deployed" } };
-    if (!q.machineSlug || typeof q.machineSlug !== "string") return { status: 400, body: { error: "missing machineSlug" } };
-    const machines = await listMachinesLive();
-    const m = machines.machines.find((r) => r.slug === q.machineSlug);
-    if (!m) return { status: 404, body: { error: `unknown machine: ${q.machineSlug}` } };
-    if (!(Number(m.basePriceUsd) > 0)) return { status: 503, body: { error: "no live price for this machine" } };
-    if (Number(m.priceUsd) > flMaxRipUsd()) {
-      return { status: 503, body: { error: `$FLETCHER pays for packs up to $${flMaxRipUsd()} for now` } };
-    }
-    if (dailySpentUsd() + Number(m.priceUsd) > flDailyCapUsd()) {
-      return { status: 503, body: { error: "the $FLETCHER lane hit today's cap — back tomorrow (or pay USDG)" } };
-    }
-    const price = await fletcherPriceUsd();
-    if (!price || Date.now() - price.at >= flPriceStaleMs()) {
-      return { status: 503, body: { error: "no fresh $FLETCHER price — lane closed, pay USDG" } };
-    }
-    const quote = buildQuote(q.machineSlug, Boolean(q.turbo), Number(m.basePriceUsd), price.px);
-    saveQuote(quote);
-    return {
-      status: 200,
-      body: {
-        quoteId: quote.id,
-        fletcherBase: quote.fletcherBase,
-        usdTotal: quote.usdTotal,
-        gachaCostUsdc: quote.gachaCostUsdc,
-        priceUsd: quote.priceUsd,
-        expiresAt: quote.issuedAt + flQuoteTtlMs(),
-        // TTL as a duration too: clients compute their local deadline from receipt time — a
-        // client clock minutes off the server's must not brick (or over-extend) the lane.
-        ttlMs: flQuoteTtlMs(),
-      },
-    };
   }
   if (method === "GET" && (path === "/agents.md" || path === "/agents")) {
     // Public agent-integration docs (docs/AGENTS.md) served as raw markdown, so the ACP
@@ -1449,43 +1366,8 @@ export async function route(
     return { status: s.found ? 200 : 404, body: s };
   }
   if (method === "POST" && path === "/rip") {
-    const input = body as RipInput & { payFletcher?: { quoteId?: string } };
+    const input = body as RipInput;
     if (!input || typeof input.id !== "string") return { status: 400, body: { error: "missing/invalid RipInput.id" } };
-    // EXISTS-GUARD (load-bearing): Engine.start unconditionally overwrites a saga back to
-    // await_deposit with a rebuilt ctx — a routine client network-retry of this POST landing
-    // after the deposit confirmed would reset a LIVE saga mid-sweep/bridge (and on the token
-    // lane, refresh the quote-expiry clock and re-arm the daily count). A re-POST of an id we
-    // already know is simply acknowledged; the original saga keeps running untouched.
-    if (await worker.engines?.ripStore?.load(input.id)) {
-      return { status: 202, body: { started: "rip", id: input.id, existing: true } };
-    }
-    // NEVER trust lane fields from the wire: payLane/fletcherAmountWei are SERVER-assigned
-    // below, only after the quote validates. A client claiming the lane without a valid quote
-    // gets a 400, not a margin-free rip.
-    delete (input as Record<string, unknown>).payLane;
-    delete (input as Record<string, unknown>).fletcherAmountWei;
-    delete (input as Record<string, unknown>).fletcherQuoteId;
-    if (input.payFletcher !== undefined) {
-      // $FLETCHER LANE: the amounts must equal the server-issued quote exactly — that check
-      // REPLACES enforcePackMargin (the lane's discount would fail the full-margin rule by
-      // design; the quote already priced the discounted margin in).
-      const check = checkFletcherRip(input, input.payFletcher?.quoteId);
-      if (!check.ok) return { status: 400, body: { error: check.error } };
-      // Daily cap is CHECKED here but COUNTED only when the deposit actually confirms
-      // (worker.onFletcherDeposit) — counting at acceptance would let unfunded /rip posts
-      // burn the whole cap for free. In-flight overshoot is bounded by maxRipUsd x the
-      // handful of sagas a TTL window can hold.
-      const stickerUsd = Number(BigInt(check.quote.usdTotal)) / 1e6;
-      if (dailySpentUsd() + stickerUsd > flDailyCapUsd()) {
-        return { status: 503, body: { error: "the $FLETCHER lane hit today's cap — request a USDG rip instead" } };
-      }
-      bindQuote(check.quote.id, input.id); // single-use from here (idempotent re-POST of the same saga passes)
-      input.payLane = "fletcher";
-      input.fletcherAmountWei = check.quote.fletcherBase;
-      input.fletcherQuoteId = check.quote.id;
-      await worker.startRip(input);
-      return { status: 202, body: { started: "rip", id: input.id, lane: "fletcher" } };
-    }
     // MARGIN ENFORCEMENT (env-gated so the frontend can deploy its side first): a gacha-pack
     // rip arriving through this external door must carry the FLETCHER margin — pricePaid at
     // least gachaCost + margin(slug). Listing buys have no machineSlug pricing and internal
@@ -1499,8 +1381,7 @@ export async function route(
   if (method === "POST" && path === "/gift/create") {
     // Start a gift (same shape as a rip, but it parks until opened). Returns a bearer claim token
     // for the share link; the frontend then deposits tagged with input.id.
-    const g = (body ?? {}) as { id?: string; payer?: string; machineSlug?: string; pricePaidUsdc?: string; gachaCostUsdc?: string; vaultRecipient?: string; name?: string; image?: string; boundWallet?: string; boundXHandle?: string; payFletcher?: unknown };
-    if (g.payFletcher !== undefined) return { status: 400, body: { error: "gifts are USDG-only for now" } };
+    const g = (body ?? {}) as { id?: string; payer?: string; machineSlug?: string; pricePaidUsdc?: string; gachaCostUsdc?: string; vaultRecipient?: string; name?: string; image?: string; boundWallet?: string; boundXHandle?: string };
     if (!g.id || !g.payer || !/^0x[0-9a-fA-F]{40}$/.test(g.payer) || !g.machineSlug || !g.pricePaidUsdc || !g.gachaCostUsdc || !g.vaultRecipient) {
       return { status: 400, body: { error: "missing fields (id, payer, machineSlug, pricePaidUsdc, gachaCostUsdc, vaultRecipient)" } };
     }

@@ -174,16 +174,6 @@ async function main(): Promise<void> {
     evm: { signer },
     mirror: { address: env("MIRROR_ADDR"), abi: abiOf(process.env.MIRROR_ABI || "artifacts/contracts/MirrorCard.sol/MirrorCard.json") },
     intake: { address: env("INTAKE_ADDR"), abi: abiOf(process.env.INTAKE_ABI || "artifacts/contracts/Intake.sol/Intake.json") },
-    // Pay-with-$FLETCHER lane (OPTIONAL — absent env = lane fully dark, watcher off). The
-    // second Intake instance holds $FLETCHER; same contract, same ABI artifact. The watcher
-    // runs whenever the address is set, independent of FLETCHER_LANE, so a rollback never
-    // goes deaf to an already-sent token deposit.
-    ...(process.env.FLETCHER_INTAKE_ADDR
-      ? {
-          fletcherIntake: { address: env("FLETCHER_INTAKE_ADDR"), abi: abiOf(process.env.INTAKE_ABI || "artifacts/contracts/Intake.sol/Intake.json") },
-          fletcherToken: process.env.FLETCHER_TOKEN || "0x5f18b02b8320ef1c5b7d7a5a8bad482a767f4716",
-        }
-      : {}),
     usdc: env("USDC"),
     treasury: process.env.TREASURY || wallet.address, // default to the deployer (no separate treasury)
     desk: process.env.DESK_ADDR, // SettlementDesk — the approval target users grant (verified contract)
@@ -195,9 +185,6 @@ async function main(): Promise<void> {
   };
 
   const worker = new Worker(cfg, { log });
-  if (cfg.fletcherIntake) {
-    log(`$FLETCHER lane: intake ${cfg.fletcherIntake.address}, token ${cfg.fletcherToken}, mode ${process.env.FLETCHER_LANE || "off"}`);
-  }
 
   // DEPOSIT CATCH-UP CURSOR — the fix for "money stuck during a deploy". We persist the last block
   // we've processed to the durable disk and, on every boot, replay the whole gap since then (paged
