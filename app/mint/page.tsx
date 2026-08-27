@@ -76,7 +76,7 @@ const STYLES = `
 @keyframes fp-sheen { from { background-position: 0% 0%; } to { background-position: 100% 100%; } }
 .fp-tk-head { display: flex; align-items: center; justify-content: space-between; padding: 20px 22px 0; }
 .fp-tk-brand { font-family: var(--font-display), system-ui, sans-serif; font-weight: 700; font-size: 19px; letter-spacing: 4px; color: var(--sc-text-hi); }
-.fp-tk-chip { font-size: 10px; font-weight: 800; letter-spacing: 2px; color: var(--sc-gold); border: 1px solid rgba(154,255,0,0.45); border-radius: 999px; padding: 4px 10px; }
+.fp-tk-mult { font-size: 19px; font-weight: 900; letter-spacing: 1px; color: var(--sc-gold); text-shadow: 0 0 18px rgba(154,255,0,0.5); }
 .fp-tk-mid { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 0 18px; }
 .fp-tk-mid::before { content: "2222"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--font-mono), ui-monospace, monospace; font-size: 118px; font-weight: 700; letter-spacing: -4px; color: rgba(255,255,255,0.035); pointer-events: none; }
 .fp-tk-admit { position: relative; font-family: var(--font-display), system-ui, sans-serif; font-weight: 700; font-size: 30px; line-height: 1.05; letter-spacing: 1px; color: var(--sc-gold); text-shadow: 0 0 32px rgba(154,255,0,0.5); }
@@ -230,15 +230,15 @@ export default function MintPage() {
             <div className="fp-ticket">
               <div className="fp-tk-head">
                 <span className="fp-tk-brand">FLETCHPALS</span>
-                <span className="fp-tk-chip">PALS</span>
+                <span className="fp-tk-mult">×2</span>
               </div>
               <div className="fp-tk-art">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src="/mint/preview/p04.jpg" alt="A FLETCHPAL" decoding="async" />
               </div>
               <div className="fp-tk-mid">
-                <span className="fp-tk-admit">ADMIT ONE</span>
-                <span className="fp-tk-sub">To every hourly draw</span>
+                <span className="fp-tk-admit">FLETCHPALS</span>
+                <span className="fp-tk-sub">HR slab draw ticket</span>
               </div>
               <div className="fp-tk-perf">
                 <i />

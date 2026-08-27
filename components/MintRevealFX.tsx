@@ -39,6 +39,7 @@ function drawTicket(
   id: number,
   art: HTMLImageElement | null,
   fallback: HTMLImageElement | null,
+  mult: number | null,
 ): void {
   c.clearRect(0, 0, W, H);
 
@@ -60,15 +61,16 @@ function drawTicket(
   c.font = "700 54px system-ui, sans-serif";
   c.textAlign = "left";
   c.fillText("F L E T C H P A L S", 64, 118);
-  c.strokeStyle = "rgba(154,255,0,0.55)";
-  c.lineWidth = 3;
-  c.beginPath();
-  c.roundRect(W - 220, 66, 156, 68, 34);
-  c.stroke();
-  c.fillStyle = "#9aff00";
-  c.font = "800 36px system-ui, sans-serif";
-  c.textAlign = "center";
-  c.fillText("PALS", W - 142, 113);
+  // the rarity multiplier — bare text, no chip
+  if (mult !== null) {
+    c.fillStyle = "#9aff00";
+    c.font = "900 62px system-ui, sans-serif";
+    c.textAlign = "right";
+    c.shadowColor = "rgba(154,255,0,0.5)";
+    c.shadowBlur = 26;
+    c.fillText(`×${mult}`, W - 64, 122);
+    c.shadowBlur = 0;
+  }
 
   // THE ART WINDOW — the top half, where the reveal happens
   const ax = 64, ay = 168, as = W - 128;
@@ -99,11 +101,11 @@ function drawTicket(
   c.font = "900 118px system-ui, sans-serif";
   c.shadowColor = "rgba(154,255,0,0.55)";
   c.shadowBlur = 40;
-  c.fillText("ADMIT ONE", W / 2, ay + as + 150);
+  c.fillText("FLETCHPALS", W / 2, ay + as + 150);
   c.shadowBlur = 0;
   c.fillStyle = "rgba(255,255,255,0.72)";
   c.font = "700 33px system-ui, sans-serif";
-  c.fillText("T O   E V E R Y   H O U R L Y   D R A W", W / 2, ay + as + 212);
+  c.fillText("H R   S L A B   D R A W   T I C K E T", W / 2, ay + as + 212);
 
   // perforation + notches
   const py = H - 190;
@@ -242,7 +244,7 @@ export default function MintRevealFX({
         canvas.width = 1024;
         canvas.height = 1424;
         const ctx = canvas.getContext("2d")!;
-        drawTicket(ctx, canvas.width, canvas.height, ids[i], null, sealImg);
+        drawTicket(ctx, canvas.width, canvas.height, ids[i], null, sealImg, null);
         const tex = new THREE.CanvasTexture(canvas);
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.anisotropy = maxAniso;
@@ -313,7 +315,7 @@ export default function MintRevealFX({
         const first = realArt.get(ids[0]);
         for (const b of bits) {
           const real = realArt.get(b.id);
-          drawTicket(b.ctx, b.canvas.width, b.canvas.height, b.id, real?.img ?? null, sealImg);
+          drawTicket(b.ctx, b.canvas.width, b.canvas.height, b.id, real?.img ?? null, sealImg, real?.row.tickets ?? null);
           b.tex.needsUpdate = true;
         }
         setFlash(true);
@@ -344,7 +346,8 @@ export default function MintRevealFX({
           if (step !== rollStep && rollPool.length > 0) {
             rollStep = step;
             for (const [i, b] of bits.entries()) {
-              drawTicket(b.ctx, b.canvas.width, b.canvas.height, b.id, rollPool[(step + i * 3) % rollPool.length], sealImg);
+              // the multiplier flickers x1/x2/x3 with the roll — it locks with the art
+              drawTicket(b.ctx, b.canvas.width, b.canvas.height, b.id, rollPool[(step + i * 3) % rollPool.length], sealImg, (step % 3) + 1);
               b.tex.needsUpdate = true;
             }
             rim.intensity = 55; // pulse, decays below
@@ -436,6 +439,9 @@ export default function MintRevealFX({
         .fx-sub { font-size: 12px; color: var(--sc-text-dim); opacity: 0; transition: opacity .6s ease .3s; max-width: 560px; }
         .fx-on .fx-title, .fx-on .fx-kind, .fx-on .fx-ids, .fx-on .fx-sub { opacity: 1; transform: none; }
         .fx-ctas { display: flex; gap: 10px; margin-top: 8px; pointer-events: auto; opacity: 0; transition: opacity .5s ease .4s; }
+        /* over the dark scrim the global secondary hover (translucent + blue border) reads as a
+           black hole — keep the surface solid and flip the border to the brand lime instead */
+        .fx-ctas .sc-btn:not(.sc-btn-primary):hover { background: var(--sc-surface-solid); border-color: var(--sc-gold); color: var(--sc-text-hi); }
         .fx-on .fx-ctas { opacity: 1; }
         .fx-count { position: absolute; top: 11vh; right: 10vw; font-family: var(--font-display), system-ui, sans-serif; font-size: clamp(38px, 7vw, 84px); font-weight: 700; color: var(--sc-gold); text-shadow: 0 0 50px rgba(154,255,0,0.5); pointer-events: none; }
         .fx-skip { position: absolute; top: 18px; right: 22px; font-size: 11px; letter-spacing: 1.6px; text-transform: uppercase; color: var(--sc-text-mute); pointer-events: none; }

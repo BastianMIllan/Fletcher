@@ -350,6 +350,10 @@ h4 {
   transition: transform 0.12s var(--ease), background-position 0.35s;
 }
 .sc-btn-primary:hover {
+  /* re-assert the gradient: the element also carries .sc-btn, and `.sc-btn:hover`'s background
+     (translucent near-black) would otherwise beat .sc-btn-primary and render dark-on-dark */
+  background: var(--sc-grad);
+  background-size: 160% auto;
   background-position: right center;
   transform: translateY(-1px);
 }
