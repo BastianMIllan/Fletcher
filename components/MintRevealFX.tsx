@@ -158,7 +158,8 @@ export default function MintRevealFX({
   const skipRef = useRef<() => void>(() => {});
   const [phase, setPhase] = useState<Phase>("rolling");
   const [flash, setFlash] = useState(false);
-  const [landed, setLanded] = useState<MintedArt | null>(null);
+  // the data panel's content: one entry per minted id (row null while that art is unsealed)
+  const [landed, setLanded] = useState<{ id: number; row: MintedArt | null }[] | null>(null);
   const [artMissed, setArtMissed] = useState(false);
 
   useEffect(() => {
@@ -296,6 +297,9 @@ export default function MintRevealFX({
       let burstAt = -1;
       let rollStep = -1;
       let done = false;
+      let xOff = 0;
+      let yOff = 0;
+      let shrink = 1;
 
       const easeOutCubic = (x: number) => 1 - Math.pow(1 - x, 3);
       const easeOutBack = (x: number) => 1 + 2.3 * Math.pow(x - 1, 3) + 1.3 * Math.pow(x - 1, 2);
@@ -312,7 +316,6 @@ export default function MintRevealFX({
       const land = (t: number) => {
         done = true;
         burstAt = t;
-        const first = realArt.get(ids[0]);
         for (const b of bits) {
           const real = realArt.get(b.id);
           drawTicket(b.ctx, b.canvas.width, b.canvas.height, b.id, real?.img ?? null, sealImg, real?.row.tickets ?? null);
@@ -320,8 +323,9 @@ export default function MintRevealFX({
         }
         setFlash(true);
         window.setTimeout(() => setFlash(false), 280);
-        if (first?.img) setLanded(first.row);
-        else setArtMissed(true);
+        const rows = ids.map((id) => ({ id, row: realArt.get(id)?.row ?? null }));
+        setLanded(rows);
+        if (!rows.some((r) => r.row)) setArtMissed(true);
         setPhase("revealed");
       };
 
@@ -332,9 +336,16 @@ export default function MintRevealFX({
         // fly-in: rises from below, 2.5 spins, lands center with a slight overshoot
         const fi = Math.min(t / 1.1, 1);
         const e = easeOutBack(easeOutCubic(fi));
-        ticketRoot.position.y = (1 - e) * -3.2 + (done ? Math.sin(t * 1.3) * 0.09 : Math.sin(t * 2.2) * 0.04);
+        // once revealed the card yields room to the data panel: wide viewports slide it LEFT
+        // (panel sits right), narrow ones lift it UP and shrink it (panel stacks below)
+        const wide = camera.aspect > 0.95;
+        xOff += ((done && wide ? -Math.min(2.1, 1.1 * camera.aspect) * 0.9 : 0) - xOff) * 0.07;
+        yOff += ((done && !wide ? 1.25 : 0) - yOff) * 0.07;
+        shrink += ((done && !wide ? 0.78 : 1) - shrink) * 0.07;
+        ticketRoot.position.x = xOff;
+        ticketRoot.position.y = (1 - e) * -3.2 + yOff + (done ? Math.sin(t * 1.3) * 0.09 : Math.sin(t * 2.2) * 0.04);
         ticketRoot.rotation.y = (1 - easeOutCubic(fi)) * Math.PI * 5 + (done ? Math.sin(t * 0.5) * 0.1 : 0);
-        ticketRoot.scale.setScalar(0.25 + 0.75 * e);
+        ticketRoot.scale.setScalar((0.25 + 0.75 * e) * shrink);
         for (const m of ticketRoot.children) {
           (m as InstanceType<typeof THREE.Mesh>).rotation.z = ((m.userData.tiltZ as number) ?? 0) * e;
         }
@@ -432,13 +443,23 @@ export default function MintRevealFX({
         .fx-canvas { position: absolute; inset: 0; }
         .fx-flash { position: absolute; inset: 0; background: radial-gradient(circle at 50% 44%, rgba(220,255,170,0.9), rgba(154,255,0,0.28) 45%, transparent 75%); animation: fxFlash 0.28s ease-out forwards; pointer-events: none; }
         @keyframes fxFlash { from { opacity: 1; } to { opacity: 0; } }
-        .fx-hud { position: absolute; inset: auto 0 5vh 0; display: flex; flex-direction: column; align-items: center; gap: 9px; text-align: center; pointer-events: none; padding: 0 20px; }
-        .fx-title { font-family: var(--font-display), system-ui, sans-serif; font-weight: 700; font-size: clamp(24px, 4vw, 40px); letter-spacing: 1px; color: var(--sc-text-hi); text-shadow: 0 0 40px rgba(154,255,0,0.4); opacity: 0; transform: translateY(14px); transition: opacity .5s ease, transform .5s ease; }
-        .fx-kind { font-size: 14px; font-weight: 800; letter-spacing: 2.5px; text-transform: uppercase; color: var(--sc-gold); opacity: 0; transition: opacity .55s ease .1s; }
-        .fx-ids { font-family: var(--font-mono), ui-monospace, monospace; font-size: 13px; color: var(--sc-text-dim); opacity: 0; transition: opacity .6s ease .2s; overflow-wrap: anywhere; max-width: 640px; }
-        .fx-sub { font-size: 12px; color: var(--sc-text-dim); opacity: 0; transition: opacity .6s ease .3s; max-width: 560px; }
-        .fx-on .fx-title, .fx-on .fx-kind, .fx-on .fx-ids, .fx-on .fx-sub { opacity: 1; transform: none; }
-        .fx-ctas { display: flex; gap: 10px; margin-top: 8px; pointer-events: auto; opacity: 0; transition: opacity .5s ease .4s; }
+        .fx-data { position: absolute; top: 50%; left: 54%; right: clamp(20px, 6vw, 96px); transform: translateY(-50%) translateX(24px); display: flex; flex-direction: column; gap: 12px; text-align: left; pointer-events: none; opacity: 0; transition: opacity .55s ease .1s, transform .55s ease .1s; max-width: 420px; }
+        .fx-on.fx-data { opacity: 1; transform: translateY(-50%); pointer-events: auto; }
+        .fx-d-eyebrow { font-size: 11px; font-weight: 800; letter-spacing: 2.6px; text-transform: uppercase; color: var(--sc-gold); }
+        .fx-d-title { font-family: var(--font-display), system-ui, sans-serif; font-weight: 700; font-size: clamp(28px, 3.6vw, 44px); letter-spacing: 0.5px; color: var(--sc-text-hi); text-shadow: 0 0 40px rgba(154,255,0,0.35); line-height: 1.05; }
+        .fx-rows { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+        .fx-row { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; background: rgba(13,15,26,0.78); border: 1px solid var(--sc-border-hi); border-radius: 12px; padding: 10px 14px; }
+        .fx-row-k { font-size: 10px; font-weight: 800; letter-spacing: 1.8px; text-transform: uppercase; color: var(--sc-text-mute); white-space: nowrap; }
+        .fx-row-v { font-family: var(--font-mono), ui-monospace, monospace; font-size: 15px; font-weight: 700; color: var(--sc-text-hi); text-align: right; overflow-wrap: anywhere; }
+        .fx-row-v.fx-lime { color: var(--sc-gold); }
+        .fx-sub { font-size: 12px; color: var(--sc-text-dim); max-width: 420px; }
+        .fx-ctas { display: flex; gap: 10px; margin-top: 6px; pointer-events: auto; }
+        @media (max-width: 760px) {
+          .fx-data { top: auto; left: 0; right: 0; bottom: 3vh; transform: none; max-width: none; padding: 0 18px; align-items: center; text-align: center; }
+          .fx-on.fx-data { transform: none; }
+          .fx-rows { width: 100%; max-width: 420px; }
+          .fx-ctas { justify-content: center; }
+        }
         /* over the dark scrim the global secondary hover (translucent + blue border) reads as a
            black hole — keep the surface solid and flip the border to the brand lime instead */
         .fx-ctas .sc-btn:not(.sc-btn-primary):hover { background: var(--sc-surface-solid); border-color: var(--sc-gold); color: var(--sc-text-hi); }
@@ -452,33 +473,70 @@ export default function MintRevealFX({
       {many && phase === "revealed" && <div className="fx-count">×{ids.length}</div>}
       {phase === "rolling" && <div className="fx-skip">click to skip</div>}
 
-      <div className={`fx-hud${phase === "revealed" ? " fx-on" : ""}`}>
-        <div className="fx-title">
-          {ids.length === 1 ? `PAL #${ids[0]} SECURED` : `${ids.length} PALS SECURED`}
-        </div>
-        {landed && (
-          <div className="fx-kind">
-            {landed.type} · {landed.rarity} · {landed.tickets} ticket{landed.tickets === 1 ? "" : "s"}
+      {(() => {
+        const single = ids.length === 1 ? (landed?.[0] ?? null) : null;
+        const totalTickets =
+          landed && landed.every((r) => r.row) ? landed.reduce((s, r) => s + (r.row?.tickets ?? 0), 0) : null;
+        return (
+          <div className={`fx-data${phase === "revealed" ? " fx-on" : ""}`} onClick={(e) => e.stopPropagation()}>
+            <div className="fx-d-eyebrow">Mint confirmed</div>
+            <div className="fx-d-title">{ids.length === 1 ? `PAL #${ids[0]}` : `${ids.length} PALS SECURED`}</div>
+            <div className="fx-rows">
+              {single ? (
+                <>
+                  <div className="fx-row">
+                    <span className="fx-row-k">Type</span>
+                    <span className="fx-row-v">{single.row?.type ?? "Unsealing…"}</span>
+                  </div>
+                  <div className="fx-row">
+                    <span className="fx-row-k">Rarity</span>
+                    <span className="fx-row-v">{single.row?.rarity ?? "Unsealing…"}</span>
+                  </div>
+                  <div className="fx-row">
+                    <span className="fx-row-k">Tickets per hourly draw</span>
+                    <span className="fx-row-v fx-lime">{single.row ? `×${single.row.tickets}` : "—"}</span>
+                  </div>
+                  <div className="fx-row">
+                    <span className="fx-row-k">Serial</span>
+                    <span className="fx-row-v">Nº {single.id} / 2222</span>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="fx-row">
+                    <span className="fx-row-k">Pals minted</span>
+                    <span className="fx-row-v">{ids.length}</span>
+                  </div>
+                  <div className="fx-row">
+                    <span className="fx-row-k">Tickets per hourly draw</span>
+                    <span className="fx-row-v fx-lime">{totalTickets !== null ? `×${totalTickets}` : "unsealing…"}</span>
+                  </div>
+                  <div className="fx-row">
+                    <span className="fx-row-k">Serials</span>
+                    <span className="fx-row-v">
+                      {shown.map((i) => `#${i}`).join(" ")}
+                      {ids.length > shown.length ? ` +${ids.length - shown.length}` : ""}
+                    </span>
+                  </div>
+                </>
+              )}
+            </div>
+            <div className="fx-sub">
+              {artMissed
+                ? "Your art is unsealing — it will be waiting in your inventory in a moment. Every Pal already counts in every hourly draw."
+                : "Yours forever — counting in every hourly draw from the next snapshot on."}
+            </div>
+            <div className="fx-ctas">
+              <Link href="/inventory" className="sc-btn sc-btn-primary" style={{ padding: "10px 18px", fontSize: 13 }}>
+                View in Inventory
+              </Link>
+              <button className="sc-btn" style={{ padding: "10px 18px", fontSize: 13 }} onClick={onClose}>
+                Keep minting
+              </button>
+            </div>
           </div>
-        )}
-        <div className="fx-ids">
-          {shown.map((i) => `#${i}`).join("  ")}
-          {ids.length > shown.length ? `  +${ids.length - shown.length} more` : ""}
-        </div>
-        <div className="fx-sub">
-          {artMissed
-            ? "Your art is unsealing — it will be waiting in your inventory in a moment. Every Pal is already a ticket in every hourly draw."
-            : "Yours forever — and a standing ticket in every hourly draw, starting at the next snapshot."}
-        </div>
-        <div className="fx-ctas" onClick={(e) => e.stopPropagation()}>
-          <Link href="/inventory" className="sc-btn sc-btn-primary" style={{ padding: "10px 18px", fontSize: 13 }}>
-            View in Inventory
-          </Link>
-          <button className="sc-btn" style={{ padding: "10px 18px", fontSize: 13 }} onClick={onClose}>
-            Keep minting
-          </button>
-        </div>
-      </div>
+        );
+      })()}
     </div>
   );
 }
