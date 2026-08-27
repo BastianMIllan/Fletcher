@@ -994,10 +994,10 @@ export function giveawayEngine(cfg: GiveawayConfig): {
         ? `SLAB DRAW WINNER 🏆\n\n` +
           `The owner of Pal #${rec.palId} won this draw — congratulations ${who}!\n\n` +
           `Prize: ${rec.card?.name ?? "a graded card"}${worth}, ripped free (${holding} in the drum).` +
-          `${tx}\n\nHold a FLETCHPAL, you're in every draw. Next drop in ${everyH}h.`
+          `${tx}\n\nNext drop in ${everyH}h. To enter the hourly SLAB DRAW, mint your Pal now:\nfletcher.cards/mint`
         : `Flywheel giveaway — ${passMode ? "FLETCHPALS" : "$FLETCHER"} holders.\n\n` +
           `${who} (${holding}) just won a free rip: ${rec.card?.name ?? "a graded card"}${worth}.` +
-          `${tx}\n\nHold ${passMode ? "a Pal" : "$FLETCHER"}, get picked. Next drop in ${everyH}h.`;
+          `${tx}\n\n${passMode ? `Next drop in ${everyH}h. To enter the SLAB DRAW, mint your Pal now:\nfletcher.cards/mint` : `Hold $FLETCHER, get picked. Next drop in ${everyH}h.`}`;
       const imgUrl = cardImageUrl(cfg.siteUrl, rec.card ?? {}, parseCardMeta(rec.card?.name ?? ""), { mirrorTokenId: rec.mirrorTokenId });
       const mediaId = await uploadMedia(cfg.x, imgUrl, log);
       return await postTweet(cfg.x, text, mediaId ? [mediaId] : undefined);
