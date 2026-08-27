@@ -36,10 +36,10 @@ async function font(family: string, weight: number): Promise<ArrayBuffer> {
 // does an uncontrolled fetch that can 500 the ENTIRE composite when a CC/Solana image URL is slow or
 // down. On any failure we return "" and the render falls back to the placeholder slab — the tweet
 // still gets a valid branded composite instead of degrading to a text-only post (the bug this fixes).
-async function inlineImage(url: string): Promise<string> {
+async function inlineImage(url: string, timeoutMs = 5000): Promise<string> {
   if (!url) return "";
   try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(5000), headers: { "User-Agent": "Mozilla/5.0" } });
+    const r = await fetch(url, { signal: AbortSignal.timeout(timeoutMs), headers: { "User-Agent": "Mozilla/5.0" } });
     if (!r.ok) return "";
     const ct = r.headers.get("content-type") || "image/png";
     if (!ct.startsWith("image/")) return "";
@@ -62,6 +62,12 @@ export async function GET(req: Request): Promise<Response> {
   const token = p.get("token") || ""; // the Robinhood MirrorCard token id — what the user holds
   const img = p.get("img") || "";
   const soldUsd = p.get("sold"); // set => turbo auto-sold; show the cash-out instead of ownership
+  // SLAB DRAW extras: the winner's FLETCHPAL, pinned over the slab corner (id + art required,
+  // type/multiplier optional). Absent for ordinary (non-giveaway) result tweets.
+  const palId = p.get("pal") || "";
+  const palImg = p.get("palimg") || "";
+  const palType = p.get("paltype") || "";
+  const palMult = p.get("palmult") || "";
 
   const row = (label: string, value: string, opts: { mono?: boolean; accent?: boolean } = {}) => (
     <div key={label} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "14px 0", borderBottom: `1px solid ${HAIRLINE}` }}>
@@ -83,12 +89,15 @@ export async function GET(req: Request): Promise<Response> {
     if (token) fields.push(["Robinhood token", `#${token}`, { mono: true }]);
   }
 
-  const [reg, semi, bold, display, imgData] = await Promise.all([
+  const [reg, semi, bold, display, imgData, palImgData] = await Promise.all([
     font("Inter", 400),
     font("Inter", 600),
     font("Inter", 700),
     font("Archivo Black", 400),
     inlineImage(img),
+    // a cold IPFS gateway measures ~4-5s — give the Pal art real headroom so the inset never
+    // silently drops off a tweet (the composite as a whole still renders without it)
+    palId && palImg ? inlineImage(palImg, 9000) : Promise.resolve(""),
   ]);
 
   return new ImageResponse(
@@ -129,6 +138,40 @@ export async function GET(req: Request): Promise<Response> {
             <div style={{ width: 380, height: 540, borderRadius: 16, background: "#0d1206", display: "flex" }} />
           )}
         </div>
+
+        {/* WINNER'S PAL — pinned over the slab's lower-right corner on slab-draw tweets. The
+            same lime frame as the mint ticket's art window; label carries id, type and the
+            rarity multiplier so the image alone tells the whole story. */}
+        {palImgData ? (
+          <div
+            style={{
+              position: "absolute",
+              left: 322,
+              top: 402,
+              width: 204,
+              display: "flex",
+              flexDirection: "column",
+              borderRadius: 18,
+              border: `4px solid ${ACCENT}`,
+              overflow: "hidden",
+              background: "#0a0d17",
+              boxShadow: "0 20px 44px rgba(0,0,0,0.75), 0 0 34px rgba(154,255,0,0.30)",
+            }}
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src={palImgData} width={196} height={158} style={{ objectFit: "cover", objectPosition: "top" }} />
+            <div style={{ display: "flex", flexDirection: "column", alignItems: "center", padding: "7px 8px 9px" }}>
+              <span style={{ color: ACCENT, fontSize: 17, fontWeight: 700, letterSpacing: 0.5 }}>
+                WINNER&apos;S PAL #{palId}
+              </span>
+              {(palType || palMult) && (
+                <span style={{ color: DIM, fontSize: 14, fontWeight: 600, letterSpacing: 1.5, textTransform: "uppercase", marginTop: 2 }}>
+                  {[palType, palMult ? `×${palMult}` : ""].filter(Boolean).join(" · ")}
+                </span>
+              )}
+            </div>
+          </div>
+        ) : null}
 
         {/* RIGHT — the data panel */}
         <div style={{ flex: 1, display: "flex", flexDirection: "column", justifyContent: "center", paddingLeft: 24 }}>
