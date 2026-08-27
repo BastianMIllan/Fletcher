@@ -15,7 +15,7 @@ CONSTANTS
 - Contract discovery: GET /config returns { intake, mirror, mover, treasury, usdg, chainId, vaultRecipient }. Resolve addresses at runtime; never hardcode anything except USDG.
 
 FIRST ACTIONS (do these before writing integration code)
-1. GET /machines — the live gacha catalog: slug, name, category, priceUsd, evUsd, odds, stock, buybackPct, noTurbo, noBuyback.
+1. GET /machines — the live gacha catalog: slug, name, category, priceUsd (sticker = basePriceUsd + feeUsd), basePriceUsd (CC's raw pack price — deposit math uses THIS), feeUsd (FLETCHER pack margin), evUsd, odds, stock, buybackPct, noTurbo, noBuyback.
 2. GET /config — contract addresses and vaultRecipient.
 3. GET /agents.md — the full, always-current API reference as raw markdown. Read it; it supersedes anything stale here.
 
@@ -30,7 +30,8 @@ THE MONEY RAIL (every paid flow follows these five steps)
 5. Poll to terminal every 2-5 s. Rip terminal states: completed (card minted; mirror.tokenId + txHash), auto_sold (turbo Common paid out as USDG), refunded. A poll timeout is NOT failure — the saga completes server-side; re-hydrate from GET /rips/<wallet>.
 
 DEPOSIT MATH (6-decimal base units)
-- Rip / CC-marketplace buy / offer / gift: ccBase = round(priceUsd * 1e6); buffer = 250000 + ccBase/1000; deposit = ccBase + buffer (+ referral fee if attached). The buffer covers the bridge hop to Solana where the physical card settles.
+- Rip / gift (gacha packs): ccBase = round(basePriceUsd * 1e6); buffer = 250000 + ccBase/1000; gachaCostUsdc = ccBase + buffer; pricePaidUsdc = gachaCostUsdc + round(feeUsd * 1e6) — the FLETCHER pack margin (+ referral fee if attached). CC-marketplace buys/offers carry no margin: deposit = ask + buffer. The buffer covers the bridge hop to Solana where the physical card settles.
+- $FLETCHER lane (fee-waived rips): when GET /fletcher-lane says enabled, a rip funded by SELLING $FLETCHER skips feeUsd. Flow: (1) swap $FLETCHER for EXACTLY gachaCostUsdc of USDG in the buyer's wallet (UniversalRouter, V2 route FLETCHER -> VIRTUAL -> USDG — the same router as stock payments); (2) POST /rip with pricePaidUsdc = gachaCostUsdc = the margin-free deposit and payFletcher: { swapTxHash }; (3) deposit that USDG into the NORMAL Intake as usual. The worker verifies the swap on-chain (net $FLETCHER sold, net USDG received >= the deposit, sent by user.base, < 15 min old, single-use) before waiving the fee — an invalid proof is a 400. No referral/gift/listing on this lane. Refunds are normal USDG refunds.
 - Member-marketplace buy / redemption: deposit the EXACT quoted amount. No buffer. Adding one overcharges the user.
 - Referral (optional partner revenue): register a handle via POST /referral {handle, wallet}; then on each rip add referrer + referralFeeUsdc = ccBase/100 (1%) to the body and add that 1% to the deposit. It pays the referrer wallet automatically after the rip.
 

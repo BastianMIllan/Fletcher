@@ -11,7 +11,7 @@ import React, {
 import type { Card, Machine, PackResult, Rarity, UserState, WinnerEntry } from "@/lib/types";
 import { RARITIES } from "@/lib/types";
 import { getMachine, openPack, seededWinners, usd } from "@/lib/engine";
-import type { StockToken } from "@/lib/stocks";
+import type { RipPayWith } from "@/lib/useRipLive";
 import { parseGradedName, gradedFields } from "@/lib/cards";
 import { revealStages, revealAtMs } from "@/lib/reveal-stages";
 import { useWalletUsdc } from "@/lib/useWalletUsdc";
@@ -70,7 +70,7 @@ interface Ctx {
   userRips: RipStatus[];
   /** Durable instant-sell history — also feeds the activity panel. */
   userSells: SellEvent[];
-  rip: (m: Machine, turbo?: boolean, payWith?: StockToken) => Promise<void>;
+  rip: (m: Machine, turbo?: boolean, payWith?: RipPayWith) => Promise<void>;
   /** REAL instant sell (escrow -> CC buyback -> USDC payout on Robinhood Chain). Resolves to the paid USD. */
   sellLive: (card: Card) => Promise<number>;
 
@@ -309,7 +309,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   }, []);
 
   const rip = useCallback(
-    async (m: Machine, turbo = false, payWith?: StockToken) => {
+    async (m: Machine, turbo = false, payWith?: RipPayWith) => {
       if (!LAUNCHED) return; // gated until the contracts are live
       if (phase !== "idle" || ripping.current) return;
       // Stock payers do not need a USDG balance — the swap mints the exact deposit.
@@ -384,7 +384,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
               mirrorTokenId: final.mirror?.tokenId,
             };
             const res: PackResult = { ...base, card, rarity };
-            const paid = final.paidUsd ?? m.priceUsd; // what actually left the wallet
+            // Swap-funded lanes (a stock or $FLETCHER) replenish USDG in the same flow they
+            // spend it, so the displayed USDG balance is net unchanged — don't debit it (the
+            // stock/token side moved, which this USD ledger doesn't track). A turbo cash-out
+            // still credits real USDG regardless of how the rip was paid.
+            const paid = payWith ? 0 : (final.paidUsd ?? m.priceUsd);
             setUser((u) => ({
               ...u,
               // auto-sold: deduct what was paid, credit the buyback back. kept: just deduct.
@@ -399,19 +403,21 @@ export function Providers({ children }: { children: React.ReactNode }) {
             startRevealRef.current(); // boot -> cinematic -> reveal the REAL card
           } else if (final.status === "manual") {
             // Funds are SAFE — the saga escalated to a human (alert fired on the worker).
-            if (final.paidUsd) setUser((u) => ({ ...u, balanceUsdc: +(u.balanceUsdc - final.paidUsd!).toFixed(2) }));
+            if (final.paidUsd && !payWith) setUser((u) => ({ ...u, balanceUsdc: +(u.balanceUsdc - final.paidUsd!).toFixed(2) }));
             setRipError(
               "Your payment went through, but the rip needs a manual check on our side. Nothing is lost — your card or a refund will be processed shortly."
             );
             setPhase("error");
           } else if (final.state === "refunded") {
             // Machine dead at the source — the worker already refunded the deposit on-chain.
+            // ($FLETCHER-funded rips deposit USDG after the edge swap, so this copy holds for
+            // them too: the USDG comes back.)
             setRipError(
               "That machine is sold out or offline at the source right now — your payment was automatically refunded to your wallet. Try another pack."
             );
             setPhase("error");
           } else {
-            if (final.paidUsd) setUser((u) => ({ ...u, balanceUsdc: +(u.balanceUsdc - final.paidUsd!).toFixed(2) }));
+            if (final.paidUsd && !payWith) setUser((u) => ({ ...u, balanceUsdc: +(u.balanceUsdc - final.paidUsd!).toFixed(2) }));
             setRipError(
               final.error ??
                 "The rip is still processing. Your funds are safe — check your inventory in a few minutes."

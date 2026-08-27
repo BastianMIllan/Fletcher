@@ -19,7 +19,7 @@ import dynamic from "next/dynamic";
 import { useSignMessage } from "wagmi";
 import { useScalpers } from "@/components/providers";
 import { useRipLive, type RipLivePhase } from "@/lib/useRipLive";
-import { packArt, usd } from "@/lib/engine";
+import { packArt, packFeeUsd, usd } from "@/lib/engine";
 import { revealStages, flipAtSec, revealAtMs, FLIP_DUR } from "@/lib/reveal-stages";
 import type { Card, Rarity } from "@/lib/types";
 import RevealStages from "@/components/RevealStages";
@@ -686,8 +686,9 @@ export default function BattleArenaPage() {
                       {isWinner && <span className="bt-winchip">WINNER</span>}
                     </div>
                     <div className="bt-srow-sub dim">
+                      {/* battle.priceUsd is CC raw — show the sticker the seat costs */}
                       {!s
-                        ? usd(battle.priceUsd)
+                        ? usd(battle.priceUsd + packFeeUsd(battle.machineSlug))
                         : revealed
                           ? s.card!.name
                           : battle.status === "open"

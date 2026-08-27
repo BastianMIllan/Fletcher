@@ -9,6 +9,7 @@
 
 const RING: Record<string, string> = {
   USDG: "rgba(154,255,0,0.55)",
+  FLETCHER: "rgba(154,255,0,0.55)", // house token — same lime as USDG
   AAPL: "rgba(214,217,220,0.6)",
   TSLA: "rgba(232,33,39,0.6)",
   NVDA: "rgba(118,185,0,0.6)",
@@ -21,7 +22,7 @@ const RING: Record<string, string> = {
 export default function StockCoin({ symbol, size = 26 }: { symbol: string; size?: number }) {
   const sym = symbol.toUpperCase();
   const ring = RING[sym] ?? "rgba(255,255,255,0.25)";
-  const src = sym === "USDG" ? "/usdg-logo.png" : `/stock/${sym.toLowerCase()}.svg`;
+  const src = sym === "USDG" ? "/usdg-logo.png" : sym === "FLETCHER" ? "/fletcher-logo.png" : `/stock/${sym.toLowerCase()}.svg`;
 
   return (
     <span
@@ -34,7 +35,7 @@ export default function StockCoin({ symbol, size = 26 }: { symbol: string; size?
         justifyContent: "center",
         borderRadius: "50%",
         overflow: "hidden",
-        background: sym === "USDG" ? "radial-gradient(circle at 50% 35%, #16250a, #05070a)" : "#fff",
+        background: sym === "USDG" || sym === "FLETCHER" ? "radial-gradient(circle at 50% 35%, #16250a, #05070a)" : "#fff",
         boxShadow: `0 0 0 1.4px ${ring}, 0 2px 6px rgba(0,0,0,0.45)`,
       }}
     >

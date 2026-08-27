@@ -123,8 +123,9 @@ export async function quoteUsdgToStock(
 
 /** The two one-time approvals Permit2 routing needs for `token`:
  *  ERC20.approve(token -> Permit2, max) and Permit2.approve(token -> router, max).
- *  Skips whatever is already in place; returns the tx hashes it sent. */
-async function ensurePermit2(
+ *  Skips whatever is already in place; returns the tx hashes it sent.
+ *  (Exported for the $FLETCHER pay lane, which swaps through the same router.) */
+export async function ensurePermit2(
   wallet: WalletClient, client: PublicClient, token: `0x${string}`, owner: `0x${string}`,
 ): Promise<`0x${string}`[]> {
   const sent: `0x${string}`[] = [];
