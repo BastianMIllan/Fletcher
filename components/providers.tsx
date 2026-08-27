@@ -384,7 +384,11 @@ export function Providers({ children }: { children: React.ReactNode }) {
               mirrorTokenId: final.mirror?.tokenId,
             };
             const res: PackResult = { ...base, card, rarity };
-            const paid = final.paidUsd ?? m.priceUsd; // what actually left the wallet
+            // Swap-funded lanes (a stock or $FLETCHER) replenish USDG in the same flow they
+            // spend it, so the displayed USDG balance is net unchanged — don't debit it (the
+            // stock/token side moved, which this USD ledger doesn't track). A turbo cash-out
+            // still credits real USDG regardless of how the rip was paid.
+            const paid = payWith ? 0 : (final.paidUsd ?? m.priceUsd);
             setUser((u) => ({
               ...u,
               // auto-sold: deduct what was paid, credit the buyback back. kept: just deduct.
@@ -399,7 +403,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
             startRevealRef.current(); // boot -> cinematic -> reveal the REAL card
           } else if (final.status === "manual") {
             // Funds are SAFE — the saga escalated to a human (alert fired on the worker).
-            if (final.paidUsd) setUser((u) => ({ ...u, balanceUsdc: +(u.balanceUsdc - final.paidUsd!).toFixed(2) }));
+            if (final.paidUsd && !payWith) setUser((u) => ({ ...u, balanceUsdc: +(u.balanceUsdc - final.paidUsd!).toFixed(2) }));
             setRipError(
               "Your payment went through, but the rip needs a manual check on our side. Nothing is lost — your card or a refund will be processed shortly."
             );
@@ -413,7 +417,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
             );
             setPhase("error");
           } else {
-            if (final.paidUsd) setUser((u) => ({ ...u, balanceUsdc: +(u.balanceUsdc - final.paidUsd!).toFixed(2) }));
+            if (final.paidUsd && !payWith) setUser((u) => ({ ...u, balanceUsdc: +(u.balanceUsdc - final.paidUsd!).toFixed(2) }));
             setRipError(
               final.error ??
                 "The rip is still processing. Your funds are safe — check your inventory in a few minutes."

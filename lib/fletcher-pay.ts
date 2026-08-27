@@ -15,8 +15,14 @@
 
 import type { PublicClient, WalletClient } from "viem";
 import { encodeAbiParameters } from "viem";
-import { UNIVERSAL_ROUTER, USDG, DEFAULT_MAX_SLIPPAGE_BPS } from "./stocks";
+import { UNIVERSAL_ROUTER, USDG } from "./stocks";
 import { quoteClient, ensurePermit2 } from "./stock-swap";
+
+// Two V2 hops (FLETCHER->VIRTUAL->USDG) on a thin Virtuals-launch pool: 0.60% in pool fees
+// plus price impact and inter-block drift. 300bps caps the input generously; the swap reverts
+// (nothing moves) rather than fill worse. The stock lane's 150bps is a single V3 hop and does
+// not apply here.
+export const FLETCHER_SLIPPAGE_BPS = 300;
 
 export const FLETCHER_TOKEN = "0x5f18b02b8320ef1c5b7d7a5a8bad482a767f4716" as const;
 export const VIRTUAL_TOKEN = "0xc6911796042b15d7fa4f6cde69e245ddcd3d9c31" as const;
@@ -83,7 +89,7 @@ export async function swapFletcherToExactUsdg(
   client: PublicClient,
   usdgBase: bigint,
   owner: `0x${string}`,
-  slippageBps: number = DEFAULT_MAX_SLIPPAGE_BPS,
+  slippageBps: number = FLETCHER_SLIPPAGE_BPS,
 ): Promise<{ txHash: `0x${string}`; spentMax: bigint }> {
   const q = await quoteFletcherForExactUsdg(usdgBase, client);
   const maxIn = (q.fletcherBase * BigInt(10_000 + slippageBps)) / 10_000n;
