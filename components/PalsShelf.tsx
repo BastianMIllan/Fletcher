@@ -58,7 +58,9 @@ export default function PalsShelf() {
     void Promise.all([fetchMintedArt(ids), fetchRevealedArt(ids)]).then(([minted, revealed]) => {
       if (stale) return;
       const m = new Map<number, ArtRow>();
-      for (const [id, url] of revealed) m.set(id, { image: url });
+      // revealed carries the on-chain traits too; the worker's row wins only because it is
+      // authoritative for ids the chain has minted but a gateway has not caught up on yet.
+      for (const [id, row] of revealed) m.set(id, row);
       for (const [id, row] of minted) m.set(id, { image: row.image, rarity: row.rarity, tickets: row.tickets, type: row.type });
       if (m.size > 0) setArt(m);
     });

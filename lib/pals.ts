@@ -207,18 +207,41 @@ export async function revealedBase(): Promise<string | null> {
   return base;
 }
 
-/** id -> art URL for revealed tokens; EMPTY while the collection is still sealed. */
-export async function fetchRevealedArt(ids: number[]): Promise<Map<number, string>> {
-  const out = new Map<number, string>();
+/** One token's public metadata, reduced to what a tile renders. */
+export type RevealedArt = { image: string; rarity?: string; tickets?: number; type?: string };
+
+/** id -> art + traits for revealed tokens; EMPTY while the collection is still sealed.
+ *
+ *  Reads the SAME attributes the worker's gate returns, because the metadata JSON is already
+ *  being downloaded here — pulling only `image` out of it and dropping Rarity / Type / Giveaway
+ *  Tickets is what left tiles captioned "1-3 giveaway tickets - art unsealing" underneath art
+ *  that had already loaded. Traits are optional: a collection whose metadata omits them still
+ *  renders its art, just without the badge. */
+export async function fetchRevealedArt(ids: number[]): Promise<Map<number, RevealedArt>> {
+  const out = new Map<number, RevealedArt>();
   const base = await revealedBase();
   if (!base) return out;
+  const trait = (attrs: { trait_type?: unknown; value?: unknown }[] | undefined, name: string): unknown =>
+    (Array.isArray(attrs) ? attrs.find((a) => a?.trait_type === name) : undefined)?.value;
   // chunked so a 50-Pal whale doesn't fire 50 simultaneous gateway hits
   for (let i = 0; i < ids.length; i += 10) {
     await Promise.all(
       ids.slice(i, i + 10).map(async (id) => {
         try {
-          const meta = (await (await fetch(ipfsHttp(base + id))).json()) as { image?: unknown };
-          if (typeof meta?.image === "string") out.set(id, ipfsHttp(meta.image));
+          const meta = (await (await fetch(ipfsHttp(base + id))).json()) as {
+            image?: unknown;
+            attributes?: { trait_type?: unknown; value?: unknown }[];
+          };
+          if (typeof meta?.image !== "string") return;
+          const rarity = trait(meta.attributes, "Rarity");
+          const type = trait(meta.attributes, "Type");
+          const tickets = Number(trait(meta.attributes, "Giveaway Tickets"));
+          out.set(id, {
+            image: ipfsHttp(meta.image),
+            rarity: typeof rarity === "string" ? rarity : undefined,
+            type: typeof type === "string" ? type : undefined,
+            tickets: Number.isInteger(tickets) && tickets > 0 ? tickets : undefined,
+          });
         } catch {
           /* this tile keeps the seal */
         }
