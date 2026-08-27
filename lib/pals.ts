@@ -11,6 +11,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { createPublicClient, http, parseAbiItem, type PublicClient } from "viem";
 import { robinhoodChain } from "@/lib/chain";
 import { passAddr, PASS_MAX_SUPPLY } from "@/lib/pass";
+import { ripLiveConfig } from "@/lib/rip-live";
 
 const BLOCKSCOUT_API = "https://robinhoodchain.blockscout.com/api/v2";
 
@@ -99,6 +100,34 @@ export async function fetchOwnedPals(owner: `0x${string}`): Promise<number[]> {
     }
   }
   return [...new Set(ids)].sort((a, b) => a - b);
+}
+
+// ---------------------------------------------------------------------------
+// REVEAL-ON-MINT ART. The worker serves each Pal's TRUE art the moment its id exists on-chain
+// (GET /pals/art — gated by live totalSupply so unminted ids stay sealed). This is what the
+// mint cinematic reveals and what inventory tiles show from day one.
+
+export type MintedArt = { image: string; rarity: string; tickets: number; type: string };
+
+/** True art for ALREADY-MINTED ids, straight from the worker's gate. Empty map when the
+ *  service isn't armed / reachable — callers fall back to the sealed asset. */
+export async function fetchMintedArt(ids: number[]): Promise<Map<number, MintedArt>> {
+  const out = new Map<number, MintedArt>();
+  const cfg = ripLiveConfig();
+  if (!cfg || ids.length === 0) return out;
+  try {
+    const res = await fetch(`${cfg.workerUrl}/pals/art?ids=${ids.slice(0, 60).join(",")}`, {
+      headers: { accept: "application/json" },
+    });
+    if (!res.ok) return out;
+    const j = (await res.json()) as { arts?: Record<string, MintedArt> };
+    for (const [k, v] of Object.entries(j.arts ?? {})) {
+      if (v && typeof v.image === "string") out.set(Number(k), { ...v, image: ipfsHttp(v.image) });
+    }
+  } catch {
+    /* worker unreachable — sealed fallback */
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------

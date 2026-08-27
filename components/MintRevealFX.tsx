@@ -1,35 +1,163 @@
 "use client";
 
-// FLETCHPALS mint cinematic — a three.js overlay that plays ONLY after a mint receipt is
-// CONFIRMED on-chain (status "success", token ids parsed from the Transfer logs — never on a
-// hope). The sealed Pal card materializes bound in three gold rings, the rings shatter into a
-// particle burst, the card flips to its sealed face and the minted ids land on screen.
+// FLETCHPALS mint cinematic v4 — the NFT reveal. The page's own ADMIT ONE ticket (dark navy,
+// lime trim) flies in spinning; the ART WINDOW on its top half slot-machines through real Pals
+// fast with a glow pulse, decelerates, and LANDS ON THE MINTED TOKEN'S TRUE ART — fetched from
+// the worker's reveal-on-mint gate (art exists only for ids <= totalSupply, so this can never
+// show anyone an unminted Pal). Flash, ember burst, "PAL #N SECURED — <Type> · <Rarity>".
 //
-// Design constraints:
-//  - Rarity is SECRET until sellout, so the reveal shows the sealed card (the same art the
-//    tokenURI placeholder serves) — never a beast, never a tier.
-//  - The scene floats over the page on a translucent scrim (house rule: cinematics play over
-//    the page, not on a black wall).
-//  - Scene metals are artifact-gold to match the sealed card; DOM text/CTAs stay on the app's
-//    lime accent. Deliberate two-tone.
-//  - three.js is imported dynamically on mount so it never weighs the initial bundle.
-//  - Any click before the reveal SKIPS to the reveal (never straight to closed) — the minted-ids
-//    frame is the receipt, everyone sees it. prefers-reduced-motion jumps there instantly.
-//  - Every GPU resource is disposed on unmount; rAF is cancelled.
+// If the art service is slow the window keeps rolling until it lands (up to ~9s), and if it is
+// unreachable the window settles on the SEAL with "your art is waiting in your inventory" (the
+// shelf keeps retrying). Multi-mints (<=3) fan tickets each with their OWN art + serial; bigger
+// mints show one ticket whose window cycles through everything you just pulled.
+//
+// Kept from earlier versions: confirmed-receipt-only, translucent scrim, click skips ahead,
+// prefers-reduced-motion jumps to the end state, dynamic three import, full disposal.
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
+import { fetchMintedArt, type MintedArt } from "@/lib/pals";
 
-type Phase = "binding" | "revealed";
+type Phase = "rolling" | "revealed";
 
-const GOLD = 0xf3c554;
-const GOLD_DEEP = 0xb8860b;
+const LIME = 0x9aff00;
 
-export default function MintRevealFX({ ids, onClose }: { ids: number[]; onClose: () => void }) {
+const loadImg = (src: string): Promise<HTMLImageElement | null> =>
+  new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous"; // gateway art must stay canvas-safe
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+
+// ---- the ticket face: the /mint hero ticket, hand-drawn. 1024x1424 (aspect 0.72) ----
+function drawTicket(
+  c: CanvasRenderingContext2D,
+  W: number,
+  H: number,
+  id: number,
+  art: HTMLImageElement | null,
+  fallback: HTMLImageElement | null,
+): void {
+  c.clearRect(0, 0, W, H);
+
+  // body
+  const g = c.createLinearGradient(0, 0, W * 0.8, H);
+  g.addColorStop(0, "#141a2c");
+  g.addColorStop(0.52, "#0a0d17");
+  g.addColorStop(1, "#0e1322");
+  c.beginPath();
+  c.roundRect(0, 0, W, H, 44);
+  c.fillStyle = g;
+  c.fill();
+  c.strokeStyle = "rgba(154,255,0,0.45)";
+  c.lineWidth = 5;
+  c.stroke();
+
+  // header: wordmark + PALS chip
+  c.fillStyle = "#ffffff";
+  c.font = "700 54px system-ui, sans-serif";
+  c.textAlign = "left";
+  c.fillText("F L E T C H P A L S", 64, 118);
+  c.strokeStyle = "rgba(154,255,0,0.55)";
+  c.lineWidth = 3;
+  c.beginPath();
+  c.roundRect(W - 220, 66, 156, 68, 34);
+  c.stroke();
+  c.fillStyle = "#9aff00";
+  c.font = "800 36px system-ui, sans-serif";
+  c.textAlign = "center";
+  c.fillText("PALS", W - 142, 113);
+
+  // THE ART WINDOW — the top half, where the reveal happens
+  const ax = 64, ay = 168, as = W - 128;
+  c.fillStyle = "#080a12";
+  c.beginPath();
+  c.roundRect(ax, ay, as, as, 26);
+  c.fill();
+  c.save();
+  c.beginPath();
+  c.roundRect(ax + 6, ay + 6, as - 12, as - 12, 20);
+  c.clip();
+  const img = art ?? fallback;
+  if (img) {
+    if (!art) c.globalAlpha = 0.85; // sealed placeholder sits slightly dimmed
+    c.drawImage(img, ax + 6, ay + 6, as - 12, as - 12);
+    c.globalAlpha = 1;
+  }
+  c.restore();
+  c.strokeStyle = art ? "rgba(154,255,0,0.65)" : "rgba(154,255,0,0.3)";
+  c.lineWidth = 4;
+  c.beginPath();
+  c.roundRect(ax, ay, as, as, 26);
+  c.stroke();
+
+  // ADMIT ONE
+  c.textAlign = "center";
+  c.fillStyle = "#9aff00";
+  c.font = "900 118px system-ui, sans-serif";
+  c.shadowColor = "rgba(154,255,0,0.55)";
+  c.shadowBlur = 40;
+  c.fillText("ADMIT ONE", W / 2, ay + as + 150);
+  c.shadowBlur = 0;
+  c.fillStyle = "rgba(255,255,255,0.72)";
+  c.font = "700 33px system-ui, sans-serif";
+  c.fillText("T O   E V E R Y   H O U R L Y   D R A W", W / 2, ay + as + 212);
+
+  // perforation + notches
+  const py = H - 190;
+  c.setLineDash([14, 18]);
+  c.strokeStyle = "rgba(154,255,0,0.28)";
+  c.lineWidth = 4;
+  c.beginPath();
+  c.moveTo(48, py);
+  c.lineTo(W - 48, py);
+  c.stroke();
+  c.setLineDash([]);
+  c.fillStyle = "#06070d";
+  for (const nx of [0, W]) {
+    c.beginPath();
+    c.arc(nx, py, 26, 0, Math.PI * 2);
+    c.fill();
+  }
+
+  // stub: barcode · serial · payment
+  let bx = 64;
+  let s = (id * 2654435761) % 2 ** 31;
+  c.fillStyle = "rgba(255,255,255,0.85)";
+  while (bx < 240) {
+    s = (s * 1103515245 + 12345) % 2 ** 31;
+    const w = 3 + (s % 9);
+    c.fillRect(bx, H - 150, w, 92);
+    bx += w + 5 + (s % 6);
+  }
+  c.textAlign = "left";
+  c.fillStyle = "#ffffff";
+  c.font = "700 40px ui-monospace, monospace";
+  c.fillText(`Nº ${String(id).padStart(4, "0")}-2222`, 280, H - 88);
+  c.textAlign = "right";
+  c.fillStyle = "#9aff00";
+  c.font = "700 36px ui-monospace, monospace";
+  c.fillText("ETH or $FLETCHER", W - 64, H - 88);
+}
+
+export default function MintRevealFX({
+  ids,
+  onClose,
+  testArt,
+}: {
+  ids: number[];
+  onClose: () => void;
+  /** dev-only (?fxtest): fake art rows so the cinematic can play with no chain, no worker */
+  testArt?: Map<number, MintedArt>;
+}) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const skipRef = useRef<() => void>(() => {});
-  const [phase, setPhase] = useState<Phase>("binding");
+  const [phase, setPhase] = useState<Phase>("rolling");
   const [flash, setFlash] = useState(false);
+  const [landed, setLanded] = useState<MintedArt | null>(null);
+  const [artMissed, setArtMissed] = useState(false);
 
   useEffect(() => {
     const mount = mountRef.current;
@@ -40,6 +168,7 @@ export default function MintRevealFX({ ids, onClose }: { ids: number[]; onClose:
 
     void (async () => {
       const THREE = await import("three");
+      const sealImg = await loadImg("/mint/pal-sealed.jpg");
       if (disposed || !mountRef.current) return;
 
       const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -52,237 +181,208 @@ export default function MintRevealFX({ ids, onClose }: { ids: number[]; onClose:
       renderer.domElement.style.position = "absolute";
       renderer.domElement.style.inset = "0";
       mount.appendChild(renderer.domElement);
+      const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
       const scene = new THREE.Scene();
-      const camera = new THREE.PerspectiveCamera(45, W() / H(), 0.1, 50);
-      camera.position.set(0, 0, 7.2);
+      const camera = new THREE.PerspectiveCamera(45, W() / H(), 0.1, 60);
+      camera.position.set(0, 0, 7.6);
 
-      scene.add(new THREE.AmbientLight(0xffffff, 0.55));
-      const key = new THREE.PointLight(GOLD, 60, 30);
-      key.position.set(3, 2.5, 4);
+      scene.add(new THREE.AmbientLight(0xffffff, 0.62));
+      const key = new THREE.PointLight(0xffffff, 55, 40);
+      key.position.set(2.5, 3, 5);
       scene.add(key);
-      const rim = new THREE.PointLight(0x6a7cff, 25, 30);
-      rim.position.set(-4, -2, 3);
+      const rim = new THREE.PointLight(LIME, 30, 40);
+      rim.position.set(-4, -2.5, 3.5);
       scene.add(rim);
+      const glint = new THREE.PointLight(0xeaffc0, 0, 8);
+      glint.position.set(0, 0.6, 2.4);
+      scene.add(glint);
 
-      // ---- the sealed card: SQUARE (the art is 1:1) and both faces wear the SEAL — the
-      // cracked-stone Fletcher F. The montage spins REAL art from the public pool across the
-      // front during the reveal, then locks back onto the seal (the id->art assignment doesn't
-      // exist until sellout — that's the committed-provenance promise).
-      const loader = new THREE.TextureLoader();
-      const srgb = (t: InstanceType<typeof THREE.Texture>) => {
-        t.colorSpace = THREE.SRGBColorSpace;
-        return t;
-      };
-      const seal = srgb(loader.load("/mint/pal-sealed.jpg"));
-      const previews = Array.from({ length: 10 }, (_, i) =>
-        srgb(loader.load(`/mint/preview/p${String(i + 1).padStart(2, "0")}.jpg`)),
+      // ---- roll pool (the fast montage) + the REAL art for these ids ----
+      const rollPool: HTMLImageElement[] = [];
+      void Promise.all(
+        Array.from({ length: 10 }, (_, i) =>
+          loadImg(`/mint/preview/p${String(i + 1).padStart(2, "0")}.jpg`).then((img) => {
+            if (img) rollPool.push(img);
+          }),
+        ),
       );
 
-      const sideMat = new THREE.MeshStandardMaterial({ color: GOLD_DEEP, metalness: 0.8, roughness: 0.35 });
-      // the FRONT face swaps maps during the montage; the back stays sealed
-      const frontMat = new THREE.MeshStandardMaterial({ map: seal, metalness: 0.25, roughness: 0.5 });
-      const backMat = new THREE.MeshStandardMaterial({ map: seal, metalness: 0.25, roughness: 0.5 });
-      const cardGeo = new THREE.BoxGeometry(2.55, 2.55, 0.07);
-      const cardMats = [sideMat, sideMat, sideMat, sideMat, frontMat, backMat];
+      // Real art arrives async: fetch rows (worker gate; supply cache can lag a fresh mint by
+      // ~10s, so poll), then load each image. testArt short-circuits everything in dev.
+      const realArt = new Map<number, { row: MintedArt; img: HTMLImageElement | null }>();
+      let artDone = false;
+      void (async () => {
+        let rows = testArt ?? new Map<number, MintedArt>();
+        for (let attempt = 0; attempt < 6 && !testArt; attempt++) {
+          rows = await fetchMintedArt(ids);
+          if (ids.every((i) => rows.has(i))) break;
+          await new Promise((r) => setTimeout(r, 1800));
+          if (disposed) return;
+        }
+        await Promise.all(
+          [...rows].map(async ([id, row]) => {
+            realArt.set(id, { row, img: await loadImg(row.image) });
+          }),
+        );
+        artDone = true;
+      })();
 
-      // 1 card solo, 2–3 fanned, more = one card + a DOM x-count badge
-      const cardCount = Math.min(ids.length, 3);
-      const cards: InstanceType<typeof THREE.Mesh>[] = [];
-      const cardRoot = new THREE.Group();
-      for (let i = 0; i < cardCount; i++) {
-        const m = new THREE.Mesh(cardGeo, cardMats);
-        const off = cardCount === 1 ? 0 : i - (cardCount - 1) / 2;
-        m.position.set(off * 1.35, 0, -Math.abs(off) * 0.4);
-        m.userData.baseRotZ = off * -0.12;
-        m.rotation.y = Math.PI; // back to camera until the reveal flip
-        cardRoot.add(m);
-        cards.push(m);
+      // ---- the tickets ----
+      const count = Math.min(ids.length, 3);
+      const ticketGeo = new THREE.BoxGeometry(2.35, 3.27, 0.05);
+      const edgeMat = new THREE.MeshStandardMaterial({ color: 0x1c2a10, metalness: 0.6, roughness: 0.4 });
+      const ticketRoot = new THREE.Group();
+      scene.add(ticketRoot);
+      type Bits = { canvas: HTMLCanvasElement; ctx: CanvasRenderingContext2D; tex: InstanceType<typeof THREE.CanvasTexture>; id: number };
+      const bits: Bits[] = [];
+      const mats: InstanceType<typeof THREE.Material>[] = [];
+      for (let i = 0; i < count; i++) {
+        const canvas = document.createElement("canvas");
+        canvas.width = 1024;
+        canvas.height = 1424;
+        const ctx = canvas.getContext("2d")!;
+        drawTicket(ctx, canvas.width, canvas.height, ids[i], null, sealImg);
+        const tex = new THREE.CanvasTexture(canvas);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = maxAniso;
+        const face = new THREE.MeshStandardMaterial({ map: tex, metalness: 0.15, roughness: 0.6 });
+        const mesh = new THREE.Mesh(ticketGeo, [edgeMat, edgeMat, edgeMat, edgeMat, face, face]);
+        const off = count === 1 ? 0 : i - (count - 1) / 2;
+        mesh.position.set(off * 1.5, Math.abs(off) * -0.25, -Math.abs(off) * 0.55);
+        mesh.userData.tiltZ = off * -0.12;
+        ticketRoot.add(mesh);
+        bits.push({ canvas, ctx, tex, id: ids[i] });
+        mats.push(face);
       }
-      cardRoot.scale.setScalar(0.001);
-      scene.add(cardRoot);
 
-      // ---- binding rings ----
-      const ringGeo = new THREE.TorusGeometry(2.35, 0.035, 12, 96);
-      const ringMat = new THREE.MeshStandardMaterial({
-        color: GOLD,
-        emissive: GOLD,
-        emissiveIntensity: 0.9,
-        metalness: 0.9,
-        roughness: 0.2,
-        transparent: true,
-      });
-      const rings = [0, 1, 2].map((i) => {
-        const r = new THREE.Mesh(ringGeo, ringMat.clone());
-        r.rotation.set((i * Math.PI) / 3.2, (i * Math.PI) / 2.4, 0);
-        scene.add(r);
-        return r;
-      });
-
-      // ---- particles: rising embers (always) + the shatter burst (fired once) ----
+      // ---- embers: constant lime-gold drift + a burst saved for the landing ----
       const emberN = 320;
       const emberPos = new Float32Array(emberN * 3);
       for (let i = 0; i < emberN; i++) {
-        emberPos[i * 3] = (Math.random() - 0.5) * 12;
-        emberPos[i * 3 + 1] = -4 + Math.random() * 9;
+        emberPos[i * 3] = (Math.random() - 0.5) * 13;
+        emberPos[i * 3 + 1] = -4.5 + Math.random() * 9;
         emberPos[i * 3 + 2] = -2 + Math.random() * 3;
       }
       const emberGeo = new THREE.BufferGeometry();
       emberGeo.setAttribute("position", new THREE.BufferAttribute(emberPos, 3));
-      const emberMat = new THREE.PointsMaterial({
-        color: GOLD,
-        size: 0.035,
-        transparent: true,
-        opacity: 0.75,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const embers = new THREE.Points(emberGeo, emberMat);
-      scene.add(embers);
+      const emberMat = new THREE.PointsMaterial({ color: LIME, size: 0.032, transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false });
+      scene.add(new THREE.Points(emberGeo, emberMat));
 
-      const burstN = 650;
-      const burstPos = new Float32Array(burstN * 3);
+      const burstN = 700;
       const burstVel = new Float32Array(burstN * 3);
       for (let i = 0; i < burstN; i++) {
         const th = Math.random() * Math.PI * 2;
         const ph = Math.acos(2 * Math.random() - 1);
-        const sp = 2.4 + Math.random() * 4.5;
+        const sp = 2.2 + Math.random() * 5;
         burstVel[i * 3] = Math.sin(ph) * Math.cos(th) * sp;
         burstVel[i * 3 + 1] = Math.sin(ph) * Math.sin(th) * sp;
         burstVel[i * 3 + 2] = Math.cos(ph) * sp * 0.6;
       }
       const burstGeo = new THREE.BufferGeometry();
-      burstGeo.setAttribute("position", new THREE.BufferAttribute(burstPos, 3));
-      const burstMat = new THREE.PointsMaterial({
-        color: 0xffe9a8,
-        size: 0.05,
-        transparent: true,
-        opacity: 0,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      });
-      const burst = new THREE.Points(burstGeo, burstMat);
-      scene.add(burst);
+      burstGeo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(burstN * 3), 3));
+      const burstMat = new THREE.PointsMaterial({ color: 0xd8ffa0, size: 0.05, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false });
+      scene.add(new THREE.Points(burstGeo, burstMat));
 
       // ---- timeline ----
-      // 0–1.0 materialize · 1.0–2.4 bound · 2.4–2.9 shatter · 2.4–3.4 flip ·
-      // 3.4–5.2 art montage (slot machine over real pool art) · 5.2 lock on the seal · settled
-      const SHATTER = 2.4;
-      const FLIP_DONE = 3.4;
-      const MONTAGE_END = 5.2;
-      const REVEAL_DONE = MONTAGE_END;
-      // swap moments ease from frantic to deliberate across the montage window
-      const SWAPS = 14;
-      const swapTimes = Array.from({ length: SWAPS }, (_, i) => {
-        const x = (i + 1) / SWAPS;
-        return SHATTER + 1.0 + (MONTAGE_END - SHATTER - 1.0) * (1 - Math.pow(1 - x, 2.2));
-      });
+      // 0-1.1 fly-in spin · window rolls from 0.5, decelerating · >=3.4 land on REAL art the
+      // moment it's loaded (rolling extends while the fetch lags, capped at ~9s -> seal fallback)
+      const LAND_MIN = 3.4;
+      const ART_DEADLINE = 9.0;
       const clock = new THREE.Clock();
-      let skewed = 0; // added to the clock so "skip" fast-forwards deterministically
+      let skewed = 0;
       let burstAt = -1;
-      let flashed = false;
-      let revealedFlag = false;
+      let rollStep = -1;
+      let done = false;
 
-      const easeOut = (x: number) => 1 - Math.pow(1 - x, 3);
+      const easeOutCubic = (x: number) => 1 - Math.pow(1 - x, 3);
+      const easeOutBack = (x: number) => 1 + 2.3 * Math.pow(x - 1, 3) + 1.3 * Math.pow(x - 1, 2);
 
       skipRef.current = () => {
         const t = clock.getElapsedTime() + skewed;
-        if (t < SHATTER) skewed += SHATTER - t; // land exactly on the shatter beat
-        else if (t < MONTAGE_END) skewed += MONTAGE_END - t; // second click skips the montage
+        if (t < LAND_MIN) skewed += LAND_MIN - t;
       };
-      if (reduced) skewed = REVEAL_DONE; // straight to the settled reveal frame
+      if (reduced) skewed = LAND_MIN;
+
+      // roll cadence: frantic (80ms) easing to deliberate (~340ms)
+      const swapAt = (step: number) => 0.5 + step * 0.08 + Math.pow(step, 1.9) * 0.012;
+
+      const land = (t: number) => {
+        done = true;
+        burstAt = t;
+        const first = realArt.get(ids[0]);
+        for (const b of bits) {
+          const real = realArt.get(b.id);
+          drawTicket(b.ctx, b.canvas.width, b.canvas.height, b.id, real?.img ?? null, sealImg);
+          b.tex.needsUpdate = true;
+        }
+        setFlash(true);
+        window.setTimeout(() => setFlash(false), 280);
+        if (first?.img) setLanded(first.row);
+        else setArtMissed(true);
+        setPhase("revealed");
+      };
 
       const tick = () => {
         if (disposed) return;
         const t = clock.getElapsedTime() + skewed;
 
-        // materialize
-        const s = easeOut(Math.min(t / 1.0, 1));
-        cardRoot.scale.setScalar(Math.max(s, 0.001));
-        camera.position.z = 7.2 - 0.9 * s;
-
-        // bound idle
-        cardRoot.position.y = Math.sin(t * 1.7) * 0.08;
-        key.intensity = 60 + Math.sin(t * 5.2) * 18;
-
-        if (t < SHATTER + 0.5) {
-          for (const [i, r] of rings.entries()) {
-            r.rotation.x += 0.004 * (i + 1);
-            r.rotation.y -= 0.006 * (3 - i);
-            const rs = easeOut(Math.min(Math.max((t - 0.15 * i) / 0.9, 0.001), 1));
-            r.scale.setScalar(rs);
-          }
+        // fly-in: rises from below, 2.5 spins, lands center with a slight overshoot
+        const fi = Math.min(t / 1.1, 1);
+        const e = easeOutBack(easeOutCubic(fi));
+        ticketRoot.position.y = (1 - e) * -3.2 + (done ? Math.sin(t * 1.3) * 0.09 : Math.sin(t * 2.2) * 0.04);
+        ticketRoot.rotation.y = (1 - easeOutCubic(fi)) * Math.PI * 5 + (done ? Math.sin(t * 0.5) * 0.1 : 0);
+        ticketRoot.scale.setScalar(0.25 + 0.75 * e);
+        for (const m of ticketRoot.children) {
+          (m as InstanceType<typeof THREE.Mesh>).rotation.z = ((m.userData.tiltZ as number) ?? 0) * e;
         }
 
-        // shatter
-        if (t >= SHATTER && burstAt < 0) {
-          burstAt = t;
-          burst.position.copy(cardRoot.position);
-          if (!flashed) {
-            flashed = true;
-            setFlash(true);
-            window.setTimeout(() => setFlash(false), 240);
+        // the roll: swap the window art on a decelerating cadence + pulse the rim light
+        if (!done && t >= 0.5) {
+          let step = 0;
+          while (swapAt(step + 1) <= t) step++;
+          if (step !== rollStep && rollPool.length > 0) {
+            rollStep = step;
+            for (const [i, b] of bits.entries()) {
+              drawTicket(b.ctx, b.canvas.width, b.canvas.height, b.id, rollPool[(step + i * 3) % rollPool.length], sealImg);
+              b.tex.needsUpdate = true;
+            }
+            rim.intensity = 55; // pulse, decays below
           }
+          // land: minimum showmanship reached AND the art is in — or we hit the deadline
+          const ready = artDone && ids.slice(0, count).every((id) => realArt.get(id)?.img);
+          if ((t >= LAND_MIN && ready) || t >= ART_DEADLINE) land(t);
         }
+        rim.intensity = Math.max(30, rim.intensity * 0.94);
+
+        // landing burst
         if (burstAt >= 0) {
           const bt = t - burstAt;
-          const p = burstGeo.getAttribute("position") as InstanceType<typeof THREE.BufferAttribute>;
+          const bp = burstGeo.getAttribute("position") as InstanceType<typeof THREE.BufferAttribute>;
           for (let i = 0; i < burstN; i++) {
-            p.setXYZ(i, burstVel[i * 3] * bt, burstVel[i * 3 + 1] * bt - 1.2 * bt * bt, burstVel[i * 3 + 2] * bt);
+            bp.setXYZ(i, burstVel[i * 3] * bt, burstVel[i * 3 + 1] * bt - 1.2 * bt * bt, burstVel[i * 3 + 2] * bt);
           }
-          p.needsUpdate = true;
-          burstMat.opacity = Math.max(0, 1 - bt / 1.4);
-          for (const r of rings) {
-            const rm = r.material as InstanceType<typeof THREE.MeshStandardMaterial>;
-            rm.opacity = Math.max(0, 1 - bt * 2.2);
-            r.scale.addScalar(0.05);
-            r.visible = rm.opacity > 0;
-          }
+          bp.needsUpdate = true;
+          burstMat.opacity = Math.max(0, 0.95 - bt / 1.3);
         }
 
-        // flip forward, then the montage spins real art across the face before locking on the seal
-        if (t >= SHATTER) {
-          const ft = easeOut(Math.min((t - SHATTER) / (FLIP_DONE - SHATTER), 1));
-          for (const card of cards) {
-            card.rotation.y = Math.PI * (1 - ft);
-            card.rotation.z = (card.userData.baseRotZ as number) * ft;
-          }
-          cardRoot.rotation.y = Math.sin(t * 0.5) * 0.1 * ft;
-          cardRoot.rotation.x = -0.06 * ft;
-
-          if (t < MONTAGE_END) {
-            // slot machine: count how many swap moments have passed; odd steps show pool art,
-            // the sequence naturally slows into the lock
-            let step = 0;
-            for (const st of swapTimes) if (t >= st) step++;
-            const want = step === 0 || step >= SWAPS ? seal : previews[step % previews.length];
-            if (frontMat.map !== want && (want === seal || want.image)) {
-              frontMat.map = want;
-              frontMat.needsUpdate = true;
-            }
-          } else {
-            if (frontMat.map !== seal) {
-              frontMat.map = seal;
-              frontMat.needsUpdate = true;
-              setFlash(true); // the lock beat gets its own pulse
-              window.setTimeout(() => setFlash(false), 200);
-            }
-            if (!revealedFlag) {
-              revealedFlag = true;
-              setPhase("revealed");
-            }
-          }
+        // settled glint sweep
+        if (done) {
+          const sweep = ((t - burstAt) % 3) / 3;
+          glint.position.x = -3 + sweep * 6;
+          glint.intensity = Math.sin(sweep * Math.PI) * 20;
         }
 
-        // embers drift upward forever
+        // ember drift
         const ep = emberGeo.getAttribute("position") as InstanceType<typeof THREE.BufferAttribute>;
         for (let i = 0; i < emberN; i++) {
-          let y = ep.getY(i) + 0.0045 + (i % 5) * 0.0006;
-          if (y > 5) y = -4;
+          let y = ep.getY(i) + 0.004 + (i % 5) * 0.0006;
+          if (y > 5) y = -4.5;
           ep.setY(i, y);
         }
         ep.needsUpdate = true;
 
+        camera.position.z = 7.6 - 0.6 * easeOutCubic(Math.min(t / 1.2, 1));
         renderer.render(scene, camera);
         raf = requestAnimationFrame(tick);
       };
@@ -298,10 +398,9 @@ export default function MintRevealFX({ ids, onClose }: { ids: number[]; onClose:
       cleanupScene = () => {
         window.removeEventListener("resize", onResize);
         cancelAnimationFrame(raf);
-        [cardGeo, ringGeo, emberGeo, burstGeo].forEach((g) => g.dispose());
-        [sideMat, emberMat, burstMat, ringMat, ...cardMats, ...rings.map((r) => r.material as InstanceType<typeof THREE.Material>)].forEach((m) => m.dispose());
-        seal.dispose();
-        previews.forEach((p) => p.dispose());
+        [ticketGeo, emberGeo, burstGeo].forEach((g) => g.dispose());
+        [edgeMat, emberMat, burstMat, ...mats].forEach((m) => m.dispose());
+        bits.forEach((b) => b.tex.dispose());
         renderer.dispose();
         renderer.domElement.remove();
       };
@@ -311,7 +410,7 @@ export default function MintRevealFX({ ids, onClose }: { ids: number[]; onClose:
       disposed = true;
       cleanupScene?.();
     };
-    // ids is stable for the lifetime of one overlay instance
+    // ids/testArt are stable for the lifetime of one overlay instance
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -328,36 +427,42 @@ export default function MintRevealFX({ ids, onClose }: { ids: number[]; onClose:
       <style>{`
         .fx-overlay { position: fixed; inset: 0; z-index: 300; background: rgba(4,6,12,0.86); cursor: pointer; }
         .fx-canvas { position: absolute; inset: 0; }
-        .fx-flash { position: absolute; inset: 0; background: radial-gradient(circle at 50% 46%, rgba(255,236,170,0.95), rgba(255,220,120,0.35) 45%, transparent 75%); animation: fxFlash 0.24s ease-out forwards; pointer-events: none; }
+        .fx-flash { position: absolute; inset: 0; background: radial-gradient(circle at 50% 44%, rgba(220,255,170,0.9), rgba(154,255,0,0.28) 45%, transparent 75%); animation: fxFlash 0.28s ease-out forwards; pointer-events: none; }
         @keyframes fxFlash { from { opacity: 1; } to { opacity: 0; } }
-        .fx-hud { position: absolute; inset: auto 0 7vh 0; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; pointer-events: none; padding: 0 20px; }
-        .fx-title { font-family: var(--font-display), system-ui, sans-serif; font-weight: 700; font-size: clamp(24px, 4vw, 40px); letter-spacing: 1px; color: var(--sc-text-hi); text-shadow: 0 0 40px rgba(154,255,0,0.35); opacity: 0; transform: translateY(14px); transition: opacity .5s ease, transform .5s ease; }
-        .fx-ids { font-family: var(--font-mono), ui-monospace, monospace; font-size: 13px; color: var(--sc-gold); opacity: 0; transition: opacity .6s ease .15s; overflow-wrap: anywhere; max-width: 640px; }
-        .fx-sub { font-size: 12px; color: var(--sc-text-dim); opacity: 0; transition: opacity .6s ease .25s; }
-        .fx-on .fx-title { opacity: 1; transform: none; }
-        .fx-on .fx-ids, .fx-on .fx-sub { opacity: 1; }
-        .fx-ctas { display: flex; gap: 10px; margin-top: 8px; pointer-events: auto; opacity: 0; transition: opacity .5s ease .35s; }
+        .fx-hud { position: absolute; inset: auto 0 5vh 0; display: flex; flex-direction: column; align-items: center; gap: 9px; text-align: center; pointer-events: none; padding: 0 20px; }
+        .fx-title { font-family: var(--font-display), system-ui, sans-serif; font-weight: 700; font-size: clamp(24px, 4vw, 40px); letter-spacing: 1px; color: var(--sc-text-hi); text-shadow: 0 0 40px rgba(154,255,0,0.4); opacity: 0; transform: translateY(14px); transition: opacity .5s ease, transform .5s ease; }
+        .fx-kind { font-size: 14px; font-weight: 800; letter-spacing: 2.5px; text-transform: uppercase; color: var(--sc-gold); opacity: 0; transition: opacity .55s ease .1s; }
+        .fx-ids { font-family: var(--font-mono), ui-monospace, monospace; font-size: 13px; color: var(--sc-text-dim); opacity: 0; transition: opacity .6s ease .2s; overflow-wrap: anywhere; max-width: 640px; }
+        .fx-sub { font-size: 12px; color: var(--sc-text-dim); opacity: 0; transition: opacity .6s ease .3s; max-width: 560px; }
+        .fx-on .fx-title, .fx-on .fx-kind, .fx-on .fx-ids, .fx-on .fx-sub { opacity: 1; transform: none; }
+        .fx-ctas { display: flex; gap: 10px; margin-top: 8px; pointer-events: auto; opacity: 0; transition: opacity .5s ease .4s; }
         .fx-on .fx-ctas { opacity: 1; }
-        .fx-count { position: absolute; top: 12vh; right: 12vw; font-family: var(--font-display), system-ui, sans-serif; font-size: clamp(38px, 7vw, 84px); font-weight: 700; color: #f3c554; text-shadow: 0 0 50px rgba(243,197,84,0.55); pointer-events: none; }
+        .fx-count { position: absolute; top: 11vh; right: 10vw; font-family: var(--font-display), system-ui, sans-serif; font-size: clamp(38px, 7vw, 84px); font-weight: 700; color: var(--sc-gold); text-shadow: 0 0 50px rgba(154,255,0,0.5); pointer-events: none; }
         .fx-skip { position: absolute; top: 18px; right: 22px; font-size: 11px; letter-spacing: 1.6px; text-transform: uppercase; color: var(--sc-text-mute); pointer-events: none; }
       `}</style>
 
       <div ref={mountRef} className="fx-canvas" />
       {flash && <div className="fx-flash" />}
       {many && phase === "revealed" && <div className="fx-count">×{ids.length}</div>}
-      {phase === "binding" && <div className="fx-skip">click to skip</div>}
+      {phase === "rolling" && <div className="fx-skip">click to skip</div>}
 
       <div className={`fx-hud${phase === "revealed" ? " fx-on" : ""}`}>
         <div className="fx-title">
           {ids.length === 1 ? `PAL #${ids[0]} SECURED` : `${ids.length} PALS SECURED`}
         </div>
+        {landed && (
+          <div className="fx-kind">
+            {landed.type} · {landed.rarity} · {landed.tickets} ticket{landed.tickets === 1 ? "" : "s"}
+          </div>
+        )}
         <div className="fx-ids">
           {shown.map((i) => `#${i}`).join("  ")}
           {ids.length > shown.length ? `  +${ids.length - shown.length} more` : ""}
         </div>
         <div className="fx-sub">
-          Your Pal&apos;s art is one of the 2,222 already committed — sealed until sellout. Every Pal is a ticket in
-          every hourly giveaway right now.
+          {artMissed
+            ? "Your art is unsealing — it will be waiting in your inventory in a moment. Every Pal is already a ticket in every hourly draw."
+            : "Yours forever — and a standing ticket in every hourly draw, starting at the next snapshot."}
         </div>
         <div className="fx-ctas" onClick={(e) => e.stopPropagation()}>
           <Link href="/inventory" className="sc-btn sc-btn-primary" style={{ padding: "10px 18px", fontSize: 13 }}>

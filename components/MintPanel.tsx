@@ -103,13 +103,29 @@ export default function MintPanel() {
   const [err, setErr] = useState<string | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [fxIds, setFxIds] = useState<number[] | null>(null); // non-null => the reveal cinematic is up
+  const [fxTestArt, setFxTestArt] = useState<Map<number, import("@/lib/pals").MintedArt> | undefined>(undefined);
 
-  // DEV-ONLY: /mint?fxtest=N previews the cinematic with N fake ids — no wallet, no chain.
-  // Guarded so production builds strip it.
+  // DEV-ONLY: /mint?fxtest=N previews the cinematic with N fake ids + fake art rows — no
+  // wallet, no chain, no worker. Guarded so production builds strip it.
   useEffect(() => {
     if (process.env.NODE_ENV === "production") return;
     const n = Number(new URLSearchParams(window.location.search).get("fxtest") ?? "");
-    if (Number.isInteger(n) && n >= 1) setFxIds(Array.from({ length: Math.min(n, 50) }, (_, i) => 1000 + i));
+    if (!Number.isInteger(n) || n < 1) return;
+    const ids = Array.from({ length: Math.min(n, 50) }, (_, i) => 1000 + i);
+    const rar = [
+      { rarity: "Common", tickets: 1 },
+      { rarity: "Uncommon", tickets: 2 },
+      { rarity: "Mythic", tickets: 3 },
+    ];
+    const types = ["Fire", "Water", "Shadow", "Cosmic", "Grass", "Ice", "Electric", "Earth", "Wind", "Clockwork"];
+    const fake = new Map(
+      ids.map((id, i) => [
+        id,
+        { image: `/mint/preview/p${String((i % 10) + 1).padStart(2, "0")}.jpg`, ...rar[i % 3], type: types[i % 10] },
+      ]),
+    );
+    setFxTestArt(fake);
+    setFxIds(ids);
   }, []);
 
   const maxQty = Math.max(1, Math.min(PASS_MAX_PER_TX, remaining));
@@ -284,13 +300,13 @@ export default function MintPanel() {
           <b className="fp-green">{FALLBACK_ETH_PRICE} ETH</b> or{" "}
           <b className="fp-green">{FALLBACK_FLETCHER_PRICE.toLocaleString("en-US")} $FLETCHER</b> — no allowlist, no
           per-wallet cap, first come first minted. Every Pal hides a rarity — Common, Uncommon or Mythic, worth 1–3
-          giveaway tickets — revealed once all 2,222 are gone.
+          giveaway tickets — and its art reveals the instant you mint it.
         </p>
         <button className="sc-btn sc-btn-primary fp-mintbtn" disabled>
           Minting opens soon
         </button>
         {/* the dev-only ?fxtest hook works pre-deploy too — the cinematic has no chain dependency */}
-        {fxIds && <MintRevealFX ids={fxIds} onClose={() => setFxIds(null)} />}
+        {fxIds && <MintRevealFX ids={fxIds} testArt={fxTestArt} onClose={() => setFxIds(null)} />}
       </div>
     );
   }
@@ -382,8 +398,9 @@ export default function MintPanel() {
             </button>
           </div>
           <p className="fp-fine">
-            Up to {PASS_MAX_PER_TX} per transaction — no wallet cap. Rarity (1–3 giveaway tickets) is revealed at
-            sellout; the odds were committed before mint.
+            Up to {PASS_MAX_PER_TX} per transaction — no wallet cap. Your Pal&apos;s art and rarity (1–3 giveaway
+            tickets) reveal the instant you mint; the odds were committed before mint and the full collection
+            verifies at sellout.
           </p>
 
           {/* ---- cost readout ---- */}
@@ -428,7 +445,7 @@ export default function MintPanel() {
         </>
       )}
 
-      {fxIds && <MintRevealFX ids={fxIds} onClose={() => setFxIds(null)} />}
+      {fxIds && <MintRevealFX ids={fxIds} testArt={fxTestArt} onClose={() => setFxIds(null)} />}
     </div>
   );
 }

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useScalpers } from "./providers";
-import { fetchRevealedArt, useOwnedPals } from "@/lib/pals";
+import { fetchMintedArt, fetchRevealedArt, useOwnedPals } from "@/lib/pals";
 import { PASS_TIERS } from "@/lib/pass";
 
 // Ticket range comes from the tier table so this copy can never drift from lib/pass.ts.
@@ -29,15 +29,22 @@ export default function PalsShelf() {
 
   const shown = testIds ?? ids;
 
-  // Reveal-aware art: sealed tiles until the collection's metadata goes live, then each tile
-  // upgrades to its token's true art automatically (fetchRevealedArt is empty pre-reveal).
-  const [art, setArt] = useState<Map<number, string>>(new Map());
+  // TRUE ART, from two sources merged: the worker's reveal-on-mint gate (live from the first
+  // mint — image + rarity + tickets) and, post-sellout, the on-chain metadata (image only,
+  // keeps working even if the worker is down). Sealed asset only when both come up empty.
+  type ArtRow = { image: string; rarity?: string; tickets?: number; type?: string };
+  const [art, setArt] = useState<Map<number, ArtRow>>(new Map());
   const idsKey = shown.join(",");
   useEffect(() => {
     if (!idsKey) return;
     let stale = false;
-    void fetchRevealedArt(idsKey.split(",").map(Number)).then((m) => {
-      if (!stale && m.size > 0) setArt(m);
+    const ids = idsKey.split(",").map(Number);
+    void Promise.all([fetchMintedArt(ids), fetchRevealedArt(ids)]).then(([minted, revealed]) => {
+      if (stale) return;
+      const m = new Map<number, ArtRow>();
+      for (const [id, url] of revealed) m.set(id, { image: url });
+      for (const [id, row] of minted) m.set(id, { image: row.image, rarity: row.rarity, tickets: row.tickets, type: row.type });
+      if (m.size > 0) setArt(m);
     });
     return () => {
       stale = true;
@@ -57,24 +64,31 @@ export default function PalsShelf() {
             <div className="gcard-img">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
-                src={art.get(id) ?? "/mint/pal-sealed.jpg"}
-                alt={`FLETCHPALS #${id}${art.has(id) ? "" : " (unrevealed)"}`}
+                src={art.get(id)?.image ?? "/mint/pal-sealed.jpg"}
+                alt={`FLETCHPALS #${id}${art.has(id) ? "" : " (unsealing)"}`}
                 loading="lazy"
                 decoding="async"
                 onError={(e) => {
                   (e.currentTarget as HTMLImageElement).src = "/mint/pal-sealed.jpg";
                 }}
               />
-              {!art.has(id) && <span className="pal-tag">Unrevealed</span>}
+              {art.get(id)?.rarity ? (
+                <span className="pal-tag pal-tag-live">{art.get(id)!.rarity}</span>
+              ) : art.has(id) ? null : (
+                <span className="pal-tag">Unsealing…</span>
+              )}
             </div>
             <div className="gcard-body">
               <div className="gcard-name" title={`FLETCHPALS #${id}`}>
                 FLETCHPALS #{id}
               </div>
               <div className="pal-sub">
-                {art.has(id)
-                  ? `${TICKETS_MIN}–${TICKETS_MAX} giveaway tickets · revealed`
-                  : `${TICKETS_MIN}–${TICKETS_MAX} giveaway tickets · reveals at sellout`}
+                {(() => {
+                  const a = art.get(id);
+                  return a?.rarity
+                    ? `${a.type} · ${a.tickets} giveaway ticket${a.tickets === 1 ? "" : "s"}, every draw`
+                    : `${TICKETS_MIN}–${TICKETS_MAX} giveaway tickets · art unsealing`;
+                })()}
               </div>
             </div>
           </div>
@@ -87,6 +101,7 @@ export default function PalsShelf() {
         /* keeps .inv-card's hover lift but no pointer — there is no detail view yet */
         .pal-card { cursor: default; }
         .pal-tag { position: absolute; top: 9px; left: 9px; z-index: 3; font-size: 10px; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; color: #fff; background: rgba(0, 0, 0, 0.6); border: 1px solid rgba(255, 255, 255, 0.18); border-radius: 6px; padding: 3px 8px; }
+        .pal-tag-live { color: var(--sc-gold); border-color: rgba(154, 255, 0, 0.4); }
         .pal-sub { margin-top: 6px; font-size: 11.5px; color: var(--sc-text-mute); }
         .pal-foot { margin-top: 10px; font-size: 11.5px; color: var(--sc-text-mute); }
       `}</style>

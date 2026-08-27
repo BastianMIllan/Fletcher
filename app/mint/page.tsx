@@ -63,7 +63,10 @@ const STYLES = `
 .fp-ticket-ghost { position: absolute; inset: 0; border-radius: 20px; border: 1px solid transparent;
   background: linear-gradient(var(--sc-surface-solid), var(--sc-surface-solid)) padding-box, var(--sc-holo) border-box;
   transform: rotate(4.5deg) translate(16px, 12px); opacity: 0.55; }
-.fp-ticket { position: relative; aspect-ratio: 0.72; border-radius: 20px; display: flex; flex-direction: column; overflow: hidden; transform: rotate(-3.5deg);
+.fp-tk-art { position: relative; margin: 14px 18px 0; aspect-ratio: 1; border-radius: 14px; overflow: hidden; border: 1px solid rgba(154,255,0,0.32); }
+.fp-tk-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.fp-ticket-ghost img { position: absolute; inset: 14px; width: calc(100% - 28px); height: auto; border-radius: 12px; object-fit: cover; }
+.fp-ticket { position: relative; aspect-ratio: 0.62; border-radius: 20px; display: flex; flex-direction: column; overflow: hidden; transform: rotate(-3.5deg);
   background: linear-gradient(160deg, #141a2c 0%, #0a0d17 52%, #0e1322 100%);
   border: 1px solid rgba(154,255,0,0.42);
   box-shadow: 0 1px 0 rgba(255,255,255,0.06) inset, 0 26px 60px rgba(0,0,0,0.62), 0 0 90px rgba(154,255,0,0.14); }
@@ -76,7 +79,7 @@ const STYLES = `
 .fp-tk-chip { font-size: 10px; font-weight: 800; letter-spacing: 2px; color: var(--sc-gold); border: 1px solid rgba(154,255,0,0.45); border-radius: 999px; padding: 4px 10px; }
 .fp-tk-mid { position: relative; flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 0 18px; }
 .fp-tk-mid::before { content: "2222"; position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--font-mono), ui-monospace, monospace; font-size: 118px; font-weight: 700; letter-spacing: -4px; color: rgba(255,255,255,0.035); pointer-events: none; }
-.fp-tk-admit { position: relative; font-family: var(--font-display), system-ui, sans-serif; font-weight: 700; font-size: 37px; line-height: 1.05; letter-spacing: 1px; color: var(--sc-gold); text-shadow: 0 0 32px rgba(154,255,0,0.5); }
+.fp-tk-admit { position: relative; font-family: var(--font-display), system-ui, sans-serif; font-weight: 700; font-size: 30px; line-height: 1.05; letter-spacing: 1px; color: var(--sc-gold); text-shadow: 0 0 32px rgba(154,255,0,0.5); }
 .fp-tk-sub { position: relative; font-size: 9.5px; font-weight: 800; letter-spacing: 2.8px; text-transform: uppercase; color: var(--sc-text-dim); }
 .fp-tk-perf { position: relative; margin: 0 22px; border-top: 2px dashed rgba(154,255,0,0.28); }
 .fp-tk-perf i { position: absolute; top: -12px; width: 22px; height: 22px; border-radius: 50%; background: var(--sc-bg); border: 1px solid rgba(154,255,0,0.3); }
@@ -220,11 +223,18 @@ export default function MintPage() {
         {/* ---- right: the Pass itself — CSS ticket, stands in until the art reveal ---- */}
         <div className="fp-visual">
           <div className="fp-ticket-wrap" aria-hidden>
-            <div className="fp-ticket-ghost" />
+            <div className="fp-ticket-ghost">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src="/mint/preview/p07.jpg" alt="" loading="lazy" decoding="async" />
+            </div>
             <div className="fp-ticket">
               <div className="fp-tk-head">
                 <span className="fp-tk-brand">FLETCHPALS</span>
                 <span className="fp-tk-chip">PALS</span>
+              </div>
+              <div className="fp-tk-art">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/mint/preview/p04.jpg" alt="A FLETCHPAL" decoding="async" />
               </div>
               <div className="fp-tk-mid">
                 <span className="fp-tk-admit">ADMIT ONE</span>
@@ -244,7 +254,7 @@ export default function MintPage() {
               <div className="fp-tk-sheen" />
             </div>
           </div>
-          <p className="fp-visual-cap">Art reveal soon — metadata locks on-chain once it lands.</p>
+          <p className="fp-visual-cap">Your Pal&apos;s art reveals the moment you mint it.</p>
         </div>
       </div>
 
