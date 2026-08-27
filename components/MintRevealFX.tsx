@@ -16,7 +16,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
-import { fetchMintedArt, type MintedArt } from "@/lib/pals";
+import { fetchMintedArt, fetchRevealedArt, type MintedArt } from "@/lib/pals";
 
 type Phase = "rolling" | "revealed";
 
@@ -237,7 +237,22 @@ export default function MintRevealFX({
       void (async () => {
         let rows = testArt ?? new Map<number, MintedArt>();
         for (let attempt = 0; attempt < 6 && !testArt; attempt++) {
-          rows = await fetchMintedArt(ids);
+          // TWO SOURCES, same as the inventory shelf. The worker's gate is the richer one, but it
+          // only exists once the worker is deployed and armed; the token's own metadata carries
+          // the same traits and needs nothing but an RPC and a gateway. Asking only the worker
+          // meant a fully revealed collection still played the "unsealing" cinematic on every
+          // mint whenever the worker was absent.
+          const [fromWorker, fromChain] = await Promise.all([fetchMintedArt(ids), fetchRevealedArt(ids)]);
+          const merged = new Map<number, MintedArt>();
+          for (const [id, row] of fromChain) {
+            // Only a COMPLETE row can drive the reveal: a missing ticket count would render as a
+            // confident number that is not the token's, which is worse than showing the seal.
+            if (row.rarity && row.type && typeof row.tickets === "number") {
+              merged.set(id, { image: row.image, rarity: row.rarity, tickets: row.tickets, type: row.type });
+            }
+          }
+          for (const [id, row] of fromWorker) merged.set(id, row); // worker wins where both answer
+          rows = merged;
           if (ids.every((i) => rows.has(i))) break;
           await new Promise((r) => setTimeout(r, 1800));
           if (disposed) return;
