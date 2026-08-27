@@ -923,6 +923,16 @@ async function main(): Promise<void> {
     ok(d2.snapshotHash === d.snapshotHash && d2.winnerIndex === d.winnerIndex && d2.winner.addr === d.winner.addr,
       "weighted draw: deterministic — same snapshot + block + round => same winner");
 
+    // --- the winning PAL: per-id attribution walks the same canonical order as the draw ---
+    // A(0xaa) holds mythic 2056 (3 tickets) -> ticket indexes 0..2; B(0xbb) holds common 1
+    // (index 3); C(0xcc) holds commons 2,3 (indexes 4,5).
+    const { winningPalId } = await import("./giveaway");
+    const wantPal = [2056, 2056, 2056, 1, 2, 3];
+    ok(wantPal.every((p, i) => winningPalId(sorted, i, valid.ticketsById) === p),
+      "winning PAL: every ticket index resolves to the exact Pal that holds it (per-id canonical walk)");
+    ok(winningPalId([{ bal: 2n }], 0, valid.ticketsById) === undefined,
+      "winning PAL: holders without ids (flat/token modes) resolve to undefined, never a guess");
+
     // --- redo, not re-roll: a published round file replays through computeDraw to the SAME winner ---
     // (this is the crash-retry path in verifiableDraw — the published holders + block hash must
     // reproduce byte-identically, or a pre-commit crash would let the retry re-roll the winner)

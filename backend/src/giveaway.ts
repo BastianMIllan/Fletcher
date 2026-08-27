@@ -275,6 +275,26 @@ export function walkTicketWinner<T extends { bal: bigint }>(sorted: T[], winnerI
   return picked;
 }
 
+/** Resolve WHICH PAL holds the winning ticket. Walks the same canonical order the draw uses
+ *  (address-sorted holders, each holder's ids ascending, each id worth its rarity tickets), so
+ *  the attribution is a pure function of the published snapshot — any verifier lands on the
+ *  same Pal. Returns undefined when holders carry no ids (flat/token modes). */
+export function winningPalId(
+  sorted: { bal: bigint; ids?: number[] }[],
+  winnerIndex: number,
+  ticketsById: number[],
+): number | undefined {
+  let acc = 0n;
+  for (const h of sorted) {
+    if (!h.ids) return undefined;
+    for (const id of [...h.ids].sort((a, b) => a - b)) {
+      acc += BigInt(ticketsById[id - 1] ?? 1);
+      if (BigInt(winnerIndex) < acc) return id;
+    }
+  }
+  return undefined;
+}
+
 /** The PURE draw core — everything a third-party verifier recomputes, factored out of the engine
  *  so the harness proves the exact production math (canonical order, hash, mod, walk). */
 export function computeDraw(
@@ -327,6 +347,7 @@ export type GiveawayRecord = {
   winner: Hex;
   handle?: string; // @handle if the winner linked their X (and didn't hide it)
   tokens: string; // holdings at snapshot, display string — whole $FLETCHER e.g. "28,107" (token mode), pass count e.g. "3" (pass mode), or rarity TICKET count (pass-weighted mode)
+  palId?: number; // the exact Pal whose ticket won (weighted mode) — recomputable from the published snapshot
   card?: { name?: string; image?: string; rarity?: string; insuredUsd?: number; mint?: string };
   mirrorTokenId?: string;
   txHash?: string; // Robinhood mint tx (mirror.txHash)
@@ -352,6 +373,8 @@ type GiveawayState = {
      *  stranded, so resume re-runs the deposit (the sagaId guard on Intake makes that idempotent) */
     funded?: boolean;
     proof?: GiveawayProof;
+    /** the Pal whose ticket won (weighted mode) — rides through resume so the tweet keeps it */
+    palId?: number;
   };
 };
 
@@ -769,7 +792,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
     holders: EligibleHolder[],
     round: number,
     floorLabel: string,
-  ): Promise<{ winner: EligibleHolder; proof: GiveawayProof }> {
+  ): Promise<{ winner: EligibleHolder; proof: GiveawayProof; palId?: number }> {
     const snapDir = `${cfg.dataDir}/giveaway-snapshots`;
     const snapPath = `${snapDir}/round-${round}.json`;
     fs.mkdirSync(snapDir, { recursive: true });
@@ -815,6 +838,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
             winnerIndex: redo.winnerIndex,
             mode: prev.mode,
           },
+          palId: weightedMode ? winningPalId(redo.sorted, redo.winnerIndex, cfg.rarities!.ticketsById) : undefined,
         };
       }
     }
@@ -848,7 +872,11 @@ export function giveawayEngine(cfg: GiveawayConfig): {
       JSON.stringify(snapshotFilePayload(floorLabel, proof, sorted, weightedMode ? cfg.rarities!.provenanceHash : undefined), null, 1),
     );
     fs.renameSync(tmpPath, snapPath);
-    return { winner, proof };
+    return {
+      winner,
+      proof,
+      palId: weightedMode ? winningPalId(sorted, proof.winnerIndex, cfg.rarities!.ticketsById) : undefined,
+    };
   }
 
   /** Live $FLETCHER price in USD from DexScreener — the most-liquid pair where $FLETCHER is the base
@@ -948,7 +976,8 @@ export function giveawayEngine(cfg: GiveawayConfig): {
   /** Post the giveaway tweet with the card composite. Never throws (a tweet must never strand funds). */
   async function tweetGiveaway(rec: GiveawayRecord): Promise<string | null> {
     try {
-      const who = rec.handle ? `@${rec.handle}` : short(rec.winner);
+      // the wallet always rides along — a linked @handle gets it in parens
+      const who = rec.handle ? `@${rec.handle} (${short(rec.winner)})` : short(rec.winner);
       const worth = rec.card?.insuredUsd ? ` (market ~$${Math.round(rec.card.insuredUsd).toLocaleString("en-US")})` : "";
       const tx = rec.txHash ? `\n\nOn-chain: ${cfg.explorerTxBase}${rec.txHash}` : "";
       const everyH = Math.max(1, Math.round(cfg.intervalMs / 3_600_000)); // cadence from GIVEAWAY_INTERVAL_MS
@@ -959,10 +988,16 @@ export function giveawayEngine(cfg: GiveawayConfig): {
         : passMode
           ? `${rec.tokens} Pal${rec.tokens === "1" ? "" : "s"}`
           : `${rec.tokens} $FLETCHER`;
-      const text =
-        `Flywheel giveaway — ${passMode ? "FLETCHPALS" : "$FLETCHER"} holders.\n\n` +
-        `${who} (${holding}) just won a free rip: ${rec.card?.name ?? "a graded card"}${worth}.` +
-        `${tx}\n\nHold ${passMode ? "a Pal" : "$FLETCHER"}, get picked. Next drop in ${everyH}h.`;
+      // Weighted mode names the exact Pal whose ticket hit — it's recomputable from the
+      // published snapshot, so the flex is also a proof.
+      const text = rec.palId
+        ? `SLAB DRAW WINNER 🏆\n\n` +
+          `The owner of Pal #${rec.palId} won this draw — congratulations ${who}!\n\n` +
+          `Prize: ${rec.card?.name ?? "a graded card"}${worth}, ripped free (${holding} in the drum).` +
+          `${tx}\n\nHold a FLETCHPAL, you're in every draw. Next drop in ${everyH}h.`
+        : `Flywheel giveaway — ${passMode ? "FLETCHPALS" : "$FLETCHER"} holders.\n\n` +
+          `${who} (${holding}) just won a free rip: ${rec.card?.name ?? "a graded card"}${worth}.` +
+          `${tx}\n\nHold ${passMode ? "a Pal" : "$FLETCHER"}, get picked. Next drop in ${everyH}h.`;
       const imgUrl = cardImageUrl(cfg.siteUrl, rec.card ?? {}, parseCardMeta(rec.card?.name ?? ""), { mirrorTokenId: rec.mirrorTokenId });
       const mediaId = await uploadMedia(cfg.x, imgUrl, log);
       return await postTweet(cfg.x, text, mediaId ? [mediaId] : undefined);
@@ -973,7 +1008,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
   }
 
   /** Poll a giveaway saga to a terminal state, then record + tweet. */
-  async function settle(sagaId: string, winner: Hex, tokens: string, handle: string | undefined, proof?: GiveawayProof): Promise<void> {
+  async function settle(sagaId: string, winner: Hex, tokens: string, handle: string | undefined, proof?: GiveawayProof, palId?: number): Promise<void> {
     const deadline = Date.now() + 8 * 60_000;
     for (;;) {
       const s = await cfg.worker.ripStatus(sagaId);
@@ -992,6 +1027,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
           mirrorTokenId: mirror?.tokenId,
           txHash: mirror?.txHash,
           proof,
+          palId,
         };
         // Announce any drop that revealed a card: a genuine win (card + mirror minted) AND a turbo
         // cash-out (auto_sold — the winner really pulled this exact card, it just sold back to CC the
@@ -1105,7 +1141,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
             }
           }
           log(`giveaway: resuming in-flight ${f.sagaId.slice(0, 10)}…`);
-          await settle(f.sagaId, f.winner, f.tokens, f.handle, f.proof);
+          await settle(f.sagaId, f.winner, f.tokens, f.handle, f.proof, f.palId);
         }
         if (Date.now() - state.lastRunAt < cfg.intervalMs) return; // not due yet
 
@@ -1187,7 +1223,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
         const round = (state.round ?? 0) + 1;
         state.round = round;
         persist();
-        const { winner: win, proof } = await verifiableDraw(holders, round, floorLabel);
+        const { winner: win, proof, palId } = await verifiableDraw(holders, round, floorLabel);
         const link = cfg.links.byWallet(win.addr);
         const handle = link && !link.hidden ? link.handle : undefined;
         const tokens = fmtBal(win.bal); // pass mode: pass COUNT; weighted: TICKET count; token mode: whole $FLETCHER
@@ -1208,7 +1244,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
         });
         // Record in-flight BEFORE any money moves (crash-safe resume) — funded=false + the exact
         // deposit amount, so a crash between here and the deposit confirmation re-funds on resume.
-        state.inFlight = { sagaId, winner: win.addr, tokens, handle, at: Date.now(), depositUsdc: deposit.toString(), funded: false, proof };
+        state.inFlight = { sagaId, winner: win.addr, tokens, handle, at: Date.now(), depositUsdc: deposit.toString(), funded: false, proof, palId };
         state.runTimes = [...(state.runTimes ?? []), Date.now()];
         committed = true; // the drop is armed + recorded in-flight — resume handles it from here, don't roll back
         persist();
@@ -1221,7 +1257,7 @@ export function giveawayEngine(cfg: GiveawayConfig): {
         persist();
         log(`giveaway: funded saga ${sagaId.slice(0, 10)}… (${formatUnits(deposit, 6)} USDG) — waiting on the rip`);
 
-        await settle(sagaId, win.addr, tokens, handle, proof);
+        await settle(sagaId, win.addr, tokens, handle, proof, palId);
       } catch (e) {
         log(`giveaway: tick error: ${String(e).slice(0, 180)}`);
         if (!committed) {
