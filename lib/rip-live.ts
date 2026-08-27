@@ -74,6 +74,9 @@ export type RipInput = {
   listing?: ListingBuyInput; // set => buy this specific CC marketplace card (not a random pack)
   referrer?: string; // referral gacha creator wallet — owed 1% of the pack price
   referralFeeUsdc?: string; // that 1%, in 6-dec base units
+  /** $FLETCHER lane: reference a server-issued quote. The worker validates the amounts against
+   *  the quote and assigns the lane itself — nothing else about the lane rides this input. */
+  payFletcher?: { quoteId: string };
 };
 
 export type RipStatus = {
@@ -1401,6 +1404,7 @@ export async function fetchGiftsForUser(workerUrl: string, wallet: `0x${string}`
 export const ERC20_APPROVE_ABI = [
   { type: "function", name: "approve", stateMutability: "nonpayable", inputs: [{ name: "spender", type: "address" }, { name: "amount", type: "uint256" }], outputs: [{ type: "bool" }] },
   { type: "function", name: "allowance", stateMutability: "view", inputs: [{ name: "owner", type: "address" }, { name: "spender", type: "address" }], outputs: [{ type: "uint256" }] },
+  { type: "function", name: "balanceOf", stateMutability: "view", inputs: [{ name: "account", type: "address" }], outputs: [{ type: "uint256" }] },
 ] as const;
 
 export const INTAKE_DEPOSIT_ABI = [

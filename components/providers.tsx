@@ -11,7 +11,7 @@ import React, {
 import type { Card, Machine, PackResult, Rarity, UserState, WinnerEntry } from "@/lib/types";
 import { RARITIES } from "@/lib/types";
 import { getMachine, openPack, seededWinners, usd } from "@/lib/engine";
-import type { StockToken } from "@/lib/stocks";
+import type { RipPayWith } from "@/lib/useRipLive";
 import { parseGradedName, gradedFields } from "@/lib/cards";
 import { revealStages, revealAtMs } from "@/lib/reveal-stages";
 import { useWalletUsdc } from "@/lib/useWalletUsdc";
@@ -70,7 +70,7 @@ interface Ctx {
   userRips: RipStatus[];
   /** Durable instant-sell history — also feeds the activity panel. */
   userSells: SellEvent[];
-  rip: (m: Machine, turbo?: boolean, payWith?: StockToken) => Promise<void>;
+  rip: (m: Machine, turbo?: boolean, payWith?: RipPayWith) => Promise<void>;
   /** REAL instant sell (escrow -> CC buyback -> USDC payout on Robinhood Chain). Resolves to the paid USD. */
   sellLive: (card: Card) => Promise<number>;
 
@@ -309,7 +309,7 @@ export function Providers({ children }: { children: React.ReactNode }) {
   }, []);
 
   const rip = useCallback(
-    async (m: Machine, turbo = false, payWith?: StockToken) => {
+    async (m: Machine, turbo = false, payWith?: RipPayWith) => {
       if (!LAUNCHED) return; // gated until the contracts are live
       if (phase !== "idle" || ripping.current) return;
       // Stock payers do not need a USDG balance — the swap mints the exact deposit.
@@ -405,9 +405,12 @@ export function Providers({ children }: { children: React.ReactNode }) {
             );
             setPhase("error");
           } else if (final.state === "refunded") {
-            // Machine dead at the source — the worker already refunded the deposit on-chain.
+            // Refunded on-chain. On the token lane the refund is in-kind $FLETCHER and can also
+            // mean an expired quote or a closed lane — not only a dead machine.
             setRipError(
-              "That machine is sold out or offline at the source right now — your payment was automatically refunded to your wallet. Try another pack."
+              payWith === "fletcher"
+                ? "This rip couldn’t go through, so your $FLETCHER was automatically refunded to your wallet in full. Try again for a fresh quote."
+                : "That machine is sold out or offline at the source right now — your payment was automatically refunded to your wallet. Try another pack."
             );
             setPhase("error");
           } else {

@@ -9,7 +9,7 @@ import UsdcLogo from "./UsdcLogo";
 import TurboModal from "./TurboModal";
 import PayTokenSelect from "./PayTokenSelect";
 import StockCoin from "./StockCoin";
-import type { StockToken } from "@/lib/stocks";
+import type { RipPayWith } from "@/lib/useRipLive";
 
 export default function RipButton({ machine }: { machine: Machine }) {
   const { rip, phase, user, mounted, launched, walletConnected } = useScalpers();
@@ -18,9 +18,9 @@ export default function RipButton({ machine }: { machine: Machine }) {
   const [turboOn, setTurbo] = useState(false);
   const turbo = machine.noTurbo ? false : turboOn;
   const [showTurboModal, setShowTurboModal] = useState(false);
-  // Pay-with selection: null = USDG (default). A stock is swapped to the exact
-  // USDG deposit first; the rip itself is unchanged.
-  const [payWith, setPayWith] = useState<StockToken | null>(null);
+  // Pay-with selection: null = USDG (default). A stock is swapped to the exact USDG deposit
+  // first; "fletcher" pays the whole rip in $FLETCHER (fee waived, own deposit rail).
+  const [payWith, setPayWith] = useState<RipPayWith | null>(null);
   // live "0.0804 AAPL" for the button when paying with a stock (from the free quote RPC)
   const [payQuote, setPayQuote] = useState<string | null>(null);
   // "0.08040 AAPL" -> "0.0804 AAPL" so the button label stays tight next to "Open Pack".
@@ -55,7 +55,7 @@ export default function RipButton({ machine }: { machine: Machine }) {
           }}
         />
       )}
-      <PayTokenSelect priceUsd={machine.priceUsd} value={payWith} onChange={setPayWith} onSelectedQuote={setPayQuote} />
+      <PayTokenSelect priceUsd={machine.priceUsd} feeUsd={machine.feeUsd} value={payWith} onChange={setPayWith} onSelectedQuote={setPayQuote} />
       <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
         <button
           className="sc-btn-primary sc-btn-lg"
@@ -66,7 +66,12 @@ export default function RipButton({ machine }: { machine: Machine }) {
         >
           <span style={{ display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}>
             <span>{turbo ? "Turbo Open" : "Open Pack"}</span>
-            {payWith ? (
+            {payWith === "fletcher" ? (
+              <>
+                <StockCoin symbol="FLETCHER" size={18} />
+                <span style={{ fontVariantNumeric: "tabular-nums" }}>{payQuote ?? "… FLETCHER"}</span>
+              </>
+            ) : payWith ? (
               <>
                 <StockCoin symbol={payWith.symbol} size={18} />
                 <span style={{ fontVariantNumeric: "tabular-nums" }}>{compactQuote ?? `… ${payWith.symbol}`}</span>

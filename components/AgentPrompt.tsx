@@ -31,6 +31,7 @@ THE MONEY RAIL (every paid flow follows these five steps)
 
 DEPOSIT MATH (6-decimal base units)
 - Rip / gift (gacha packs): ccBase = round(basePriceUsd * 1e6); buffer = 250000 + ccBase/1000; gachaCostUsdc = ccBase + buffer; pricePaidUsdc = gachaCostUsdc + round(feeUsd * 1e6) — the FLETCHER pack margin (+ referral fee if attached). CC-marketplace buys/offers carry no margin: deposit = ask + buffer. The buffer covers the bridge hop to Solana where the physical card settles.
+- $FLETCHER lane (fee-waived rips): when GET /fletcher-lane says enabled, a pack rip can be paid in the $FLETCHER token with feeUsd waived. POST /fletcher-quote {machineSlug, turbo} -> single-use quote {quoteId, fletcherBase, usdTotal, gachaCostUsdc, expiresAt (~90s)}; POST /rip with payFletcher:{quoteId} and the quote's usdTotal/gachaCostUsdc VERBATIM; then FLETCHER.approve + FletcherIntake.deposit(sagaId, fletcherBase) EXACTLY (fletcherIntake + fletcherToken are in GET /config; token is 18 decimals). Never compute token amounts yourself; an expired quote means re-quote. Refunds on this lane return the exact tokens deposited. No referral/gift/listing on this lane.
 - Member-marketplace buy / redemption: deposit the EXACT quoted amount. No buffer. Adding one overcharges the user.
 - Referral (optional partner revenue): register a handle via POST /referral {handle, wallet}; then on each rip add referrer + referralFeeUsdc = ccBase/100 (1%) to the body and add that 1% to the deposit. It pays the referrer wallet automatically after the rip.
 
