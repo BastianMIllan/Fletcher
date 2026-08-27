@@ -237,6 +237,30 @@ are decimal strings in 6-decimal base units (JSON has no bigint): `"50000000"` =
    resolved automatically by the worker's heal sweep — you will always reach card-or-refund without
    contacting anyone.
 
+### Pay a rip in $FLETCHER (fee-waived lane)
+
+A rip funded by SELLING the $FLETCHER token skips the pack margin (`feeUsd`) — the deposit is
+just `gachaCost` (CC base + bridge buffer). The sale happens in YOUR wallet; the deposit itself
+is normal USDG into the normal Intake, so everything else about the rip (and its refunds) is
+unchanged.
+
+1. `GET /fletcher-lane` — attempt this lane only when `enabled: true`. The response carries
+   `fletcherToken` and `virtualToken`; `priceUsd` is display-only.
+2. Swap $FLETCHER for EXACTLY your deposit amount of USDG. $FLETCHER's only pool is
+   FLETCHER/VIRTUAL, so route `[FLETCHER, VIRTUAL, USDG]` — two V2 hops on the chain's
+   canonical V2 factory. The UniversalRouter (`V2_SWAP_EXACT_OUT`) executes it in one tx.
+3. `POST /rip` with the usual body, `pricePaidUsdc = gachaCostUsdc =` the margin-free deposit,
+   plus `payFletcher: { swapTxHash }` — the hash of YOUR swap tx from step 2.
+4. The worker verifies the swap on-chain before waiving the fee: sent by `user.base`, net
+   $FLETCHER sold > 0, net USDG received ≥ the deposit, mined within the last 15 minutes, and
+   never used for another rip (one swap funds one rip). An invalid proof is a 400 — pay the
+   normal margin instead.
+5. Approve + `Intake.deposit(sagaId, deposit)` and poll `GET /rip/<id>` exactly as a normal rip.
+
+No referral, gift, or listing fields on this lane. A same-transaction round trip
+(USDG→FLETCHER→USDG) nets zero and does not qualify — the discount requires genuinely selling
+$FLETCHER worth at least the deposit.
+
 ### Inventory and metadata
 
 - `GET /rips/<0xwallet>` — `{ "rips": [...], "sells": [...] }`: your terminal rips and sells, the

@@ -20,6 +20,7 @@ import type { SellInput } from "./orchestrator/sell";
 import { xLinkMessage, xUnlinkMessage, xTagVisibilityMessage, type XLinkStore } from "./xbot";
 import type { PalsArtProvider } from "./pals-art";
 import { packMarginBase } from "./margin";
+import { fletcherLaneOn, fletcherPriceUsd, fletcherTokenAddr, VIRTUAL_TOKEN } from "./fletcher-lane";
 
 /** Env-gated (RIP_MARGIN_ENFORCE=1) margin check for EXTERNAL pack purchases (/rip and
  *  /gift/create). Returns an error string to 400 with, or null to proceed. Off by default so
@@ -245,6 +246,24 @@ export async function route(
     // Full machine catalog with the live CC overlay (price/EV/odds/stock/buyback). Public,
     // 30s-cached in the module — this is what agents + the ACP seller/offerings enumerate.
     return { status: 200, body: await listMachinesLive(), headers: { "cache-control": "public, max-age=30" } };
+  }
+  if (method === "GET" && path === "/fletcher-lane") {
+    // Pay-with-$FLETCHER lane status. The frontend renders the token option ONLY when
+    // `enabled`. priceUsd is DISPLAY-ONLY (DexScreener) — the actual sale is priced by the
+    // DEX pools at execution, so this endpoint can never mis-price money.
+    const on = fletcherLaneOn();
+    const price = on ? await fletcherPriceUsd() : null;
+    return {
+      status: 200,
+      body: {
+        enabled: on,
+        fletcherToken: fletcherTokenAddr(),
+        virtualToken: VIRTUAL_TOKEN,
+        priceUsd: price?.px ?? null,
+        priceAgeMs: price ? Date.now() - price.at : null,
+      },
+      headers: { "cache-control": "public, max-age=10" },
+    };
   }
   if (method === "GET" && (path === "/agents.md" || path === "/agents")) {
     // Public agent-integration docs (docs/AGENTS.md) served as raw markdown, so the ACP
@@ -1366,8 +1385,48 @@ export async function route(
     return { status: s.found ? 200 : 404, body: s };
   }
   if (method === "POST" && path === "/rip") {
-    const input = body as RipInput;
+    const input = body as RipInput & { payFletcher?: { swapTxHash?: string } };
     if (!input || typeof input.id !== "string") return { status: 400, body: { error: "missing/invalid RipInput.id" } };
+    // EXISTS-GUARD (load-bearing): Engine.start unconditionally overwrites a saga back to
+    // await_deposit with a rebuilt ctx — a routine client network-retry of this POST landing
+    // after the deposit confirmed would reset a LIVE saga mid-sweep/bridge. A re-POST of an id
+    // we already know is simply acknowledged; the original saga keeps running untouched.
+    if (await worker.engines?.ripStore?.load(input.id)) {
+      return { status: 202, body: { started: "rip", id: input.id, existing: true } };
+    }
+    if (input.payFletcher !== undefined) {
+      // $FLETCHER LANE: the buyer sold $FLETCHER (in their own wallet, via the router) to fund
+      // this deposit — prove it with the swap tx and the pack margin is waived. The proof
+      // REPLACES enforcePackMargin; an invalid proof is a 400, never a silent fall-through to
+      // a margin-free USDG rip.
+      if (!fletcherLaneOn()) return { status: 400, body: { error: "the $FLETCHER lane is not live" } };
+      const swapTxHash = input.payFletcher?.swapTxHash;
+      if (typeof swapTxHash !== "string" || !/^0x[0-9a-fA-F]{64}$/.test(swapTxHash)) {
+        return { status: 400, body: { error: "payFletcher.swapTxHash required (0x + 64 hex)" } };
+      }
+      if (input.listing || input.gift || input.referrer) {
+        return { status: 400, body: { error: "$FLETCHER pays for plain gacha rips only (no listings, gifts, or referral rips)" } };
+      }
+      if (!input.machineSlug) return { status: 400, body: { error: "missing machineSlug" } };
+      const userBase = input.user?.base;
+      if (typeof userBase !== "string" || !/^0x[0-9a-fA-F]{40}$/.test(userBase)) {
+        return { status: 400, body: { error: "missing/invalid user.base" } };
+      }
+      let paid: bigint, cost: bigint;
+      try {
+        paid = BigInt(String(input.pricePaidUsdc));
+        cost = BigInt(String(input.gachaCostUsdc));
+      } catch {
+        return { status: 400, body: { error: "pricePaidUsdc/gachaCostUsdc must be integer USDG base units" } };
+      }
+      if (paid <= 0n || cost <= 0n || paid < cost) {
+        return { status: 400, body: { error: "pricePaidUsdc must cover gachaCostUsdc" } };
+      }
+      const proofErr = await worker.verifyFletcherRip(swapTxHash, userBase, paid, input.id);
+      if (proofErr) return { status: 400, body: { error: proofErr } };
+      await worker.startRip(input);
+      return { status: 202, body: { started: "rip", id: input.id, lane: "fletcher" } };
+    }
     // MARGIN ENFORCEMENT (env-gated so the frontend can deploy its side first): a gacha-pack
     // rip arriving through this external door must carry the FLETCHER margin — pricePaid at
     // least gachaCost + margin(slug). Listing buys have no machineSlug pricing and internal

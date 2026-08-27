@@ -1117,6 +1117,50 @@ async function main(): Promise<void> {
     if (prevEnforce !== undefined) process.env.RIP_MARGIN_ENFORCE = prevEnforce;
   }
 
+  console.log("\n$FLETCHER pay lane (swap-proof margin waiver)");
+  {
+    const lane = await import("./fletcher-lane");
+    const T = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+    const USER = "0x" + "ab".repeat(20);
+    const OTHER = "0x" + "cd".repeat(20);
+    const USDG = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168";
+    const FL = lane.FLETCHER_TOKEN_DEFAULT;
+    const pad = (a: string) => "0x" + "0".repeat(24) + a.slice(2).toLowerCase();
+    const xfer = (token: string, from: string, to: string, v: bigint) => ({ address: token, topics: [T, pad(from), pad(to)], data: "0x" + v.toString(16) });
+    const now = Date.now();
+    const rcpt = (logs: ReturnType<typeof xfer>[], over: Partial<import("./fletcher-lane").SwapProofReceipt> = {}) => ({
+      status: 1, from: USER, logs, blockTimestampMs: now - 60_000, ...over,
+    });
+    const opts = { user: USER, usdg: USDG, fletcher: FL, minUsdgOut: 25_275_000n, now };
+    // A real exact-output swap: FLETCHER leaves the user, exactly gachaCost USDG arrives.
+    const honest = [xfer(FL, USER, OTHER, 10n ** 22n), xfer(USDG, OTHER, USER, 25_275_000n)];
+    ok(lane.checkSwapProof(rcpt(honest), opts) === null, "swap proof: a genuine FLETCHER sale covering the deposit passes");
+    ok(lane.checkSwapProof(rcpt(honest), { ...opts, minUsdgOut: 25_275_001n }) !== null,
+      "swap proof: one micro-USDG short of the deposit is rejected");
+    ok(lane.checkSwapProof(rcpt(honest, { from: OTHER }), opts) !== null,
+      "swap proof: someone else's swap tx never earns YOUR discount");
+    ok(lane.checkSwapProof(rcpt(honest, { status: 0 }), opts) !== null, "swap proof: a reverted swap is rejected");
+    ok(lane.checkSwapProof(rcpt(honest, { blockTimestampMs: now - 16 * 60_000 }), opts) !== null,
+      "swap proof: a stale swap (>15 min) is rejected — sell and rip in the same session");
+    ok(lane.checkSwapProof(rcpt([xfer(USDG, OTHER, USER, 25_275_000n)]), opts) !== null,
+      "swap proof: USDG arriving WITHOUT selling FLETCHER is rejected (no free discounts)");
+    // NET-delta soundness: a same-tx round trip (buy X, sell X) nets zero on both counts.
+    const roundTrip = [
+      xfer(USDG, USER, OTHER, 25_275_000n), xfer(FL, OTHER, USER, 10n ** 22n),
+      xfer(FL, USER, OTHER, 10n ** 22n), xfer(USDG, OTHER, USER, 25_275_000n),
+    ];
+    ok(lane.checkSwapProof(rcpt(roundTrip), opts) !== null,
+      "swap proof: a same-tx USDG->FLETCHER->USDG round trip nets zero and is rejected");
+    ok(lane.checkSwapProof(rcpt([...honest, xfer(USDG, USER, USER, 10n ** 12n)]), opts) === null,
+      "swap proof: self-transfers cancel in the net math — they neither help nor hurt");
+    // Single-use registry: one swap funds one rip, same-saga retry is idempotent.
+    lane.__resetSwapRegistryForTest();
+    const tx = "0x" + "77".repeat(32);
+    ok(lane.markSwapUsed(tx, "0xsagaA") && lane.markSwapUsed(tx, "0xsagaA") && !lane.markSwapUsed(tx, "0xsagaB"),
+      "swap registry: first claim + same-saga retry pass, a second saga is refused");
+    ok(lane.fletcherLaneOn() === false, "lane is OFF by default — unset env means fully dark");
+  }
+
   console.log("\nPals art gate (reveal-on-mint)");
   {
     // eslint-disable-next-line @typescript-eslint/no-var-requires
