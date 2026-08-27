@@ -9,7 +9,7 @@
 // (already fee-adjusted) and local openPack so the UI runs. Live = drop-in.
 // ============================================================
 import type { Machine, MachineOdds, PackResult, Rarity } from "./types";
-import { MACHINES, SCALPERS_FEE_USD, openPack } from "./engine";
+import { MACHINES, packFeeUsd, openPack } from "./engine";
 
 export const CC_GACHA = process.env.NEXT_PUBLIC_CC_GACHA ?? "https://gacha.collectorcrypt.com";
 export const CC_GACHA_DEV = "https://dev-gacha.collectorcrypt.com";
@@ -64,7 +64,8 @@ function overlayLive(m: Machine, r: Record<string, any> | undefined): Machine {
   return {
     ...m,
     basePriceUsd: base,
-    priceUsd: base + SCALPERS_FEE_USD,
+    feeUsd: packFeeUsd(m.slug),
+    priceUsd: base + packFeeUsd(m.slug),
     evUsd: Math.round(Number(r.ev) || m.evUsd),
     // A noBuyback machine stays 0% no matter what CC's metadata claims — ev90s_500 reports
     // instantBuyback:90 but its vintage cards are not buyback-eligible; advertising 90% here
@@ -103,4 +104,4 @@ export function buybackQuote(valueUsd: number, pctOfValue = 0.85): number {
 }
 
 export const TREASURY_ADDRESS = process.env.SCALPERS_TREASURY ?? "ScaLPtReaSuRyWaLLeT1111111111111111111111111";
-export { SCALPERS_FEE_USD };
+export { packFeeUsd };

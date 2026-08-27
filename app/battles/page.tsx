@@ -10,7 +10,7 @@ import Link from "next/link";
 import { useSignMessage } from "wagmi";
 import { useScalpers } from "@/components/providers";
 import HubParticles from "@/components/HubParticles";
-import { MACHINES, packArt, usd } from "@/lib/engine";
+import { MACHINES, packArt, packFeeUsd, usd } from "@/lib/engine";
 import {
   ripLiveConfig,
   fetchBattles,
@@ -499,7 +499,8 @@ function BattleRow({ r }: { r: BattleLobbyRow }) {
         <div className="bt-row-right">
           <div className="bt-row-cost">
             <span>Cost</span>
-            {usd(r.priceUsd)}
+            {/* r.priceUsd is CC's raw price from the worker — show the sticker the seat actually costs */}
+            {usd(r.priceUsd + packFeeUsd(r.machineSlug))}
           </div>
           <span className={`bt-row-join${open ? "" : " is-watch"}`}>{open ? "JOIN" : "Watch"}</span>
         </div>

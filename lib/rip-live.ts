@@ -9,10 +9,13 @@
 /** MirrorCard (ERC-721) on Robinhood Chain — the contract the user's mirror NFTs live on. */
 export const MIRROR_CARD_ADDRESS = process.env.NEXT_PUBLIC_MIRROR_ADDRESS || "0x0000000000000000000000000000000000000000";
 
-// PRICING MODEL (no markup, no float): the user pays CC's LIVE pack price + a tiny bridge-fee
-// buffer (a few cents). The buffer guarantees the full pack price survives the fast Across
-// bridge (Solana USDC <-> Robinhood USDG); any leftover dust stays in the treasury and offsets
-// gas. The price is fetched from CC AT RIP TIME — never trusted from the UI grid.
+// PRICING MODEL (no float): the user pays CC's LIVE pack price + the FLETCHER margin
+// (packFeeUsd — $2 starter / $5 the rest) + a tiny bridge-fee buffer (a few cents). Only the
+// raw pack price + buffer bridges (Solana USDC <-> Robinhood USDG); the margin never leaves
+// Robinhood and stays in the treasury. The raw price is fetched from CC AT RIP TIME — never
+// trusted from the UI grid; the margin is a deterministic function of the machine slug.
+
+import { packFeeUsd } from "./engine";
 
 export type RipLiveConfig = {
   workerUrl: string; // NEXT_PUBLIC_WORKER_URL — the deployed worker host
@@ -1175,9 +1178,11 @@ export async function buildRip(
   referral?: { wallet: string } // set => a referral rip: +1% of the pack price, wired to this creator
 ): Promise<{ input: RipInput; depositBase: bigint; livePriceUsd: number }> {
   const livePriceUsd = await fetchLivePriceUsd(machine.slug);
-  if (livePriceUsd > machine.priceUsd + 0.01) {
+  // machine.priceUsd is the STICKER (CC base + our margin); the live quote is CC's raw price,
+  // so the drift guard compares raw-to-raw or the margin would mask a real price jump
+  if (livePriceUsd > machine.priceUsd - packFeeUsd(machine.slug) + 0.01) {
     throw new Error(
-      `the pack price changed ($${machine.priceUsd} → $${livePriceUsd}) — refresh the page to see current prices`
+      `the pack price changed ($${machine.priceUsd} → $${livePriceUsd + packFeeUsd(machine.slug)}) — refresh the page to see current prices`
     );
   }
   const ccBase = toUsdcBase(livePriceUsd);
@@ -1185,9 +1190,12 @@ export async function buildRip(
   // Referral gacha: the buyer pays +1% of the pack price on top; that 1% does NOT bridge (it stays on
   // Robinhood and is wired to the creator after the rip). gachaCost (what bridges) is unchanged.
   const referralFee = referral ? ccBase / 100n : 0n;
-  const deposit = bridged + referralFee;
+  // FLETCHER margin ($2 starter / $5 the rest): charged on top, never bridges — the difference
+  // between pricePaid and gachaCost stays in the treasury. Matches the sticker price on the card.
+  const marginBase = toUsdcBase(packFeeUsd(machine.slug));
+  const deposit = bridged + referralFee + marginBase;
   return {
-    depositBase: deposit, // user covers pack + the few-cent network fee (+1% only on a referral link)
+    depositBase: deposit, // pack + margin + the few-cent network fee (+1% only on a referral link)
     livePriceUsd,
     input: {
       id: genSagaId(),
@@ -1309,19 +1317,23 @@ export async function buildGift(
   bind?: GiftBind
 ): Promise<{ input: GiftCreateInput; depositBase: bigint; livePriceUsd: number }> {
   const livePriceUsd = await fetchLivePriceUsd(machine.slug);
-  if (livePriceUsd > machine.priceUsd + 0.01) {
-    throw new Error(`the pack price changed ($${machine.priceUsd} → $${livePriceUsd}) — refresh the page to see current prices`);
+  // sticker (incl. margin) vs raw live quote — same raw-to-raw drift guard as buildRip
+  if (livePriceUsd > machine.priceUsd - packFeeUsd(machine.slug) + 0.01) {
+    throw new Error(`the pack price changed ($${machine.priceUsd} → $${livePriceUsd + packFeeUsd(machine.slug)}) — refresh the page to see current prices`);
   }
   const ccBase = toUsdcBase(livePriceUsd);
   const bridged = ccBase + bridgeFeeBuffer(ccBase);
+  // the buyer pays the sticker: pack + margin; only the raw pack cost bridges
+  const marginBase = toUsdcBase(packFeeUsd(machine.slug));
+  const deposit = bridged + marginBase;
   return {
-    depositBase: bridged,
+    depositBase: deposit,
     livePriceUsd,
     input: {
       id: genSagaId(),
       payer,
       machineSlug: machine.slug,
-      pricePaidUsdc: bridged.toString(),
+      pricePaidUsdc: deposit.toString(),
       gachaCostUsdc: bridged.toString(),
       vaultRecipient: cfg.vaultRecipient,
       name: machine.name,

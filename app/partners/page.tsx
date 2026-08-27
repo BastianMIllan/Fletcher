@@ -36,9 +36,10 @@ const CODE_DEPOSIT = `// every paid flow, same rail
 5. poll every 2-5s to terminal          // completed | auto_sold | refunded`;
 
 const CODE_RIP = `// deposit math (6-decimal base units, sent as strings)
-ccBase  = round(priceUsd * 1e6)      // live price from GET /machines
-buffer  = 250000 + ccBase / 1000     // $0.25 + 0.10% bridge buffer
-deposit = ccBase + buffer            // + your 1% referral fee if attached
+ccBase    = round(basePriceUsd * 1e6)   // CC's RAW price from GET /machines
+buffer    = 250000 + ccBase / 1000      // $0.25 + 0.10% bridge buffer
+gachaCost = ccBase + buffer             // what bridges (gachaCostUsdc)
+deposit   = gachaCost + feeUsd * 1e6    // + FLETCHER pack margin (+ 1% referral if attached)
 
 POST /rip
 {

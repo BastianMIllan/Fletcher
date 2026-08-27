@@ -8,7 +8,12 @@ import { ripPoints } from "./points";
 // base price, with NO added markup: user pays exactly the CC base.
 //   $25->$25 · $50->$50 · $100->$100 · $250->$250 · $1000->$1000
 // ============================================================
-export const SCALPERS_FEE_USD = 0; // no markup — we pass CC's price straight through
+/** FLETCHER margin per pack, in USD ON TOP of CC's live price. The margin never bridges —
+ *  gachaCostUsdc stays the raw CC price and the difference stays in the treasury.
+ *  Starter runs cheaper on purpose; everything else carries the standard margin. */
+export const packFeeUsd = (slug: string): number => (slug === "pokemon_25" ? 2 : 5);
+/** @deprecated flat fee replaced by per-pack packFeeUsd — kept so old imports fail loudly in review, not silently */
+export const SCALPERS_FEE_USD = 0;
 
 // ---- CC instant-buyback window (see CC-FINDINGS.md) ----
 // CC's buyback only honours cards won from a pack, and only within 72h of the rip.
@@ -76,8 +81,8 @@ function machine(
     name,
     category: "Pokemon",
     basePriceUsd,
-    feeUsd: SCALPERS_FEE_USD,
-    priceUsd: basePriceUsd + SCALPERS_FEE_USD,
+    feeUsd: packFeeUsd(slug),
+    priceUsd: basePriceUsd + packFeeUsd(slug),
     evUsd,
     buybackPct: 85,
     stock,
