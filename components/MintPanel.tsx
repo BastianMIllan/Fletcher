@@ -1,28 +1,35 @@
 "use client";
 
-// FLETCHER PASS mint widget for /mint. The two wallet writes (ERC-20 approve -> mint)
-// follow the app's proven wagmi pattern from StakePanel.tsx / lib/useRipLive.ts: one-time
-// infinite approve (skipped when the allowance already covers the cost), receipt wait,
-// then a stale-node allowance re-poll before the follow-up write — a load-balanced RPC
-// can revert the mint if it hasn't seen the approve yet.
+// FLETCHPALS mint widget for /mint. Two payment lanes — ETH and $FLETCHER — sharing one id run
+// and one 2,222 cap. The $FLETCHER lane's two wallet writes (ERC-20 approve -> mint) follow the
+// app's proven wagmi pattern from StakePanel.tsx / lib/useRipLive.ts: one-time infinite approve
+// (skipped when the allowance already covers the cost), receipt wait, then a stale-node allowance
+// re-poll before the follow-up write — a load-balanced RPC can revert the mint if it hasn't seen
+// the approve yet. The ETH lane is a single write carrying msg.value.
 //
-// On-chain truth polled every ~15s: totalSupply (the 2,222 progress bar) and the wallet's
-// $FLETCHER balance. Cost math is all bigint (qty * PASS_PRICE) — no float ever touches it.
+// PRICES ARE READ LIVE, never hardcoded: the owner reprices on-chain whenever $FLETCHER moves
+// against ETH. Whatever price this panel last displayed is what it passes as mintWithFletcher's
+// ceiling, so a repricing mid-confirm reverts the transaction instead of quietly charging more
+// against the standing max approval. Same story on the ETH lane, where a raised price simply
+// makes msg.value short. Both cases surface as "the price just changed" and a fresh quote.
+//
+// All money math is bigint (qty * unitPrice) — no float ever touches it.
 
 import { useCallback, useMemo, useState } from "react";
-import { useAccount, usePublicClient, useReadContract, useWriteContract } from "wagmi";
-import { formatUnits } from "viem";
+import { useAccount, useBalance, usePublicClient, useReadContract, useWriteContract } from "wagmi";
+import { formatEther, formatUnits } from "viem";
 import { ROBINHOOD_CHAIN_ID } from "@/lib/chain";
 import {
   passAddr,
   FLETCHER_TOKEN,
   FLETCHER_DECIMALS,
-  PASS_PRICE,
-  PASS_PRICE_TOKENS,
+  FALLBACK_ETH_PRICE,
+  FALLBACK_FLETCHER_PRICE,
   PASS_MAX_SUPPLY,
   PASS_MAX_PER_TX,
   PASS_ERC20_ABI,
   PASS_ABI,
+  type PayWith,
 } from "@/lib/pass";
 
 type Phase = "idle" | "approving" | "minting";
@@ -30,21 +37,30 @@ type Phase = "idle" | "approving" | "minting";
 const fmtTok = (base: bigint): string =>
   Number(formatUnits(base, FLETCHER_DECIMALS)).toLocaleString("en-US", { maximumFractionDigits: 2 });
 
+/** ETH needs precision (0.004), $FLETCHER needs thousands separators. */
+const fmtEth = (wei: bigint): string => {
+  const n = Number(formatEther(wei));
+  return n.toLocaleString("en-US", { maximumFractionDigits: 5 });
+};
+
 export default function MintPanel() {
   const pass = passAddr();
   const { address, isConnected } = useAccount();
   const publicClient = usePublicClient({ chainId: ROBINHOOD_CHAIN_ID });
   const { writeContractAsync } = useWriteContract();
 
-  // ---- on-chain truth: live supply + wallet $FLETCHER balance (poll ~15s) ----
-  const { data: supplyRaw, refetch: refetchSupply } = useReadContract({
-    address: pass ?? undefined,
-    abi: PASS_ABI,
-    functionName: "totalSupply",
+  // ---- on-chain truth: supply, BOTH live prices, and the wallet's two balances (poll ~15s) ----
+  const reads = { chainId: ROBINHOOD_CHAIN_ID, query: { enabled: !!pass, refetchInterval: 15_000 } } as const;
+  const { data: supplyRaw, refetch: refetchSupply } = useReadContract({ address: pass ?? undefined, abi: PASS_ABI, functionName: "totalSupply", ...reads });
+  const { data: ethPriceRaw, refetch: refetchEthPrice } = useReadContract({ address: pass ?? undefined, abi: PASS_ABI, functionName: "ethPrice", ...reads });
+  const { data: fletPriceRaw, refetch: refetchFletPrice } = useReadContract({ address: pass ?? undefined, abi: PASS_ABI, functionName: "fletcherPrice", ...reads });
+
+  const { data: ethBal, refetch: refetchEthBal } = useBalance({
+    address,
     chainId: ROBINHOOD_CHAIN_ID,
-    query: { enabled: !!pass, refetchInterval: 15_000 },
+    query: { enabled: !!pass && !!address, refetchInterval: 15_000 },
   });
-  const { data: balRaw, refetch: refetchBal } = useReadContract({
+  const { data: tokBalRaw, refetch: refetchTokBal } = useReadContract({
     address: FLETCHER_TOKEN,
     abi: PASS_ERC20_ABI,
     functionName: "balanceOf",
@@ -54,11 +70,13 @@ export default function MintPanel() {
   });
 
   const minted = typeof supplyRaw === "bigint" ? Number(supplyRaw) : null; // null = not loaded yet
-  const balance = typeof balRaw === "bigint" ? balRaw : 0n;
+  const ethPrice = typeof ethPriceRaw === "bigint" ? ethPriceRaw : null;
+  const fletPrice = typeof fletPriceRaw === "bigint" ? fletPriceRaw : null;
   const remaining = minted !== null ? Math.max(0, PASS_MAX_SUPPLY - minted) : PASS_MAX_SUPPLY;
   const soldOut = minted !== null && minted >= PASS_MAX_SUPPLY;
 
   // ---- widget state ----
+  const [payWith, setPayWith] = useState<PayWith>("eth");
   const [qty, setQty] = useState(1);
   const [phase, setPhase] = useState<Phase>("idle");
   const [err, setErr] = useState<string | null>(null);
@@ -66,76 +84,123 @@ export default function MintPanel() {
 
   const maxQty = Math.max(1, Math.min(PASS_MAX_PER_TX, remaining));
   const boundedQty = Math.max(1, Math.min(qty, maxQty));
-  const cost = useMemo(() => BigInt(boundedQty) * PASS_PRICE, [boundedQty]);
-  const insufficient = isConnected && balance < cost;
+
+  // A price of 0 means the owner closed that lane — the contract's pause switch.
+  const unitPrice = payWith === "eth" ? ethPrice : fletPrice;
+  const laneClosed = unitPrice === 0n;
+  const pricesLoading = ethPrice === null || fletPrice === null;
+  const cost = useMemo(() => (unitPrice === null ? null : BigInt(boundedQty) * unitPrice), [unitPrice, boundedQty]);
+  const balance = payWith === "eth" ? (ethBal?.value ?? 0n) : typeof tokBalRaw === "bigint" ? tokBalRaw : 0n;
+  const insufficient = isConnected && cost !== null && balance < cost;
 
   const busy = phase !== "idle";
-  const step = (d: number) => {
+  const clear = () => {
+    setErr(null);
     setNote(null);
+  };
+  const step = (d: number) => {
+    clear();
     setQty((q) => Math.max(1, Math.min(q + d, maxQty)));
+  };
+  const pickLane = (l: PayWith) => {
+    clear();
+    setPayWith(l);
+  };
+
+  const refetchAll = () => {
+    void refetchSupply();
+    void refetchEthPrice();
+    void refetchFletPrice();
+    void refetchEthBal();
+    void refetchTokBal();
   };
 
   const doMint = useCallback(async () => {
-    if (!pass || !address || !publicClient || soldOut) return;
-    setErr(null);
-    setNote(null);
+    if (!pass || !address || !publicClient || soldOut || unitPrice === null || cost === null || laneClosed) return;
+    clear();
     try {
-      if (balance < cost) throw new Error("cost exceeds your $FLETCHER balance");
-      // Fresh supply read at submit time — the 15s poll can be a full sellout stale, and a
-      // doomed mint still burns the user's gas.
-      const fresh = (await publicClient.readContract({
-        address: pass,
-        abi: PASS_ABI,
-        functionName: "totalSupply",
-      })) as bigint;
+      if (balance < cost) throw new Error(`cost exceeds your ${payWith === "eth" ? "ETH" : "$FLETCHER"} balance`);
+      // Fresh supply read at submit time — the 15s poll can be a full sellout stale, and a doomed
+      // mint still burns the user's gas.
+      const fresh = (await publicClient.readContract({ address: pass, abi: PASS_ABI, functionName: "totalSupply" })) as bigint;
       const left = PASS_MAX_SUPPLY - Number(fresh);
-      if (left <= 0) throw new Error("sold out — all 2,222 Passes are minted");
-      if (boundedQty > left) throw new Error(`only ${left} Pass${left === 1 ? "" : "es"} left — lower the quantity`);
-      // 1) One-time infinite approve (skipped when the allowance already covers the cost),
-      // with the stale-node re-poll before the mint.
-      setPhase("approving");
-      const readAllowance = async () =>
-        (await publicClient.readContract({
-          address: FLETCHER_TOKEN,
-          abi: PASS_ERC20_ABI,
-          functionName: "allowance",
-          args: [address, pass],
-        })) as bigint;
-      if ((await readAllowance()) < cost) {
-        const approveHash = await writeContractAsync({
-          address: FLETCHER_TOKEN,
-          abi: PASS_ERC20_ABI,
-          functionName: "approve",
-          args: [pass, (1n << 256n) - 1n],
+      if (left <= 0) throw new Error("sold out — all 2,222 Pals are minted");
+      if (boundedQty > left) throw new Error(`only ${left} Pal${left === 1 ? "" : "s"} left — lower the quantity`);
+
+      setPhase("minting");
+      let hash: `0x${string}`;
+
+      if (payWith === "eth") {
+        // One write. Overpayment would be refunded by the contract, but we send exactly the quote.
+        hash = await writeContractAsync({
+          address: pass,
+          abi: PASS_ABI,
+          functionName: "mintWithEth",
+          args: [BigInt(boundedQty)],
+          value: cost,
           chainId: ROBINHOOD_CHAIN_ID,
         });
-        await publicClient.waitForTransactionReceipt({ hash: approveHash });
-        for (let i = 0; i < 15 && (await readAllowance()) < cost; i++) {
-          await new Promise((r) => setTimeout(r, 1500));
+      } else {
+        // 1) One-time infinite approve (skipped when the allowance already covers the cost), with
+        // the stale-node re-poll before the mint.
+        setPhase("approving");
+        const readAllowance = async () =>
+          (await publicClient.readContract({
+            address: FLETCHER_TOKEN,
+            abi: PASS_ERC20_ABI,
+            functionName: "allowance",
+            args: [address, pass],
+          })) as bigint;
+        if ((await readAllowance()) < cost) {
+          const approveHash = await writeContractAsync({
+            address: FLETCHER_TOKEN,
+            abi: PASS_ERC20_ABI,
+            functionName: "approve",
+            args: [pass, (1n << 256n) - 1n],
+            chainId: ROBINHOOD_CHAIN_ID,
+          });
+          await publicClient.waitForTransactionReceipt({ hash: approveHash });
+          for (let i = 0; i < 15 && (await readAllowance()) < cost; i++) {
+            await new Promise((r) => setTimeout(r, 1500));
+          }
         }
+        // 2) The ceiling is the price THIS PANEL SHOWED. If the owner repriced upward in the
+        // meantime the contract reverts rather than charging the new price against the max
+        // approval — the whole reason mintWithFletcher takes a second argument.
+        setPhase("minting");
+        hash = await writeContractAsync({
+          address: pass,
+          abi: PASS_ABI,
+          functionName: "mintWithFletcher",
+          args: [BigInt(boundedQty), unitPrice],
+          chainId: ROBINHOOD_CHAIN_ID,
+        });
       }
-      // 2) mint(qty) — the contract pulls qty * 45,000 $FLETCHER and mints sequential ids.
-      setPhase("minting");
-      const hash = await writeContractAsync({
-        address: pass,
-        abi: PASS_ABI,
-        functionName: "mint",
-        args: [BigInt(boundedQty)],
-        chainId: ROBINHOOD_CHAIN_ID,
-      });
+
       await publicClient.waitForTransactionReceipt({ hash });
       setNote(
-        `Minted ${boundedQty} Fletcher Pass${boundedQty === 1 ? "" : "es"}! Each one is a ticket in every hourly giveaway from the next snapshot on.`
+        `Minted ${boundedQty} Pal${boundedQty === 1 ? "" : "s"}! Each one is a ticket in every hourly giveaway from the next snapshot on.`,
       );
-      void refetchSupply();
-      void refetchBal();
+      refetchAll();
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      setErr(/user rejected|user denied|rejected the request/i.test(msg) ? "Transaction rejected in your wallet." : msg);
+      if (/user rejected|user denied|rejected the request/i.test(msg)) {
+        setErr("Transaction rejected in your wallet.");
+      } else if (/price moved|underpaid/i.test(msg)) {
+        // Both lanes' repricing guards land here. Pull the new numbers so the quote on screen is
+        // the one the next attempt will actually pay.
+        refetchAll();
+        setErr("The mint price just changed — the quote above has been refreshed. Check it and try again.");
+      } else if (/mint closed/i.test(msg)) {
+        refetchAll();
+        setErr("This payment option was just closed. Try the other one.");
+      } else {
+        setErr(msg);
+      }
     } finally {
       setPhase("idle");
     }
-  }, [pass, address, publicClient, soldOut, balance, cost, boundedQty, writeContractAsync, refetchSupply, refetchBal]);
+  }, [pass, address, publicClient, soldOut, balance, cost, unitPrice, laneClosed, payWith, boundedQty, writeContractAsync]);
 
   // ---- "minting soon" state: no contract deployed yet ----
   if (!pass) {
@@ -155,10 +220,11 @@ export default function MintPanel() {
           <div className="fp-bar-fill" style={{ width: "0%" }} />
         </div>
         <p className="fp-dim">
-          The Fletcher Pass contract deploys shortly. You&apos;ll mint right here with $FLETCHER —
-          no allowlist, no per-wallet cap, first come first minted. Every Pass hides a rarity —
-          Common, Uncommon, or Mythic, worth 1–3 giveaway tickets — revealed once all 2,222 are
-          gone.
+          The FLETCHPALS contract deploys shortly. You&apos;ll mint right here with{" "}
+          <b className="fp-green">{FALLBACK_ETH_PRICE} ETH</b> or{" "}
+          <b className="fp-green">{FALLBACK_FLETCHER_PRICE.toLocaleString("en-US")} $FLETCHER</b> — no allowlist, no
+          per-wallet cap, first come first minted. Every Pal hides a rarity — Common, Uncommon or Mythic, worth 1–3
+          giveaway tickets — revealed once all 2,222 are gone.
         </p>
         <button className="sc-btn sc-btn-primary fp-mintbtn" disabled>
           Minting opens soon
@@ -168,6 +234,13 @@ export default function MintPanel() {
   }
 
   const pct = minted !== null ? Math.min(100, (minted / PASS_MAX_SUPPLY) * 100) : 0;
+  const priceLabel = (lane: PayWith): string => {
+    const p = lane === "eth" ? ethPrice : fletPrice;
+    if (p === null) return "…";
+    if (p === 0n) return "closed";
+    return lane === "eth" ? `${fmtEth(p)} ETH` : `${fmtTok(p)} $FLETCHER`;
+  };
+  const costLabel = cost === null ? "…" : payWith === "eth" ? `${fmtEth(cost)} ETH` : `${fmtTok(cost)} $FLETCHER`;
 
   return (
     <div className="fp-panel">
@@ -176,7 +249,8 @@ export default function MintPanel() {
       {/* ---- live supply ---- */}
       <div className="fp-supply">
         <span className="mono fp-supply-n">
-          {minted !== null ? minted.toLocaleString("en-US") : "—"} <span className="fp-cap">/ {PASS_MAX_SUPPLY.toLocaleString("en-US")}</span>
+          {minted !== null ? minted.toLocaleString("en-US") : "—"}{" "}
+          <span className="fp-cap">/ {PASS_MAX_SUPPLY.toLocaleString("en-US")}</span>
         </span>
         <span className="fp-supply-k">{minted === null ? "syncing…" : soldOut ? "sold out" : `${remaining.toLocaleString("en-US")} left`}</span>
       </div>
@@ -184,26 +258,56 @@ export default function MintPanel() {
         <div className="fp-bar-fill" style={{ width: `${pct}%` }} />
       </div>
 
+      {/* ---- pay with: two lanes, live prices ---- */}
+      <div className="fp-lanes" role="group" aria-label="Payment currency">
+        <button
+          type="button"
+          className={`fp-lane${payWith === "eth" ? " fp-lane-on" : ""}`}
+          disabled={busy || ethPrice === 0n}
+          onClick={() => pickLane("eth")}
+          aria-pressed={payWith === "eth"}
+        >
+          <span className="fp-lane-k">Pay in ETH</span>
+          <span className="mono fp-lane-p">{priceLabel("eth")}</span>
+        </button>
+        <button
+          type="button"
+          className={`fp-lane${payWith === "fletcher" ? " fp-lane-on" : ""}`}
+          disabled={busy || fletPrice === 0n}
+          onClick={() => pickLane("fletcher")}
+          aria-pressed={payWith === "fletcher"}
+        >
+          <span className="fp-lane-k">
+            Pay in $FLETCHER {fletPrice !== 0n && <b className="fp-lane-tag">CHEAPER</b>}
+          </span>
+          <span className="mono fp-lane-p">{priceLabel("fletcher")}</span>
+        </button>
+      </div>
+
       {!isConnected ? (
-        <p className="fp-dim">Connect your wallet to mint with $FLETCHER.</p>
+        <p className="fp-dim">Connect your wallet to mint.</p>
+      ) : laneClosed ? (
+        <p className="fp-dim">
+          This payment option is closed right now — switch to {payWith === "eth" ? "$FLETCHER" : "ETH"} above.
+        </p>
       ) : (
         <>
           {/* ---- quantity stepper ---- */}
           <div className="fp-steprow">
-            <button className="fp-stepbtn" disabled={busy || soldOut || boundedQty <= 1} onClick={() => step(-1)} aria-label="One fewer Pass">
+            <button className="fp-stepbtn" disabled={busy || soldOut || boundedQty <= 1} onClick={() => step(-1)} aria-label="One fewer Pal">
               −
             </button>
             <div className="fp-qty mono" aria-live="polite">
               {boundedQty}
             </div>
-            <button className="fp-stepbtn" disabled={busy || soldOut || boundedQty >= maxQty} onClick={() => step(1)} aria-label="One more Pass">
+            <button className="fp-stepbtn" disabled={busy || soldOut || boundedQty >= maxQty} onClick={() => step(1)} aria-label="One more Pal">
               +
             </button>
             <button
               className="fp-stepmax"
               disabled={busy || soldOut || boundedQty >= maxQty}
               onClick={() => {
-                setNote(null);
+                clear();
                 setQty(maxQty);
               }}
             >
@@ -211,36 +315,38 @@ export default function MintPanel() {
             </button>
           </div>
           <p className="fp-fine">
-            Up to {PASS_MAX_PER_TX} per transaction — no wallet cap. Rarity (1–3 giveaway
-            tickets) is revealed at sellout; the odds were committed before mint.
+            Up to {PASS_MAX_PER_TX} per transaction — no wallet cap. Rarity (1–3 giveaway tickets) is revealed at
+            sellout; the odds were committed before mint.
           </p>
 
           {/* ---- cost readout ---- */}
           <div className="fp-kv">
-            <span>Cost ({boundedQty} × {PASS_PRICE_TOKENS.toLocaleString("en-US")})</span>
-            <b className="mono fp-green">{(boundedQty * PASS_PRICE_TOKENS).toLocaleString("en-US")} $FLETCHER</b>
+            <span>
+              Cost ({boundedQty} × {priceLabel(payWith)})
+            </span>
+            <b className="mono fp-green">{costLabel}</b>
           </div>
           <div className="fp-kv">
             <span>Wallet balance</span>
-            <b className="mono">{fmtTok(balance)} $FLETCHER</b>
+            <b className="mono">{payWith === "eth" ? `${fmtEth(balance)} ETH` : `${fmtTok(balance)} $FLETCHER`}</b>
           </div>
 
           <button
             className="sc-btn sc-btn-primary fp-mintbtn"
-            disabled={busy || soldOut || insufficient || minted === null}
+            disabled={busy || soldOut || insufficient || minted === null || pricesLoading}
             onClick={() => void doMint()}
           >
             {phase === "approving"
               ? "Approving in your wallet…"
               : phase === "minting"
                 ? "Minting…"
-                : minted === null
-                  ? "Syncing supply…"
+                : minted === null || pricesLoading
+                  ? "Syncing…"
                   : soldOut
                     ? "Sold out"
                     : insufficient
-                      ? "Not enough $FLETCHER"
-                      : `Mint ${boundedQty} Pass${boundedQty === 1 ? "" : "es"}`}
+                      ? `Not enough ${payWith === "eth" ? "ETH" : "$FLETCHER"}`
+                      : `Mint ${boundedQty} Pal${boundedQty === 1 ? "" : "s"}`}
           </button>
 
           {err && <div className="fp-err">{err}</div>}
