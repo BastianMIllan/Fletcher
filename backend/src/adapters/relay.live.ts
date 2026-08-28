@@ -17,7 +17,6 @@ import { type BridgeRouter, bridgeDepositLandedError } from "./bridge";
 import type { BridgeRoute, Chain } from "../orchestrator/types";
 
 const RELAY_API = (process.env.RELAY_API || "https://api.relay.link").replace(/\/+$/, "");
-const ROBINHOOD_CHAIN_ID = 4663;
 const SOLANA_CHAIN_ID = Number(process.env.RELAY_SOLANA_CHAIN_ID || 792703809); // Relay's Solana id
 const ROUTE: BridgeRoute = "intent";
 const FILL_TIMEOUT_MS = Number(process.env.RELAY_FILL_TIMEOUT_MS || 180_000);
@@ -75,9 +74,10 @@ export function fileRelayStore(path: string): RelayStore {
 }
 
 export type LiveRelayConfig = {
-  evm: { signer: Signer }; // Robinhood treasury/operator signer (ethers)
-  evmRecipient: string; // treasury Robinhood address — recipient when bridging INTO Robinhood
-  usdgToken: string; // USDG on Robinhood (origin token for Robinhood->Solana)
+  evm: { signer: Signer }; // EVM treasury/operator signer (ethers) — chain per evmChainId
+  evmChainId: number; // the EVM chain this worker settles on (4663 Robinhood, 8453 Base, 56 BSC)
+  evmRecipient: string; // treasury EVM address — recipient when bridging INTO the EVM chain
+  usdgToken: string; // the EVM stablecoin (origin token for EVM->Solana): USDG / USDC / USDT
   solUsdc: string; // USDC mint on Solana (dest token for Robinhood->Solana)
   solana: RelaySolana;
   store?: RelayStore;
@@ -210,8 +210,8 @@ export function relayBridge(cfg: LiveRelayConfig): BridgeRouter {
     const body = {
       user: fromSolana ? cfg.solana.recipientOwner() : await cfg.evm.signer.getAddress(),
       recipient: input.to === "solana" ? cfg.solana.recipientOwner() : cfg.evmRecipient,
-      originChainId: fromSolana ? SOLANA_CHAIN_ID : ROBINHOOD_CHAIN_ID,
-      destinationChainId: input.to === "solana" ? SOLANA_CHAIN_ID : ROBINHOOD_CHAIN_ID,
+      originChainId: fromSolana ? SOLANA_CHAIN_ID : cfg.evmChainId,
+      destinationChainId: input.to === "solana" ? SOLANA_CHAIN_ID : cfg.evmChainId,
       originCurrency: fromSolana ? cfg.solUsdc : cfg.usdgToken,
       destinationCurrency: input.to === "solana" ? cfg.solUsdc : cfg.usdgToken,
       amount: input.amount.toString(),

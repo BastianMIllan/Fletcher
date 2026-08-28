@@ -9,6 +9,12 @@ try {
 // The Robinhood deployer + worker/operator signer (0x-hex). DEPLOYER_PRIVATE_KEY kept as a legacy alias.
 const RAW_PK = process.env.ROBINHOOD_PRIVATE_KEY || process.env.DEPLOYER_PRIVATE_KEY || "";
 const PK = RAW_PK ? [RAW_PK.startsWith("0x") ? RAW_PK : `0x${RAW_PK}`] : [];
+// Per-chain deployer keys for the multichain rollout — fall back to the shared key if a
+// chain-specific one isn't set (an EVM address is chain-independent). Set BASE_PRIVATE_KEY /
+// BSC_PRIVATE_KEY to isolate each chain's treasury.
+const keyOr = (raw) => (raw ? [raw.startsWith("0x") ? raw : `0x${raw}`] : PK);
+const BASE_PK = keyOr(process.env.BASE_PRIVATE_KEY);
+const BSC_PK = keyOr(process.env.BSC_PRIVATE_KEY);
 
 /** @type {import('hardhat/config').HardhatUserConfig} */
 module.exports = {
@@ -42,11 +48,31 @@ module.exports = {
       chainId: 46630,
       accounts: PK,
     },
+    // MULTICHAIN — Base mainnet (chainId 8453, ETH gas, 6-dec USDC). Deploy with:
+    //   npx hardhat run scripts/deploy.cjs --network base
+    // (set USDC=0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913, OWNER/TREASURY as desired).
+    base: {
+      url: process.env.BASE_RPC || "https://mainnet.base.org",
+      chainId: 8453,
+      accounts: BASE_PK,
+    },
+    // BSC mainnet (chainId 56, BNB gas, 18-dec USDT/USDC). Deploy with:
+    //   npx hardhat run scripts/deploy.cjs --network bsc
+    // (set USDC=<BSC USDT 0x55d3…7955 or USDC 0x8AC7…580d>).
+    bsc: {
+      url: process.env.BSC_RPC || "https://bsc-dataseed.binance.org",
+      chainId: 56,
+      accounts: BSC_PK,
+    },
   },
   // Blockscout verification (robinhoodchain.blockscout.com). Verify with:
   //   npx hardhat verify --network robinhood <address> <constructor args>
   etherscan: {
-    apiKey: { robinhood: "blockscout" },
+    apiKey: {
+      robinhood: "blockscout",
+      base: process.env.BASESCAN_API_KEY || "",
+      bsc: process.env.BSCSCAN_API_KEY || "",
+    },
     customChains: [
       {
         network: "robinhood",

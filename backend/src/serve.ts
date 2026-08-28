@@ -172,6 +172,10 @@ async function main(): Promise<void> {
 
   const cfg: LiveConfig = {
     evm: { signer },
+    // MULTICHAIN: which EVM chain this worker settles on. Unset => 4663 (Robinhood), so the live
+    // worker is untouched. A Base worker sets EVM_CHAIN_ID=8453; a BSC worker sets 56 + STABLECOIN_DECIMALS=18.
+    evmChainId: process.env.EVM_CHAIN_ID ? Number(process.env.EVM_CHAIN_ID) : 4663,
+    stablecoinDecimals: process.env.STABLECOIN_DECIMALS ? Number(process.env.STABLECOIN_DECIMALS) : 6,
     mirror: { address: env("MIRROR_ADDR"), abi: abiOf(process.env.MIRROR_ABI || "artifacts/contracts/MirrorCard.sol/MirrorCard.json") },
     intake: { address: env("INTAKE_ADDR"), abi: abiOf(process.env.INTAKE_ABI || "artifacts/contracts/Intake.sol/Intake.json") },
     usdc: env("USDC"),

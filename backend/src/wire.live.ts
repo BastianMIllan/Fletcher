@@ -30,7 +30,13 @@ import type { CcAdapter } from "./adapters/cc";
 import type { Signer } from "ethers";
 
 export type LiveConfig = {
-  evm: { signer: Signer }; // Base treasury/operator signer (ethers, connected to a provider)
+  evm: { signer: Signer }; // EVM treasury/operator signer (ethers, connected to a provider)
+  /** The EVM chain this worker settles on: 4663 Robinhood (default), 8453 Base, 56 BSC. Threaded
+   *  into the bridge (origin/dest chain id) and GET /config. Defaults to Robinhood everywhere. */
+  evmChainId?: number;
+  /** Decimals of the EVM stablecoin (6 for USDG/Base-USDC, 18 for BSC USDT/USDC). Defaults to 6.
+   *  The Solana leg is always 6-dec USDC; this only affects the EVM-side deposit/sweep math. */
+  stablecoinDecimals?: number;
   mirror: { address: string; abi: ReadonlyArray<unknown> };
   intake: { address: string; abi: ReadonlyArray<unknown> };
   usdc: string;
@@ -102,11 +108,13 @@ function buildBridge(cfg: LiveConfig) {
   }
 
   const solUsdc = process.env.SOLANA_USDC || "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+  const evmChainId = cfg.evmChainId ?? 4663;
   const mkRelay = () =>
     relayBridge({
-      evm: { signer: cfg.evm.signer }, // Robinhood treasury/operator signer
-      evmRecipient: cfg.treasury, // treasury Robinhood addr — recipient when bridging INTO Robinhood
-      usdgToken: cfg.usdc, // USDG on Robinhood
+      evm: { signer: cfg.evm.signer }, // EVM treasury/operator signer
+      evmChainId,
+      evmRecipient: cfg.treasury, // treasury EVM addr — recipient when bridging INTO the EVM chain
+      usdgToken: cfg.usdc, // the EVM stablecoin
       solUsdc,
       solana: relaySolana({ connection, treasury, log }),
       // DURABLE: the deposit->fill window must survive a worker crash (double-deposit guard + requestId).
@@ -116,6 +124,7 @@ function buildBridge(cfg: LiveConfig) {
   const mkDebridge = () =>
     debridgeBridge({
       evm: { signer: cfg.evm.signer },
+      evmChainId,
       evmRecipient: cfg.treasury,
       usdgToken: cfg.usdc,
       solUsdc,

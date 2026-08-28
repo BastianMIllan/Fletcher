@@ -18,7 +18,6 @@ import { type BridgeRouter, bridgeDepositLandedError } from "./bridge";
 import type { BridgeRoute, Chain } from "../orchestrator/types";
 
 const DEBRIDGE_API = (process.env.DEBRIDGE_API || "https://dln.debridge.finance/v1.0").replace(/\/+$/, "");
-const ROBINHOOD_CHAIN_ID = 4663;
 const SOLANA_CHAIN_ID = Number(process.env.DEBRIDGE_SOLANA_CHAIN_ID || 7565164); // deBridge's Solana id
 const ROUTE: BridgeRoute = "intent";
 const FILL_TIMEOUT_MS = Number(process.env.DEBRIDGE_FILL_TIMEOUT_MS || 180_000);
@@ -71,9 +70,10 @@ export function fileDebridgeStore(path: string): DebridgeStore {
 }
 
 export type LiveDebridgeConfig = {
-  evm: { signer: Signer }; // Robinhood treasury/operator signer (ethers)
-  evmRecipient: string; // treasury Robinhood address — recipient when bridging INTO Robinhood
-  usdgToken: string; // USDG on Robinhood
+  evm: { signer: Signer }; // EVM treasury/operator signer (ethers) — chain per evmChainId
+  evmChainId: number; // the EVM chain this worker settles on (4663 Robinhood, 8453 Base, 56 BSC)
+  evmRecipient: string; // treasury EVM address — recipient when bridging INTO the EVM chain
+  usdgToken: string; // the EVM stablecoin: USDG / USDC / USDT
   solUsdc: string; // USDC mint on Solana
   solanaOwner: string; // treasury Solana owner (base58)
   solana: DebridgeSolana;
@@ -140,10 +140,10 @@ export function debridgeBridge(cfg: LiveDebridgeConfig): BridgeRouter {
     const fromSolana = input.from === "solana";
     const evmAddr = fromSolana ? "" : await cfg.evm.signer.getAddress();
     const params: Record<string, string> = {
-      srcChainId: String(fromSolana ? SOLANA_CHAIN_ID : ROBINHOOD_CHAIN_ID),
+      srcChainId: String(fromSolana ? SOLANA_CHAIN_ID : cfg.evmChainId),
       srcChainTokenIn: fromSolana ? cfg.solUsdc : cfg.usdgToken,
       srcChainTokenInAmount: "auto", // EXACT-OUTPUT: deBridge computes the input for the exact dst amount
-      dstChainId: String(input.to === "solana" ? SOLANA_CHAIN_ID : ROBINHOOD_CHAIN_ID),
+      dstChainId: String(input.to === "solana" ? SOLANA_CHAIN_ID : cfg.evmChainId),
       dstChainTokenOut: input.to === "solana" ? cfg.solUsdc : cfg.usdgToken,
       dstChainTokenOutAmount: input.amount.toString(),
       dstChainTokenOutRecipient: input.to === "solana" ? cfg.solanaOwner : cfg.evmRecipient,

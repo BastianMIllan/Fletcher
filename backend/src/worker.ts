@@ -949,8 +949,8 @@ export class Worker {
       mirror: this.cfg.mirror.address,
       mover: this.cfg.desk ?? this.cfg.treasury,
       intake: this.cfg.intake.address,
-      usdg: this.cfg.usdc, // USDG on Robinhood Chain (the LiveConfig field predates the rename)
-      chainId: 4663,
+      usdg: this.cfg.usdc, // the EVM stablecoin (field name predates multichain: USDG/USDC/USDT)
+      chainId: this.cfg.evmChainId ?? 4663,
       ...(process.env.VAULT_ADDRESS ? { vaultRecipient: process.env.VAULT_ADDRESS } : {}),
     };
   }
