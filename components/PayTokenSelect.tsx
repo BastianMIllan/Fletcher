@@ -11,12 +11,16 @@
 // deposit, not the sticker.
 
 import { useEffect, useState } from "react";
+import { useAccount } from "wagmi";
 import { STOCKS, stockBySymbol, canPayWithStock } from "@/lib/stocks";
 import { quoteStockForExactUsdg, fmtStock } from "@/lib/stock-swap";
 import { fetchFletcherLane, quoteFletcherForExactUsdg, fmtFletcher, type FletcherLane } from "@/lib/fletcher-pay";
 import { ripLiveConfig } from "@/lib/rip-live";
+import { ripChainFor } from "@/lib/chains";
 import type { RipPayWith } from "@/lib/useRipLive";
 import TokenPicker, { type TokenOption } from "./TokenPicker";
+
+const stableName = (sym: string): string => (sym === "USDG" ? "Global Dollar" : sym === "USDC" ? "USD Coin" : sym === "USDT" ? "Tether USD" : sym);
 
 export default function PayTokenSelect({
   priceUsd,
@@ -36,6 +40,12 @@ export default function PayTokenSelect({
   const [quotes, setQuotes] = useState<Record<string, string | null>>({});
   const [lane, setLane] = useState<FletcherLane | null>(null);
   const [flQuote, setFlQuote] = useState<string | null>(null);
+  // MULTICHAIN: the token pay-lanes (stocks / $AI / $PONS / $FLETCHER) are Robinhood-native.
+  // On any other chain the only option is that chain's own stablecoin (Base USDC / BSC USDT).
+  const { chainId } = useAccount();
+  const chain = ripChainFor(chainId);
+  const isHome = chain?.isHome ?? true;
+  const stableSym = chain?.stablecoinSymbol ?? "USDG";
 
   // Lane discovery — 30s refresh; a closed/unreachable lane hides the row (and if it was
   // selected, falls back to USDG so the button never shows a dead option).
@@ -119,8 +129,9 @@ export default function PayTokenSelect({
   }, [priceUsd, value, onSelectedQuote]);
 
   const options: TokenOption[] = [
-    { symbol: "USDG", name: "Global Dollar" },
-    ...(lane?.enabled
+    { symbol: stableSym, name: stableName(stableSym) },
+    // Token pay-lanes only on Robinhood (the home chain). Base/BSC are stablecoin-only.
+    ...(isHome && lane?.enabled
       ? [
           {
             symbol: "FLETCHER",
@@ -129,30 +140,31 @@ export default function PayTokenSelect({
           } satisfies TokenOption,
         ]
       : []),
-    // House/community tokens ($AI, $PONS) sit right after $FLETCHER, above the tokenized
-    // stocks, rather than at the bottom of the list.
-    ...(() => {
-      const houseFirst = ["AI", "PONS"];
-      return [...houseFirst.map((sym) => STOCKS.find((s) => s.symbol === sym)).filter(Boolean) as typeof STOCKS,
-        ...STOCKS.filter((s) => !houseFirst.includes(s.symbol))];
-    })().map<TokenOption>((s) => {
-      const ok = canPayWithStock(s, priceUsd);
-      return {
-        symbol: s.symbol,
-        name: s.name,
-        quote: quotes[s.symbol] ? `≈ ${quotes[s.symbol]}` : ok ? "quoting…" : null,
-        disabled: !ok,
-        disabledLabel: `${s.name} · over per-swap cap`,
-      };
-    }),
+    // House/community tokens ($AI, $PONS) sit right after $FLETCHER, above the tokenized stocks.
+    ...(isHome
+      ? (() => {
+          const houseFirst = ["AI", "PONS"];
+          return [...houseFirst.map((sym) => STOCKS.find((s) => s.symbol === sym)).filter(Boolean) as typeof STOCKS,
+            ...STOCKS.filter((s) => !houseFirst.includes(s.symbol))];
+        })().map<TokenOption>((s) => {
+          const ok = canPayWithStock(s, priceUsd);
+          return {
+            symbol: s.symbol,
+            name: s.name,
+            quote: quotes[s.symbol] ? `≈ ${quotes[s.symbol]}` : ok ? "quoting…" : null,
+            disabled: !ok,
+            disabledLabel: `${s.name} · over per-swap cap`,
+          };
+        })
+      : []),
   ];
 
   return (
     <TokenPicker
       label="Pay with"
       options={options}
-      value={value === "fletcher" ? "FLETCHER" : value?.symbol ?? "USDG"}
-      onChange={(sym) => onChange(sym === "USDG" ? null : sym === "FLETCHER" ? "fletcher" : stockBySymbol(sym) ?? null)}
+      value={value === "fletcher" ? "FLETCHER" : value?.symbol ?? stableSym}
+      onChange={(sym) => onChange(sym === stableSym ? null : sym === "FLETCHER" ? "fletcher" : stockBySymbol(sym) ?? null)}
     />
   );
 }

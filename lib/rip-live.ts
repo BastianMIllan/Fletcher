@@ -16,23 +16,33 @@ export const MIRROR_CARD_ADDRESS = process.env.NEXT_PUBLIC_MIRROR_ADDRESS || "0x
 // trusted from the UI grid; the margin is a deterministic function of the machine slug.
 
 import { packFeeUsd } from "./engine";
+import { ripChainFor } from "./chains";
 
 export type RipLiveConfig = {
-  workerUrl: string; // NEXT_PUBLIC_WORKER_URL — the deployed worker host
-  intakeAddress: `0x${string}`; // NEXT_PUBLIC_INTAKE_ADDRESS (Robinhood Chain deploy)
-  usdcAddress: `0x${string}`; // USDG on Robinhood Chain (the stablecoin users deposit)
-  vaultRecipient: string; // NEXT_PUBLIC_VAULT_RECIPIENT — our Solana vault (CC altRecipient)
+  workerUrl: string; //         the deployed worker host for this chain
+  intakeAddress: `0x${string}`; // the Intake deploy on this chain
+  usdcAddress: `0x${string}`; // the stablecoin users deposit on this chain
+  vaultRecipient: string; //    our Solana vault (CC altRecipient)
+  chainId: number; //           the EVM chain this config settles on
+  stablecoinDecimals: number; // 6 for USDG/Base-USDC, 18 for BSC USDT/USDC
+  isHome: boolean; //           Robinhood (carries the token pay-lanes + ancillary features)
 };
 
-/** Returns the live config iff every required deploy address is set, else null (stay gated). */
-export function ripLiveConfig(): RipLiveConfig | null {
-  const workerUrl = process.env.NEXT_PUBLIC_WORKER_URL;
-  const intakeAddress = process.env.NEXT_PUBLIC_INTAKE_ADDRESS as `0x${string}` | undefined;
-  const vaultRecipient = process.env.NEXT_PUBLIC_VAULT_RECIPIENT;
-  // USDG (Global Dollar) on Robinhood Chain — the stablecoin the user pays in.
-  const usdcAddress = (process.env.NEXT_PUBLIC_USDC_ADDRESS || "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168") as `0x${string}`;
-  if (!workerUrl || !intakeAddress || !vaultRecipient) return null;
-  return { workerUrl, intakeAddress, usdcAddress, vaultRecipient };
+/** The live rip config for a chain — defaults to the first offered chain (Robinhood), so a
+ *  no-arg call is identical to before. Returns null until that chain's deploy env is set. Pass
+ *  the wallet's active chainId to settle on Base/BSC. */
+export function ripLiveConfig(chainId?: number): RipLiveConfig | null {
+  const c = ripChainFor(chainId);
+  if (!c) return null;
+  return {
+    workerUrl: c.workerUrl,
+    intakeAddress: c.intakeAddress,
+    usdcAddress: c.usdcAddress,
+    vaultRecipient: c.vaultRecipient,
+    chainId: c.chainId,
+    stablecoinDecimals: c.stablecoinDecimals,
+    isHome: c.isHome,
+  };
 }
 
 /** Is the worker reachable right now? Used to (a) show a "we're updating" banner and (b) gate a

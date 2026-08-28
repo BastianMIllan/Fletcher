@@ -1,11 +1,12 @@
 "use client";
 
-// Reads the connected wallet's REAL USDG balance on Robinhood Chain (6-decimals
-// ERC-20), so the app can show the user's actual on-chain balance on connect instead
-// of a hardcoded mock. Read-only: the gacha demo economy still spends locally.
+// Reads the connected wallet's REAL stablecoin balance on the ACTIVE chain (USDG on
+// Robinhood, USDC on Base, USDT on BSC — with that chain's decimals), so the app shows the
+// user's actual on-chain balance on connect. Read-only: the gacha demo economy spends locally.
 
 import { useAccount, useReadContract } from "wagmi";
-import { ROBINHOOD_CHAIN_ID, ROBINHOOD_USDG } from "@/lib/chain";
+import { ROBINHOOD_USDG } from "@/lib/chain";
+import { ripChainFor } from "@/lib/chains";
 
 /** USDG (Global Dollar) on Robinhood Chain — 6 decimals. */
 export const USDG = ROBINHOOD_USDG;
@@ -29,15 +30,18 @@ export type WalletUsdc = {
 };
 
 export function useWalletUsdc(): WalletUsdc {
-  const { address, isConnected } = useAccount();
+  const { address, isConnected, chainId } = useAccount();
+  const chain = ripChainFor(chainId); // active chain (defaults to Robinhood)
+  const token = (chain?.usdcAddress ?? USDG) as `0x${string}`;
+  const decimals = chain?.stablecoinDecimals ?? 6;
   const { data, isLoading } = useReadContract({
-    address: USDG,
+    address: token,
     abi: ERC20_BALANCE_ABI,
     functionName: "balanceOf",
     args: address ? [address] : undefined,
-    chainId: ROBINHOOD_CHAIN_ID,
+    chainId: chain?.chainId,
     query: { enabled: !!address },
   });
-  const usdc = typeof data === "bigint" ? Number(data) / 1_000_000 : undefined;
+  const usdc = typeof data === "bigint" ? Number(data) / 10 ** decimals : undefined;
   return { address, isConnected, usdc, isLoading };
 }

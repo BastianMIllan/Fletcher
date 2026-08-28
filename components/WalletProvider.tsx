@@ -6,7 +6,9 @@ import { RainbowKitProvider, darkTheme, getDefaultConfig } from "@rainbow-me/rai
 import { WagmiProvider, createConfig, http, fallback } from "wagmi";
 import { injected, coinbaseWallet } from "wagmi/connectors";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import type { Chain } from "viem";
 import { robinhoodChain } from "@/lib/chain";
+import { ripChains } from "@/lib/chains";
 
 // Robinhood Chain (chainId 4663, ETH gas) is the chain users pay USDG on.
 // Connection:
@@ -26,18 +28,31 @@ const RPCS = [
 ].filter((u): u is string => !!u);
 
 const WC_PROJECT_ID = process.env.NEXT_PUBLIC_WC_PROJECT_ID;
-const transports = { [robinhoodChain.id]: fallback(RPCS.map((u) => http(u, { batch: true }))) };
+
+// MULTICHAIN: Robinhood is always present; Base/BSC join only when their rip env is configured
+// (ripChains() gates on it), which is what makes RainbowKit show the network switcher. Each
+// second chain uses its viem default RPC unless NEXT_PUBLIC_<PREFIX>_RPC overrides it.
+const RIP_CHAINS = ripChains();
+const CHAINS: readonly [Chain, ...Chain[]] = (RIP_CHAINS.length ? RIP_CHAINS.map((c) => c.chain) : [robinhoodChain]) as [Chain, ...Chain[]];
+const rpcOverride = (chainId: number): string | undefined =>
+  chainId === 8453 ? process.env.NEXT_PUBLIC_BASE_RPC : chainId === 56 ? process.env.NEXT_PUBLIC_BSC_RPC : undefined;
+const transports = Object.fromEntries(
+  CHAINS.map((c) => {
+    const urls = c.id === robinhoodChain.id ? RPCS : [rpcOverride(c.id), ...(c.rpcUrls.default.http ?? [])].filter((u): u is string => !!u);
+    return [c.id, fallback(urls.map((u) => http(u, { batch: true })))];
+  }),
+);
 
 const wagmiConfig = WC_PROJECT_ID
   ? getDefaultConfig({
       appName: "FLETCHER",
       projectId: WC_PROJECT_ID,
-      chains: [robinhoodChain],
+      chains: CHAINS,
       transports,
       ssr: true,
     })
   : createConfig({
-      chains: [robinhoodChain],
+      chains: CHAINS,
       connectors: [injected(), coinbaseWallet({ appName: "FLETCHER" })],
       transports,
       ssr: true,

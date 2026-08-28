@@ -9,6 +9,8 @@
 
 const RING: Record<string, string> = {
   USDG: "rgba(154,255,0,0.55)",
+  USDC: "rgba(39,117,202,0.6)", // Base stablecoin — Circle blue
+  USDT: "rgba(38,161,123,0.6)", // BSC stablecoin — Tether green
   FLETCHER: "rgba(154,255,0,0.55)", // house token — same lime as USDG
   AAPL: "rgba(214,217,220,0.6)",
   TSLA: "rgba(232,33,39,0.6)",
@@ -24,7 +26,7 @@ const RING: Record<string, string> = {
 export default function StockCoin({ symbol, size = 26 }: { symbol: string; size?: number }) {
   const sym = symbol.toUpperCase();
   const ring = RING[sym] ?? "rgba(255,255,255,0.25)";
-  const src = sym === "USDG" ? "/usdg-logo.png" : sym === "FLETCHER" ? "/fletcher-logo.png" : sym === "AI" ? "/stock/ai.png" : sym === "PONS" ? "/stock/pons.png" : `/stock/${sym.toLowerCase()}.svg`;
+  const src = sym === "USDG" || sym === "USDC" || sym === "USDT" ? "/usdg-logo.png" : sym === "FLETCHER" ? "/fletcher-logo.png" : sym === "AI" ? "/stock/ai.png" : sym === "PONS" ? "/stock/pons.png" : `/stock/${sym.toLowerCase()}.svg`;
 
   return (
     <span
@@ -37,7 +39,7 @@ export default function StockCoin({ symbol, size = 26 }: { symbol: string; size?
         justifyContent: "center",
         borderRadius: "50%",
         overflow: "hidden",
-        background: sym === "USDG" || sym === "FLETCHER" ? "radial-gradient(circle at 50% 35%, #16250a, #05070a)" : sym === "AI" ? "#2b2b45" : sym === "PONS" ? "radial-gradient(circle at 50% 35%, #2a2f3a, #14171d)" : "#fff",
+        background: sym === "USDG" || sym === "USDC" || sym === "USDT" || sym === "FLETCHER" ? "radial-gradient(circle at 50% 35%, #16250a, #05070a)" : sym === "AI" ? "#2b2b45" : sym === "PONS" ? "radial-gradient(circle at 50% 35%, #2a2f3a, #14171d)" : "#fff",
         boxShadow: `0 0 0 1.4px ${ring}, 0 2px 6px rgba(0,0,0,0.45)`,
       }}
     >
