@@ -1170,6 +1170,25 @@ async function main(): Promise<void> {
     ok(lane.fletcherLaneOn() === false, "lane is OFF by default — unset env means fully dark");
   }
 
+  console.log("\nX bot gift-by-tweet parsing");
+  {
+    const { parseGiftTarget } = await import("./xbot");
+    const BOT = "Fletcher_cards";
+    const g = (t: string) => parseGiftTarget(t, BOT);
+    ok(g("@Fletcher_cards send a gift $25 gacha rip to @MEADGod").recipient === "MEADGod",
+      "gift: 'send a gift ... to @MEADGod' targets the recipient, not the bot");
+    ok(g("@Fletcher_cards gift a $50 pack to @friend").isGift && g("@Fletcher_cards gift a $50 pack to @friend").recipient === "friend",
+      "gift: 'gift ... to @friend' is a gift to @friend");
+    ok(!g("@Fletcher_cards open a $25 gacha").isGift,
+      "gift: a plain rip ('open a $25 gacha') is NOT a gift");
+    ok(g("@Fletcher_cards gift a $25 pack").isGift && g("@Fletcher_cards gift a $25 pack").recipient === null,
+      "gift: 'gift' with no @recipient is a gift intent but has no target (sender gets nudged)");
+    ok(g("@fletcher_cards gift a pack to @Fletcher_Cards").recipient === null,
+      "gift: the bot's own handle (any case) is never the recipient");
+    ok(g("@Fletcher_cards gift a starter pack to @cool_user_1").recipient === "cool_user_1",
+      "gift: underscores/digits in a handle are captured");
+  }
+
   console.log("\nPals art gate (reveal-on-mint)");
   {
     // eslint-disable-next-line @typescript-eslint/no-var-requires

@@ -340,6 +340,7 @@ async function main(): Promise<void> {
       ? xBot({
           worker,
           signer,
+          botHandle,
           links: xlinks,
           xbotIntakeAddress: env("XBOT_INTAKE_ADDR"),
           usdcAddress: env("USDC"),

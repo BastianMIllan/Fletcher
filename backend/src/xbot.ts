@@ -294,7 +294,7 @@ export async function parseTweetIntent(text: string, machines: CcMachine[], anth
       model: "claude-haiku-4-5",
       max_tokens: 300,
       system:
-        "You parse tweets sent to @-mention a Collector Crypt gacha bot. Decide if the tweet asks to open a gacha pack and which machine it means. Match by price ('open a $25 gacha' -> the $25 machine), by name ('starter pack' -> the starter machine), or by franchise ('a one piece pack' -> the cheapest One Piece machine unless a price narrows it). If a stated price matches MORE THAN ONE machine, prefer the Pokemon one (it is the flagship) — do not return unclear for a price tie. If a stated budget matches no machine exactly, pick the most expensive machine at or under the budget. If the tweet does not ask for a rip at all, action is ignore. Return unclear only when it asks for a rip but neither a price, name, nor franchise points anywhere.\n\nMachines available right now:\n" +
+        "You parse tweets sent to @-mention a Collector Crypt gacha bot. Decide if the tweet asks to open a gacha pack and which machine it means. Match by price ('open a $25 gacha' -> the $25 machine), by name ('starter pack' -> the starter machine), or by franchise ('a one piece pack' -> the cheapest One Piece machine unless a price narrows it). If a stated price matches MORE THAN ONE machine, prefer the Pokemon one (it is the flagship) — do not return unclear for a price tie. If a stated budget matches no machine exactly, pick the most expensive machine at or under the budget. A GIFT ('gift a $25 pack to someone', 'send a $50 gacha to a friend') still opens a pack — return rip with that machine; who receives it is handled elsewhere. If the tweet does not ask for a rip at all, action is ignore. Return unclear only when it asks for a rip but neither a price, name, nor franchise points anywhere.\n\nMachines available right now:\n" +
         catalog,
       messages: [{ role: "user", content: cleaned }],
       tools: [INTENT_TOOL],
@@ -310,6 +310,19 @@ export async function parseTweetIntent(text: string, machines: CcMachine[], anth
   } catch {
     return keywordIntent(cleaned, machines); // Haiku unreachable — degrade, never drop the tweet
   }
+}
+
+/** Detect a GIFT request in a raw tweet: it explicitly says "gift" and tags a recipient
+ *  @handle that isn't the bot itself. Returns { isGift, recipient }. The recipient is parsed
+ *  from the RAW text (parseTweetIntent strips @mentions, so the machine parser can't see it).
+ *  A gift with no recipient tagged is surfaced back to the sender ("tag who to gift it to"). */
+export function parseGiftTarget(text: string, botHandle: string): { isGift: boolean; recipient: string | null } {
+  if (!/\bgift(s|ing|ed)?\b/i.test(text)) return { isGift: false, recipient: null };
+  const bot = botHandle.toLowerCase().replace(/^@/, "");
+  const recipient = [...text.matchAll(/@(\w{1,15})/g)]
+    .map((mm) => mm[1] ?? "")
+    .find((h) => h && h.toLowerCase() !== bot) ?? null;
+  return { isGift: true, recipient };
 }
 
 /** No-AI fallback: price ("$25") or name-word match against the live catalog. */
@@ -339,6 +352,7 @@ function keywordIntent(text: string, machines: CcMachine[]): TweetIntent {
 export type XBotConfig = {
   worker: Worker;
   signer: Signer; //            treasury signer — the XBotIntake operator (depositFor/forwardRefund)
+  botHandle: string; //         our own @handle — excluded when parsing a gift's recipient
   links: XLinkStore;
   xbotIntakeAddress: string;
   usdcAddress: string;
@@ -402,6 +416,24 @@ type XBotState = {
   //                      tweeting manually FROM the bot account still works like anyone else
   invitedAt?: Record<string, number>; // xUserId -> last invite/menu reply (per-user cooldown vs spam)
   replyBudget?: number[]; // epoch ms of guarded (invite/menu) replies in the last 24h (global cap)
+  pendingGifts?: Record<string, PendingGift>; // sagaId -> gift-by-tweet awaiting funding + its claim-link reply
+};
+
+/** A gift a linked user sent by tweet. Unlike a rip it has no result to report — once funded it
+ *  parks at awaiting_open for the recipient, so we only track it until funding lands and the
+ *  claim-link reply is posted, then drop it (it never blocks the sender's own rips). */
+type PendingGift = {
+  sagaId: Hex;
+  token: string; //       the bearer claim token (the link the recipient opens)
+  tweetId: string;
+  xUserId: string;
+  wallet: Hex; //         the SENDER's linked wallet (pays + owns refunds)
+  recipient: string; //   the recipient's @handle (bound; only they can claim)
+  machineName: string;
+  priceUsd: number;
+  depositUsdc: string;
+  startedAt: number;
+  replyTries?: number;
 };
 
 const XBOT_INTAKE_ABI = [
@@ -489,12 +521,13 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const fs = require("node:fs") as typeof import("node:fs");
   const statePath = `${cfg.dataDir}/xbot-state.json`;
-  let state: XBotState = { lastPollAt: 0, processed: {}, pending: {}, decisions: {}, pendingSells: {}, ripTimes: {}, botTweets: [] };
+  let state: XBotState = { lastPollAt: 0, processed: {}, pending: {}, decisions: {}, pendingSells: {}, ripTimes: {}, botTweets: [], pendingGifts: {} };
   try {
     if (fs.existsSync(statePath)) state = { ...state, ...(JSON.parse(fs.readFileSync(statePath, "utf8")) as XBotState) };
   } catch (e) {
     throw new Error(`xbot state ${statePath} unreadable — fix/remove before serving: ${String(e)}`);
   }
+  state.pendingGifts ??= {}; // an older state file predates gifts
   const persist = () => {
     // Bound the dedupe map: keep the newest 2000 tweet ids (X ids are time-ordered snowflakes).
     const ids = Object.keys(state.processed);
@@ -706,6 +739,16 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
     const machine = machines.find((x) => x.code === intent.machineSlug)!;
     const name = machine.name ?? machine.code;
 
+    // GIFT vs self-rip: "gift a $25 pack to @friend" pays from the SENDER and parks the pack for
+    // @friend. Detected on the RAW tweet (the machine parser strips @mentions). A gift ask with no
+    // recipient tagged is nudged, not ripped for the sender (that would surprise them).
+    const gift = parseGiftTarget(m.text, cfg.botHandle);
+    if (gift.isGift && !gift.recipient) {
+      done("gift-no-recipient");
+      await reply(`Who should I send it to? Tag them, like "gift a $${machine.price} gacha to @friend".`, m.id);
+      return;
+    }
+
     // ONE RIP AT A TIME: an impatient re-tweet while a rip is mid-flight must never start a
     // second one — the user almost always wanted ONE pack and is just waiting. The lock clears
     // by itself the moment the pending rip settles (result, refund, or manual review).
@@ -760,6 +803,43 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
     if (allowance < deposit) {
       done("no-allowance");
       await reply(`Your tweet-rip allowance doesn't cover this $${machine.price} pack. Raise it any time on the Link page (link in bio) and tweet again.`, m.id);
+      return;
+    }
+
+    // GIFT BY TWEET: the sender pays (same USDG pull as a rip), but instead of ripping for them
+    // the pack is CREATED as a gift bound to @recipient and parks until they open it. Margin-free,
+    // like every X-bot rip. Tracked in pendingGifts only until funding lands + the claim link is
+    // posted (a funded gift never blocks the sender's own rips).
+    if (gift.isGift && gift.recipient) {
+      const giftSaga = genSagaId();
+      const { token } = await cfg.worker.createGift({
+        id: giftSaga,
+        payer: link.wallet,
+        machineSlug: machine.code,
+        pricePaidUsdc: deposit.toString(),
+        gachaCostUsdc: deposit.toString(),
+        vaultRecipient: cfg.vaultRecipient,
+        boundXHandle: gift.recipient,
+      });
+      state.ripTimes[m.authorId] = [...recent, now]; // counts against the sender's hourly cap
+      state.pendingGifts![giftSaga] = {
+        sagaId: giftSaga,
+        token,
+        tweetId: m.id,
+        xUserId: m.authorId,
+        wallet: link.wallet,
+        recipient: gift.recipient,
+        machineName: name,
+        priceUsd: machine.price,
+        depositUsdc: deposit.toString(),
+        startedAt: now,
+      };
+      done(`gift:${giftSaga}`);
+      persist();
+      const funded = await ensureDeposit(link.wallet, giftSaga, deposit);
+      if (funded) await postGiftReply(giftSaga);
+      else log(`xbot: gift ${giftSaga.slice(0, 12)}… funding deferred — the settle loop will retry`);
+      log(`xbot: @${m.handle} gifted ${machine.code} ($${machine.price}) to @${gift.recipient} — saga ${giftSaga.slice(0, 12)}…`);
       return;
     }
 
@@ -821,6 +901,29 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
         return false;
       }
     }
+  }
+
+  /** Post the claim link for a funded gift, then stop tracking it. Idempotent (skips if already
+   *  posted/removed). A failed reply (X 402/429) is retried next tick, capped — the link must
+   *  reach the recipient or they can never open the pack the sender paid for. */
+  async function postGiftReply(sagaId: string): Promise<void> {
+    const g = state.pendingGifts?.[sagaId];
+    if (!g) return;
+    const link = `${cfg.siteUrl}/gift/${g.token}`;
+    const id = await reply(
+      `Done — you sent a ${g.machineName} ($${g.priceUsd}) gift to @${g.recipient}. They open it here: ${link} — they just link their X to a wallet to claim it. The pull is decided when they open it.`,
+      g.tweetId
+    );
+    if (!id) {
+      g.replyTries = (g.replyTries ?? 0) + 1;
+      if (g.replyTries < 5) {
+        persist();
+        return; // retry next tick
+      }
+      log(`xbot: gift ${sagaId.slice(0, 12)}… claim-link reply failed after ${g.replyTries} tries — link ${link}`);
+    }
+    delete state.pendingGifts![sagaId];
+    persist();
   }
 
   async function pollMentions(): Promise<void> {
@@ -973,6 +1076,29 @@ export function xBot(cfg: XBotConfig): { tick: () => Promise<void> } {
       await reply(`This rip needs a human look — support is on it and your funds are safe. We'll make it right.`, p.tweetId);
       delete state.pending[p.sagaId];
       persist();
+    }
+
+    // GIFT funding recovery: fund a gift whose pull was deferred, then post its claim link once.
+    // A gift parks at awaiting_open after funding — there is no result to report, so once the link
+    // is out we stop tracking it.
+    for (const g of Object.values(state.pendingGifts ?? {})) {
+      const s = await cfg.worker.ripStatus(g.sagaId);
+      if (!s.found) continue;
+      if (s.state === "await_deposit") {
+        const age = Date.now() - g.startedAt;
+        if (age < 60_000) continue; // normal in-flight funding
+        const funded = await ensureDeposit(g.wallet, g.sagaId, BigInt(g.depositUsdc));
+        if (!funded) {
+          if (age > 30 * 60_000) {
+            await reply(`That gift couldn't start — your balance or allowance changed before the funds moved. Nothing was charged; tweet again any time.`, g.tweetId);
+            delete state.pendingGifts![g.sagaId];
+            persist();
+          }
+          continue;
+        }
+      }
+      // Funded (parked at awaiting_open, or already past) — hand over the claim link.
+      await postGiftReply(g.sagaId);
     }
 
     // Resolve in-flight SELLs: reply with the Basescan payout tx (or escalate).
