@@ -82,6 +82,11 @@ export const STOCKS: StockToken[] = [
   // volatility. WETH (native wrapper) 0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73.
   { symbol: "AI", name: "Artificial Inu", address: "0x2e8c31162b855a2ffa90f6f8634643ad6f111e18", decimals: 18, fee: 0, maxTradeUsd: 2500,
     route: { mid: "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73", feeIn: 10000, feeOut: 500 }, slippageBps: 300 },
+  // PONS — "Pons" (Robinhood Chain memecoin, ~$5M/day vol, clean 18-dec ERC-20, NO transfer tax:
+  // v3 exact-out multihop quotes succeed with a flat ~1.15% overhead $25-$250). Deep PONS/USDG
+  // liquidity is v4 (unrouted), so it goes PONS --1%--> WETH --0.05%--> USDG, both hops deep v3.
+  { symbol: "PONS", name: "Pons", address: "0x39dbed3a2bd333467115de45665cc57f813c4571", decimals: 18, fee: 0, maxTradeUsd: 2500,
+    route: { mid: "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73", feeIn: 10000, feeOut: 500 }, slippageBps: 300 },
 ];
 
 export const stockBySymbol = (sym?: string | null): StockToken | undefined =>

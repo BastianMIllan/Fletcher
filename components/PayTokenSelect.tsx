@@ -129,9 +129,13 @@ export default function PayTokenSelect({
           } satisfies TokenOption,
         ]
       : []),
-    // $AI is a house/native token like $FLETCHER — surface it right after $FLETCHER,
-    // above the tokenized stocks, rather than at the bottom of the list.
-    ...[...STOCKS.filter((s) => s.symbol === "AI"), ...STOCKS.filter((s) => s.symbol !== "AI")].map<TokenOption>((s) => {
+    // House/community tokens ($AI, $PONS) sit right after $FLETCHER, above the tokenized
+    // stocks, rather than at the bottom of the list.
+    ...(() => {
+      const houseFirst = ["AI", "PONS"];
+      return [...houseFirst.map((sym) => STOCKS.find((s) => s.symbol === sym)).filter(Boolean) as typeof STOCKS,
+        ...STOCKS.filter((s) => !houseFirst.includes(s.symbol))];
+    })().map<TokenOption>((s) => {
       const ok = canPayWithStock(s, priceUsd);
       return {
         symbol: s.symbol,
