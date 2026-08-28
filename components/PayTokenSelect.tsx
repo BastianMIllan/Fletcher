@@ -129,7 +129,9 @@ export default function PayTokenSelect({
           } satisfies TokenOption,
         ]
       : []),
-    ...STOCKS.map<TokenOption>((s) => {
+    // $AI is a house/native token like $FLETCHER — surface it right after $FLETCHER,
+    // above the tokenized stocks, rather than at the bottom of the list.
+    ...[...STOCKS.filter((s) => s.symbol === "AI"), ...STOCKS.filter((s) => s.symbol !== "AI")].map<TokenOption>((s) => {
       const ok = canPayWithStock(s, priceUsd);
       return {
         symbol: s.symbol,
