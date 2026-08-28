@@ -20,7 +20,7 @@ const FILE = resolve(process.env.DATA_DIR || join(__dirname, "..", ".saga-state"
 
 // The whitelisted symbols (mirror of frontend/lib/stocks.ts, plus the $FLETCHER pay lane) —
 // anything else is rejected so a spoofed POST can't inject arbitrary labels into the feed.
-const SYMS = new Set(["AAPL", "NVDA", "TSLA", "MSFT", "SPY", "SPCX", "AMZN", "AI", "FLETCHER"]);
+const SYMS = new Set(["AAPL", "NVDA", "TSLA", "MSFT", "SPY", "SPCX", "AMZN", "AI", "PONS", "FLETCHER"]);
 // Solana mint: base58, 32-44 chars (same shape recentOpenings already filters on).
 const MINT_RE = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 
