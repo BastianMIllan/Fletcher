@@ -27,6 +27,7 @@ import type { CardRef, Hex } from "./orchestrator/types";
 import { parseWon } from "./adapters/cc.live";
 import { isReferralPaid, markReferralPaid } from "./referral";
 import type { RedemptionQuote } from "./domain/shipping";
+import { fromChainUnits } from "./domain/money";
 import { isRedeemPaid, markRedeemPaid, markMintRedeemed } from "./redeem-guards";
 
 /** MirrorCard.State enum -> label (mirrors wrapper/contracts/MirrorCard.sol). Exposed on the
@@ -3001,15 +3002,20 @@ export class Worker {
     const inst = await this.engines.ripStore.load(d.sagaId);
     if (inst) {
       if (inst.status !== "running") return;
+      // The Intake Deposited event carries the amount in the stablecoin's OWN decimals (6 for
+      // USDG/Base-USDC, 18 for BSC USDT/USDC). Saga amounts are canonical 6-dec, so normalize the
+      // raw deposit DOWN to 6-dec before comparing (integer-truncating, i.e. conservative for the
+      // gate). 6-dec chains: factor 1, a no-op.
+      const paid6 = d.amount !== undefined ? fromChainUnits(BigInt(d.amount), this.cfg.stablecoinDecimals ?? 6) : undefined;
       // UNDERPAYMENT GATE: the saga's declared pricePaidUsdc is what refunds pay out and what
       // the margin sweep is computed from — confirming a deposit SMALLER than declared would
       // let a hostile caller under-deposit past the /rip margin check and, on a failed buy, be
       // refunded treasury money they never paid. Hold the saga instead (deposit stays safe in
       // Intake; the alert is the operator's cue). Overpayment is fine — sweep takes what's held.
       const declared = inst.ctx?.pricePaidUsdc !== undefined ? BigInt(inst.ctx.pricePaidUsdc) : 0n;
-      if (d.amount !== undefined && declared > 0n && BigInt(d.amount) < declared) {
+      if (paid6 !== undefined && declared > 0n && paid6 < declared) {
         this.log(
-          `🚨 ALERT — needs a human: deposit ${d.sagaId} UNDERPAID (${d.amount} < declared ${declared}) — saga held, deposit parked in Intake`,
+          `🚨 ALERT — needs a human: deposit ${d.sagaId} UNDERPAID (${paid6} < declared ${declared}, raw ${d.amount}) — saga held, deposit parked in Intake`,
         );
         return;
       }

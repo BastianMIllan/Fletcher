@@ -13,6 +13,7 @@ import { Contract, type Signer } from "ethers";
 import type { Chain, Hex } from "../orchestrator/types";
 import type { TreasuryWallet } from "./wallet";
 import { PermanentError } from "../orchestrator/runner";
+import { toChainUnits } from "../domain/money";
 
 const ERC20_ABI = [
   "function transfer(address to, uint256 amount) returns (bool)",
@@ -64,12 +65,15 @@ export function filePayoutStore(path: string): PayoutStore {
 }
 
 export type WalletLiveConfig = {
-  /** Connected ethers Signer for the Base treasury (the float). For custody, pass a
+  /** Connected ethers Signer for the EVM treasury (the float). For custody, pass a
    *  Turnkey-backed ethers Signer (`@turnkey/ethers`) instead of a raw key Wallet —
    *  same call site, policy-gated caps live in Turnkey. (Solana side: see TurnkeySigner.) */
   signer: Signer;
-  /** USDC token address on Base. */
+  /** The EVM stablecoin token address. */
   usdc: string;
+  /** Its decimals (default 6; 18 for BSC USDT/USDC). Payout amounts arrive canonical 6-dec and
+   *  are scaled to token units here — so 6-dec chains are a perfect no-op. */
+  decimals?: number;
   /** Durable payout store — REQUIRED in production for exactly-once. Without it, payouts fall
    *  back to a plain (at-least-once) transfer. */
   payoutStore?: PayoutStore;
@@ -81,11 +85,12 @@ export function liveWallet(cfg: WalletLiveConfig): TreasuryWallet {
 
   return {
     async sendUsdc({ chain, to, amount, idemKey }: { chain: Chain; to: string; amount: bigint; idemKey: string }) {
-      if (chain !== "base") throw new Error(`liveWallet only pays on Base, got ${chain}`);
+      if (chain !== "base") throw new Error(`liveWallet only pays on the EVM chain, got ${chain}`);
+      const tokenAmount = toChainUnits(amount, cfg.decimals ?? 6); // canonical 6-dec -> the stablecoin's decimals
 
       if (!store) {
         // No durable store (tests/mocks): documented at-least-once transfer.
-        const tx = await usdc.transfer(to, amount);
+        const tx = await usdc.transfer(to, tokenAmount);
         const rcpt = await tx.wait();
         return { txHash: rcpt.hash as Hex };
       }
@@ -97,7 +102,7 @@ export function liveWallet(cfg: WalletLiveConfig): TreasuryWallet {
       if (!cached) await store.put(idemKey, { nonce }); // PIN the nonce before the first broadcast
 
       try {
-        const tx = await usdc.transfer(to, amount, { nonce });
+        const tx = await usdc.transfer(to, tokenAmount, { nonce });
         await store.put(idemKey, { nonce, txHash: tx.hash }); // record the hash the instant it broadcasts
         const rcpt = await tx.wait();
         return { txHash: rcpt.hash as Hex };

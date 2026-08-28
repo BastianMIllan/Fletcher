@@ -6,9 +6,12 @@ set the frontend env. Robinhood is untouched (everything defaults to chainId 466
 ## What's already done (code, committed)
 - **Backend:** `LiveConfig.evmChainId` + `stablecoinDecimals` threaded through the bridge
   adapters and `GET /config`; hardhat `base` (8453) and `bsc` (56) networks. Deploy script is
-  env-driven. 209 tests green, Robinhood behavior identical.
+  env-driven. **18-dec money math is complete** — the deposit/sweep/bridge/payout boundary
+  converts canonical 6-dec <-> chain units via `toChainUnits`/`fromChainUnits` (`domain/money.ts`),
+  a proven no-op at 6-dec. 219 tests green (incl. a decimals section), Robinhood behavior identical.
 - **Frontend:** `lib/chains.ts` registry, chain-aware rip flow + balance + pay-lane gating,
-  RainbowKit network switcher. A chain appears only when its `NEXT_PUBLIC_<CHAIN>_*` env is set.
+  RainbowKit network switcher, and `toChainUnits` scaling of the Intake deposit + allowance to the
+  active chain's decimals. A chain appears only when its `NEXT_PUBLIC_<CHAIN>_*` env is set.
 
 ## Phase 1 — Base (drop-in, 6-dec USDC)
 
@@ -53,12 +56,28 @@ rip settles USDC on Base → bridges to Solana → buys the pack → mints the M
 Connect a Base wallet with a few USDC, switch to Base, rip a starter pack, watch the deposit →
 bridge → CC buy → mirror mint. Only announce Base once this lands.
 
-## Phase 2 — BSC (18-dec stablecoins) — one extra backend step
-BSC's USDT/USDC are 18 decimals, so the EVM-side deposit/sweep math + the frontend deposit
-amount (`toUsdcBase`, currently `× 1e6`) must use `stablecoinDecimals` on BSC. The bridge amount
-stays 6-dec (Solana). This is a scoped backend change (default 6-dec, so Base/Robinhood are
-untouched). Then BSC follows the same 3 steps with `EVM_CHAIN_ID=56`, `STABLECOIN_DECIMALS=18`,
-`USDC=0x55d398326f99059fF775485246999027B3197955` (USDT), `--network bsc`.
+## Phase 2 — BSC (18-dec stablecoins)
+The 18-dec math is DONE in code (see "What's already done"): the deposit, sweep fee, bridge
+destination amount, treasury payout, and the frontend deposit/allowance all scale by
+`stablecoinDecimals`; the underpayment gate normalizes the raw deposit back to 6-dec (truncating,
+the safe direction). Solana stays 6-dec throughout. So BSC is now just the SAME 3 deploy steps as
+Base with different env:
+```
+EVM_CHAIN_ID=56
+STABLECOIN_DECIMALS=18
+ROBINHOOD_RPC=https://bsc-dataseed.binance.org
+USDC=0x55d398326f99059fF775485246999027B3197955   # USDT (18-dec) — the deep-liquidity BSC stable
+# ...plus the same INTAKE_ADDR/MIRROR_ADDR/DESK_ADDR from `--network bsc` deploy, shared Solana env
+```
+Frontend: `NEXT_PUBLIC_BSC_WORKER_URL` / `NEXT_PUBLIC_BSC_INTAKE_ADDRESS` /
+`NEXT_PUBLIC_BSC_VAULT_RECIPIENT` (+ optional `NEXT_PUBLIC_BSC_USDC_ADDRESS`, defaults to the USDT
+above). The chain registry already carries `stablecoinDecimals: 18` for BSC.
+
+**Verify the exact-amount round-trip on the FIRST supervised BSC rip:** deposit a small pack, then
+confirm on-chain that (a) the Intake `Deposited` event amount == price × 1e18, (b) the worker logged
+the deposit as confirmed (not "UNDERPAID"), and (c) the Solana leg received the 6-dec amount. A
+decimals mismatch shows up as an underpayment hold, not a silent overspend — funds stay safe in
+Intake either way.
 
 ## Notes
 - Verify contracts: `npx hardhat verify --network base <addr> <ctor args>` (set BASESCAN_API_KEY).

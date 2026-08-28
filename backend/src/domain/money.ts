@@ -31,3 +31,27 @@ export function userPriceUsdc(ccBaseUsd: number): bigint {
 export function buybackQuoteUsdc(insuredUsd: number, pct = 85): bigint {
   return usdc((insuredUsd * pct) / 100);
 }
+
+// --- MULTICHAIN decimals ---------------------------------------------------
+// All internal accounting is canonical 6-dec (USDC/USDG). Different EVM chains hold the
+// stablecoin at different decimals (6 for USDG/Base-USDC, 18 for BSC USDT/USDC), so we convert
+// ONLY at the on-chain I/O boundary. factor = 10^(decimals-6): 1 for 6-dec (a perfect no-op, so
+// Robinhood/Base are byte-identical to the single-chain build), 1e12 for BSC.
+
+/** 10^(decimals-6). Throws below 6-dec (unsupported — we never lose precision downscaling). */
+export function decimalsFactor(decimals: number): bigint {
+  if (decimals < 6) throw new Error(`stablecoin decimals ${decimals} < 6 — unsupported`);
+  return 10n ** BigInt(decimals - 6);
+}
+
+/** Canonical 6-dec amount -> the EVM stablecoin's own units (for deposit/sweep/transfer args). */
+export function toChainUnits(canonical6: bigint, decimals: number): bigint {
+  return canonical6 * decimalsFactor(decimals);
+}
+
+/** An EVM stablecoin amount (in its own decimals) -> canonical 6-dec, truncating any sub-cent
+ *  dust toward zero. Truncation is the SAFE direction for the underpayment gate: a deposit that
+ *  is a hair under never rounds UP past the declared price. */
+export function fromChainUnits(chainAmount: bigint, decimals: number): bigint {
+  return chainAmount / decimalsFactor(decimals);
+}

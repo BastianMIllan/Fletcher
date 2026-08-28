@@ -24,6 +24,7 @@ import { relaySolana } from "./adapters/relay.solana";
 import { debridgeBridge, fileDebridgeStore } from "./adapters/debridge.live";
 import { debridgeSolana } from "./adapters/debridge.solana";
 import { fallbackBridge } from "./adapters/bridge.fallback";
+import { toChainUnits } from "./domain/money";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
 import type { Hex, MemberBuyContext, MemberBuyEvent, MemberBuyState, OfferContext, OfferEvent, OfferState, RipContext, RipEvent, RipState, SellContext, SellEvent, SellState } from "./orchestrator/types";
 import type { CcAdapter } from "./adapters/cc";
@@ -58,7 +59,7 @@ export function liveDeps(cfg: LiveConfig): Deps {
     bridge: buildBridge(cfg),
     // Durable payout store by default: exactly-once USDC payouts (turbo credits / refunds /
     // sell payouts) survive a crash via pinned nonces — no double-pay on resume.
-    wallet: liveWallet({ signer: cfg.evm.signer, usdc: cfg.usdc, payoutStore: filePayoutStore(`${cfg.dataDir}/payouts.json`) }),
+    wallet: liveWallet({ signer: cfg.evm.signer, usdc: cfg.usdc, decimals: cfg.stablecoinDecimals ?? 6, payoutStore: filePayoutStore(`${cfg.dataDir}/payouts.json`) }),
     mirror: liveMirror({ signer: cfg.evm.signer, address: cfg.mirror.address, abi: cfg.mirror.abi, treasury: cfg.treasury, desk: cfg.desk }),
     custody: buildCustody(cfg),
   };
@@ -109,10 +110,12 @@ function buildBridge(cfg: LiveConfig) {
 
   const solUsdc = process.env.SOLANA_USDC || "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
   const evmChainId = cfg.evmChainId ?? 4663;
+  const evmDecimals = cfg.stablecoinDecimals ?? 6; // 18 on BSC; the EVM leg's amount is scaled from 6-dec
   const mkRelay = () =>
     relayBridge({
       evm: { signer: cfg.evm.signer }, // EVM treasury/operator signer
       evmChainId,
+      evmDecimals,
       evmRecipient: cfg.treasury, // treasury EVM addr — recipient when bridging INTO the EVM chain
       usdgToken: cfg.usdc, // the EVM stablecoin
       solUsdc,
@@ -125,6 +128,7 @@ function buildBridge(cfg: LiveConfig) {
     debridgeBridge({
       evm: { signer: cfg.evm.signer },
       evmChainId,
+      evmDecimals,
       evmRecipient: cfg.treasury,
       usdgToken: cfg.usdc,
       solUsdc,
@@ -146,8 +150,10 @@ function buildBridge(cfg: LiveConfig) {
 }
 
 /** RIP executor for live ops: the Intake watcher confirms deposits (WATCH_DEPOSIT
- * is a no-op here) and refunds use the on-chain, idempotent Intake.refund. */
-export function makeLiveRipExecutor(deps: Deps, intake: LiveIntake, treasury: string): Executor<RipContext, RipEvent> {
+ * is a no-op here) and refunds use the on-chain, idempotent Intake.refund.
+ * `evmDecimals` is the Intake stablecoin's decimals (6 default, 18 on BSC): the sweep fee is
+ * computed in canonical 6-dec and scaled to token units here — so 6-dec chains are a no-op. */
+export function makeLiveRipExecutor(deps: Deps, intake: LiveIntake, treasury: string, evmDecimals = 6): Executor<RipContext, RipEvent> {
   const base = makeRipExecutor(deps);
   return async (cmd, ctx) => {
     if (cmd.kind === "WATCH_DEPOSIT") return []; // the watcher drives DEPOSIT_CONFIRMED
@@ -183,7 +189,7 @@ export function makeLiveRipExecutor(deps: Deps, intake: LiveIntake, treasury: st
         );
       }
       const markup = ctx.pricePaidUsdc - ctx.gachaCostUsdc;
-      const fee = markup > 0n ? markup : 0n;
+      const fee = toChainUnits(markup > 0n ? markup : 0n, evmDecimals); // canonical 6-dec -> Intake token units
       try {
         await intake.sweep(cmd.sagaId as Hex, treasury, fee);
       } catch (e) {
@@ -266,7 +272,7 @@ export function buildLiveEngines(cfg: LiveConfig, onAudit?: (l: string) => void)
   const offerStore = new FileStore<OfferState, OfferContext>(`${cfg.dataDir}/offer.json`);
   const memberBuyStore = new FileStore<MemberBuyState, MemberBuyContext>(`${cfg.dataDir}/member-buy.json`);
   const opts = { maxAttempts: 3, onAudit };
-  const rip = new Engine(ripSaga, ripStore, makeLiveRipExecutor(deps, intake, cfg.treasury), opts);
+  const rip = new Engine(ripSaga, ripStore, makeLiveRipExecutor(deps, intake, cfg.treasury, cfg.stablecoinDecimals ?? 6), opts);
   const sell = new Engine(sellSaga, sellStore, makeSellExecutor(deps), opts);
   const offer = new Engine(offerSaga, offerStore, makeLiveOfferExecutor(deps, intake, cfg.treasury), opts);
   const memberBuy = new Engine(memberBuySaga, memberBuyStore, makeLiveMemberBuyExecutor(deps, intake, cfg.treasury), opts);

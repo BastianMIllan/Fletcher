@@ -15,6 +15,7 @@
 import { Contract, type Signer } from "ethers";
 import { type BridgeRouter, bridgeDepositLandedError } from "./bridge";
 import type { BridgeRoute, Chain } from "../orchestrator/types";
+import { toChainUnits } from "../domain/money";
 
 const RELAY_API = (process.env.RELAY_API || "https://api.relay.link").replace(/\/+$/, "");
 const SOLANA_CHAIN_ID = Number(process.env.RELAY_SOLANA_CHAIN_ID || 792703809); // Relay's Solana id
@@ -76,6 +77,8 @@ export function fileRelayStore(path: string): RelayStore {
 export type LiveRelayConfig = {
   evm: { signer: Signer }; // EVM treasury/operator signer (ethers) — chain per evmChainId
   evmChainId: number; // the EVM chain this worker settles on (4663 Robinhood, 8453 Base, 56 BSC)
+  evmDecimals?: number; // the EVM stablecoin's decimals (default 6; 18 for BSC). Amounts flow as
+  //                       canonical 6-dec; the EVM-side leg is scaled here (Solana is always 6-dec).
   evmRecipient: string; // treasury EVM address — recipient when bridging INTO the EVM chain
   usdgToken: string; // the EVM stablecoin (origin token for EVM->Solana): USDG / USDC / USDT
   solUsdc: string; // USDC mint on Solana (dest token for Robinhood->Solana)
@@ -207,6 +210,10 @@ export function relayBridge(cfg: LiveRelayConfig): BridgeRouter {
     }
 
     const fromSolana = input.from === "solana";
+    // EXACT_OUTPUT delivers `amount` in the DESTINATION token's decimals. Amounts flow through the
+    // saga as canonical 6-dec; Solana USDC is 6-dec (no scale), but an EVM stablecoin with more
+    // decimals (BSC 18-dec) needs the destination amount scaled up. Default 6-dec => factor 1.
+    const destAmount = input.to === "solana" ? input.amount : toChainUnits(input.amount, cfg.evmDecimals ?? 6);
     const body = {
       user: fromSolana ? cfg.solana.recipientOwner() : await cfg.evm.signer.getAddress(),
       recipient: input.to === "solana" ? cfg.solana.recipientOwner() : cfg.evmRecipient,
@@ -214,7 +221,7 @@ export function relayBridge(cfg: LiveRelayConfig): BridgeRouter {
       destinationChainId: input.to === "solana" ? SOLANA_CHAIN_ID : cfg.evmChainId,
       originCurrency: fromSolana ? cfg.solUsdc : cfg.usdgToken,
       destinationCurrency: input.to === "solana" ? cfg.solUsdc : cfg.usdgToken,
-      amount: input.amount.toString(),
+      amount: destAmount.toString(),
       tradeType: "EXACT_OUTPUT", // deliver EXACTLY `amount` on the destination
     };
     const q = await relayQuote(body);

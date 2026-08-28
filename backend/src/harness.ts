@@ -7,7 +7,7 @@ import type { Command, Hex, RipContext, RipState } from "./orchestrator/types";
 import { makeRipExecutor, makeSellExecutor } from "./executors";
 import { buildRipEngine, buildSellEngine, mockDeps } from "./wire";
 import { InMemoryStore } from "./store/memory";
-import { usdc, userPriceUsdc } from "./domain/money";
+import { usdc, userPriceUsdc, decimalsFactor, toChainUnits, fromChainUnits } from "./domain/money";
 import { quoteRedemption, regionFor } from "./domain/shipping";
 import { planRebalance, floatAlerts, type FloatTargets } from "./treasury/policy";
 import { TreasuryManager } from "./treasury/manager";
@@ -324,6 +324,43 @@ async function main(): Promise<void> {
     const tok = a.ctx.mirror?.tokenId;
     const b = await eng.dispatch("rip-idem", { type: "DEPOSIT_CONFIRMED", txHash: `0x${"e".repeat(64)}` as Hex });
     ok(b.state === "completed" && b.ctx.mirror?.tokenId === tok, "duplicate event is a no-op (no double-mint)");
+  }
+
+  // ---------------- MULTICHAIN stablecoin decimals (6-dec canonical <-> EVM chain units) ----------------
+  // The money path accounts in canonical 6-dec everywhere; only the on-chain I/O boundary (Intake
+  // deposit/sweep, bridge dest amount, treasury transfer) converts to the chain's own decimals.
+  // Robinhood/Base are 6-dec (factor 1 — byte-identical to single-chain); BSC USDT/USDC are 18-dec.
+  console.log("\nMultichain decimals");
+
+  {
+    ok(decimalsFactor(6) === 1n, "6-dec factor is 1 (no-op: Robinhood/Base unchanged)");
+    ok(decimalsFactor(18) === 1_000_000_000_000n, "18-dec factor is 1e12 (BSC)");
+    let threw = false;
+    try { decimalsFactor(5); } catch { threw = true; }
+    ok(threw, "sub-6-dec decimals rejected (never downscale-lose precision)");
+  }
+  {
+    // 6-dec is a perfect identity in BOTH directions — the single-chain build's exact behavior.
+    const p = userPriceUsdc(250); // 250_000000 canonical
+    ok(toChainUnits(p, 6) === p, "toChainUnits @6 == identity (Base is a drop-in)");
+    ok(fromChainUnits(p, 6) === p, "fromChainUnits @6 == identity");
+  }
+  {
+    // 18-dec: a $25.275 deposit scales up by 1e12 and round-trips back to the exact 6-dec cents.
+    const price6 = usdc(25.275); // 25_275000
+    const onBsc = toChainUnits(price6, 18);
+    ok(onBsc === 25_275000n * 1_000_000_000_000n, "toChainUnits @18 scales 6-dec -> 18-dec exactly");
+    ok(fromChainUnits(onBsc, 18) === price6, "round-trip @18 preserves the canonical amount");
+  }
+  {
+    // Underpayment gate on BSC: a deposit of EXACTLY the declared price must normalize to exactly
+    // declared (not one unit under, which would falsely trip the gate). And dust ABOVE the price
+    // truncates DOWN — the safe direction (an over-payment never rounds a saga into "underpaid").
+    const declared = userPriceUsdc(250); // 6-dec
+    const exactDeposit = toChainUnits(declared, 18); // what the frontend sends on BSC
+    ok(fromChainUnits(exactDeposit, 18) === declared, "exact BSC deposit normalizes to exactly declared (gate passes)");
+    ok(fromChainUnits(exactDeposit + 999_999_999_999n, 18) === declared, "sub-cent dust above truncates down (gate never falsely trips)");
+    ok(fromChainUnits(exactDeposit - 1n, 18) < declared, "a real underpayment still reads as < declared (gate holds)");
   }
 
   // ---------------- Treasury float policy + manager (background, off user path) ----------------

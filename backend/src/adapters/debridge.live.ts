@@ -16,6 +16,7 @@
 import { type Signer } from "ethers";
 import { type BridgeRouter, bridgeDepositLandedError } from "./bridge";
 import type { BridgeRoute, Chain } from "../orchestrator/types";
+import { toChainUnits } from "../domain/money";
 
 const DEBRIDGE_API = (process.env.DEBRIDGE_API || "https://dln.debridge.finance/v1.0").replace(/\/+$/, "");
 const SOLANA_CHAIN_ID = Number(process.env.DEBRIDGE_SOLANA_CHAIN_ID || 7565164); // deBridge's Solana id
@@ -72,6 +73,8 @@ export function fileDebridgeStore(path: string): DebridgeStore {
 export type LiveDebridgeConfig = {
   evm: { signer: Signer }; // EVM treasury/operator signer (ethers) — chain per evmChainId
   evmChainId: number; // the EVM chain this worker settles on (4663 Robinhood, 8453 Base, 56 BSC)
+  evmDecimals?: number; // the EVM stablecoin's decimals (default 6; 18 for BSC). Canonical 6-dec
+  //                       amounts get scaled here for the EVM leg (Solana is always 6-dec).
   evmRecipient: string; // treasury EVM address — recipient when bridging INTO the EVM chain
   usdgToken: string; // the EVM stablecoin: USDG / USDC / USDT
   solUsdc: string; // USDC mint on Solana
@@ -139,13 +142,16 @@ export function debridgeBridge(cfg: LiveDebridgeConfig): BridgeRouter {
 
     const fromSolana = input.from === "solana";
     const evmAddr = fromSolana ? "" : await cfg.evm.signer.getAddress();
+    // dstChainTokenOutAmount is in the DESTINATION token's decimals; scale the canonical 6-dec
+    // amount up for an EVM destination with more decimals (BSC 18-dec). Solana is 6-dec (factor 1).
+    const destAmount = input.to === "solana" ? input.amount : toChainUnits(input.amount, cfg.evmDecimals ?? 6);
     const params: Record<string, string> = {
       srcChainId: String(fromSolana ? SOLANA_CHAIN_ID : cfg.evmChainId),
       srcChainTokenIn: fromSolana ? cfg.solUsdc : cfg.usdgToken,
       srcChainTokenInAmount: "auto", // EXACT-OUTPUT: deBridge computes the input for the exact dst amount
       dstChainId: String(input.to === "solana" ? SOLANA_CHAIN_ID : cfg.evmChainId),
       dstChainTokenOut: input.to === "solana" ? cfg.solUsdc : cfg.usdgToken,
-      dstChainTokenOutAmount: input.amount.toString(),
+      dstChainTokenOutAmount: destAmount.toString(),
       dstChainTokenOutRecipient: input.to === "solana" ? cfg.solanaOwner : cfg.evmRecipient,
       senderAddress: fromSolana ? cfg.solanaOwner : evmAddr,
       srcChainOrderAuthorityAddress: fromSolana ? cfg.solanaOwner : evmAddr,
