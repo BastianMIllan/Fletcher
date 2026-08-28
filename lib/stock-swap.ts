@@ -32,6 +32,13 @@ const QUOTER_ABI = [
       { name: "amountIn", type: "uint256" }, { name: "sqrtPriceX96After", type: "uint160" },
       { name: "initializedTicksCrossed", type: "uint32" }, { name: "gasEstimate", type: "uint256" } ],
   },
+  { // MULTI-HOP exact-output: path is REVERSED (tokenOut, fee, mid, fee, tokenIn)
+    type: "function", name: "quoteExactOutput", stateMutability: "nonpayable",
+    inputs: [{ name: "path", type: "bytes" }, { name: "amountOut", type: "uint256" }],
+    outputs: [
+      { name: "amountIn", type: "uint256" }, { name: "sqrtPriceX96AfterList", type: "uint160[]" },
+      { name: "initializedTicksCrossedList", type: "uint32[]" }, { name: "gasEstimate", type: "uint256" } ],
+  },
   {
     type: "function", name: "quoteExactInputSingle", stateMutability: "nonpayable",
     inputs: [{ type: "tuple", name: "params", components: [
@@ -41,6 +48,13 @@ const QUOTER_ABI = [
     outputs: [
       { name: "amountOut", type: "uint256" }, { name: "sqrtPriceX96After", type: "uint160" },
       { name: "initializedTicksCrossed", type: "uint32" }, { name: "gasEstimate", type: "uint256" } ],
+  },
+  { // MULTI-HOP exact-input: path is FORWARD (tokenIn, fee, mid, fee, tokenOut)
+    type: "function", name: "quoteExactInput", stateMutability: "nonpayable",
+    inputs: [{ name: "path", type: "bytes" }, { name: "amountIn", type: "uint256" }],
+    outputs: [
+      { name: "amountOut", type: "uint256" }, { name: "sqrtPriceX96AfterList", type: "uint160[]" },
+      { name: "initializedTicksCrossedList", type: "uint32[]" }, { name: "gasEstimate", type: "uint256" } ],
   },
 ] as const;
 
@@ -99,10 +113,29 @@ export type StockQuote = {
   ticksCrossed: number;
 };
 
-/** BUY-side quote: how much `stock` mints EXACTLY `usdgBase` USDG. One eth_call. */
+/** The exact-OUTPUT v3 path for a token->USDG swap, encoded REVERSED (tokenOut..tokenIn).
+ *  Single hop: [USDG, fee, token]. Multi-hop (stock.route): [USDG, feeOut, mid, feeIn, token]. */
+export function usdgOutPath(stock: StockToken): `0x${string}` {
+  return stock.route
+    ? encodePacked(
+        ["address", "uint24", "address", "uint24", "address"],
+        [USDG, stock.route.feeOut, stock.route.mid, stock.route.feeIn, stock.address],
+      )
+    : encodePacked(["address", "uint24", "address"], [USDG, stock.fee, stock.address]);
+}
+
+/** BUY-side quote: how much `stock` mints EXACTLY `usdgBase` USDG. One eth_call. Routes
+ *  through the multi-hop path when the token has no deep direct USDG pool. */
 export async function quoteStockForExactUsdg(
   stock: StockToken, usdgBase: bigint, client: PublicClient = quoteClient(),
 ): Promise<StockQuote> {
+  if (stock.route) {
+    const { result } = await client.simulateContract({
+      address: QUOTER_V2, abi: QUOTER_ABI, functionName: "quoteExactOutput",
+      args: [usdgOutPath(stock), usdgBase],
+    });
+    return { stockBase: result[0], usdgBase, feeTier: stock.route.feeIn, ticksCrossed: 0 };
+  }
   const { result } = await client.simulateContract({
     address: QUOTER_V2, abi: QUOTER_ABI, functionName: "quoteExactOutputSingle",
     args: [{ tokenIn: stock.address, tokenOut: USDG, amount: usdgBase, fee: stock.fee, sqrtPriceLimitX96: 0n }],
@@ -110,10 +143,28 @@ export async function quoteStockForExactUsdg(
   return { stockBase: result[0], usdgBase, feeTier: stock.fee, ticksCrossed: result[2] };
 }
 
+/** The exact-INPUT v3 path for a USDG->token swap, FORWARD (tokenIn..tokenOut).
+ *  Single hop: [USDG, fee, token]. Multi-hop: [USDG, feeOut, mid, feeIn, token]. */
+export function usdgInPath(stock: StockToken): `0x${string}` {
+  return stock.route
+    ? encodePacked(
+        ["address", "uint24", "address", "uint24", "address"],
+        [USDG, stock.route.feeOut, stock.route.mid, stock.route.feeIn, stock.address],
+      )
+    : encodePacked(["address", "uint24", "address"], [USDG, stock.fee, stock.address]);
+}
+
 /** SELL-side quote: how much `stock` `usdgBase` USDG buys. One eth_call. */
 export async function quoteUsdgToStock(
   stock: StockToken, usdgBase: bigint, client: PublicClient = quoteClient(),
 ): Promise<StockQuote> {
+  if (stock.route) {
+    const { result } = await client.simulateContract({
+      address: QUOTER_V2, abi: QUOTER_ABI, functionName: "quoteExactInput",
+      args: [usdgInPath(stock), usdgBase],
+    });
+    return { stockBase: result[0], usdgBase, feeTier: stock.route.feeIn, ticksCrossed: 0 };
+  }
   const { result } = await client.simulateContract({
     address: QUOTER_V2, abi: QUOTER_ABI, functionName: "quoteExactInputSingle",
     args: [{ tokenIn: USDG, tokenOut: stock.address, amountIn: usdgBase, fee: stock.fee, sqrtPriceLimitX96: 0n }],
@@ -157,7 +208,7 @@ export async function ensurePermit2(
 export async function swapStockToExactUsdg(
   wallet: WalletClient, client: PublicClient, stock: StockToken,
   usdgBase: bigint, owner: `0x${string}`,
-  slippageBps: number = DEFAULT_MAX_SLIPPAGE_BPS,
+  slippageBps: number = stock.slippageBps ?? DEFAULT_MAX_SLIPPAGE_BPS,
 ): Promise<{ txHash: `0x${string}`; spentMax: bigint }> {
   const q = await quoteStockForExactUsdg(stock, usdgBase, client);
   const maxIn = (q.stockBase * BigInt(10_000 + slippageBps)) / 10_000n;
@@ -172,8 +223,9 @@ export async function swapStockToExactUsdg(
 
   await ensurePermit2(wallet, client, stock.address, owner);
 
-  // exact-OUT path is encoded REVERSED: tokenOut, fee, tokenIn
-  const path = encodePacked(["address", "uint24", "address"], [USDG, stock.fee, stock.address]);
+  // exact-OUT path, REVERSED (tokenOut..tokenIn) — single or multi-hop per the token's route.
+  // UniversalRouter V3_SWAP_EXACT_OUT handles a multi-hop path with the same command.
+  const path = usdgOutPath(stock);
   const input = encodeAbiParameters(
     [{ type: "address" }, { type: "uint256" }, { type: "uint256" }, { type: "bytes" }, { type: "bool" }],
     [owner, usdgBase, maxIn, path, true], // payerIsUser: router pulls via Permit2
@@ -194,7 +246,7 @@ export async function swapStockToExactUsdg(
 export async function swapUsdgToStock(
   wallet: WalletClient, client: PublicClient, stock: StockToken,
   usdgBase: bigint, owner: `0x${string}`,
-  slippageBps: number = DEFAULT_MAX_SLIPPAGE_BPS,
+  slippageBps: number = stock.slippageBps ?? DEFAULT_MAX_SLIPPAGE_BPS,
 ): Promise<{ txHash: `0x${string}`; minOut: bigint }> {
   const bal = await client.readContract({ address: USDG, abi: ERC20_ABI, functionName: "balanceOf", args: [owner] });
   if (bal < usdgBase) {
@@ -206,7 +258,7 @@ export async function swapUsdgToStock(
 
   await ensurePermit2(wallet, client, USDG, owner);
 
-  const path = encodePacked(["address", "uint24", "address"], [USDG, stock.fee, stock.address]);
+  const path = usdgInPath(stock); // single or multi-hop, FORWARD (USDG..token)
   const input = encodeAbiParameters(
     [{ type: "address" }, { type: "uint256" }, { type: "uint256" }, { type: "bytes" }, { type: "bool" }],
     [owner, usdgBase, minOut, path, true],

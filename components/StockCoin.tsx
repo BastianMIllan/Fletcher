@@ -17,12 +17,13 @@ const RING: Record<string, string> = {
   SPY: "rgba(224,182,74,0.6)",
   SPCX: "rgba(226,229,234,0.65)", // SpaceX — monochrome silver
   AMZN: "rgba(255,153,0,0.6)", // Amazon orange
+  AI: "rgba(122,236,120,0.6)", // Artificial Inu — the goggles' green
 };
 
 export default function StockCoin({ symbol, size = 26 }: { symbol: string; size?: number }) {
   const sym = symbol.toUpperCase();
   const ring = RING[sym] ?? "rgba(255,255,255,0.25)";
-  const src = sym === "USDG" ? "/usdg-logo.png" : sym === "FLETCHER" ? "/fletcher-logo.png" : `/stock/${sym.toLowerCase()}.svg`;
+  const src = sym === "USDG" ? "/usdg-logo.png" : sym === "FLETCHER" ? "/fletcher-logo.png" : sym === "AI" ? "/stock/ai.png" : `/stock/${sym.toLowerCase()}.svg`;
 
   return (
     <span
@@ -35,7 +36,7 @@ export default function StockCoin({ symbol, size = 26 }: { symbol: string; size?
         justifyContent: "center",
         borderRadius: "50%",
         overflow: "hidden",
-        background: sym === "USDG" || sym === "FLETCHER" ? "radial-gradient(circle at 50% 35%, #16250a, #05070a)" : "#fff",
+        background: sym === "USDG" || sym === "FLETCHER" ? "radial-gradient(circle at 50% 35%, #16250a, #05070a)" : sym === "AI" ? "#2b2b45" : "#fff",
         boxShadow: `0 0 0 1.4px ${ring}, 0 2px 6px rgba(0,0,0,0.45)`,
       }}
     >

@@ -38,10 +38,18 @@ export type StockToken = {
   name: string;
   address: `0x${string}`;
   decimals: number; // all Robinhood stock tokens are 18; USDG is 6
-  /** Fee tier of the verified stock/USDG v3 pool this token routes through. */
+  /** Fee tier of the verified token/USDG v3 pool for a DIRECT single-hop swap.
+   *  Ignored when `route` is set (a multi-hop token has no deep direct USDG pool). */
   fee: number;
   /** Per-swap cap in USD. Liquidity guard — above this the UI offers USDG only. */
   maxTradeUsd: number;
+  /** Optional MULTI-HOP v3 route to USDG (token -> mid -> USDG) for tokens whose
+   *  only deep liquidity is against an intermediate (e.g. WETH), not USDG directly.
+   *  Same UniversalRouter V3_SWAP_EXACT_OUT command — just a longer path. */
+  route?: { mid: `0x${string}`; feeIn: number; feeOut: number };
+  /** Per-token slippage bound (bps). Default DEFAULT_MAX_SLIPPAGE_BPS. Multi-hop /
+   *  volatile tokens want more headroom than a single blue-chip hop. */
+  slippageBps?: number;
 };
 
 /** THE WHITELIST — genuine "<Company> • Robinhood Token" contracts only. */
@@ -65,6 +73,15 @@ export const STOCKS: StockToken[] = [
   { symbol: "SPCX", name: "SpaceX",      address: "0x4a0e65a3eccec6dbe60ae065f2e7bb85fae35eea", decimals: 18, fee: 500,  maxTradeUsd: 2500 },
   // AMZN — fee-3000 USDG pool ~36k deep; live-quoted flat ~$260/share $25–$500 both directions.
   { symbol: "AMZN", name: "Amazon",      address: "0x12f190a9f9d7d37a250758b26824b97ce941bf54", decimals: 18, fee: 3000, maxTradeUsd: 2500 },
+  // ---- added 2026-08-27, verified on-chain the same way ----
+  // AI — "Artificial Inu" (memecoin, $7.5M/day vol, plain 18-dec ERC-20, NO transfer tax —
+  // v3 exact-out quotes succeed, which fee-on-transfer tokens can't). Its direct AI/USDG v3
+  // pools are near-empty (deep AI/USDG liquidity sits in v4, which we don't route), so it goes
+  // AI --1%--> WETH --0.05%--> USDG: both hops deep v3, live-quoted a FLAT ~0.93% over spot
+  // from $25 to $250 (near-zero impact at pack sizes). 300 bps slippage for the 2-hop + memecoin
+  // volatility. WETH (native wrapper) 0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73.
+  { symbol: "AI", name: "Artificial Inu", address: "0x2e8c31162b855a2ffa90f6f8634643ad6f111e18", decimals: 18, fee: 0, maxTradeUsd: 2500,
+    route: { mid: "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73", feeIn: 10000, feeOut: 500 }, slippageBps: 300 },
 ];
 
 export const stockBySymbol = (sym?: string | null): StockToken | undefined =>
