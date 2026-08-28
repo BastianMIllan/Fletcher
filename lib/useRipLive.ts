@@ -30,6 +30,7 @@ import {
   battleJoinMessage,
   genSagaId,
   toUsdcBase,
+  toChainUnits,
   waitForRip,
   waitForOfferPlacement,
   waitForMemberBuy,
@@ -115,6 +116,7 @@ export function useRipLive() {
         const lane = await fetchFletcherLane(cfg.workerUrl);
         if (!lane?.enabled) throw new Error("the $FLETCHER lane just closed — pay with USDG instead");
         const { input, depositBase } = await buildFletcherRip(cfg, machine, address, turbo);
+        const depositOnchain = toChainUnits(depositBase, cfg.stablecoinDecimals); // 6-dec -> active chain units
         onPhase?.("swapping");
         const swap = await swapFletcherToExactUsdg(walletClient, publicClient, depositBase, address);
         input.payFletcher = { swapTxHash: swap.txHash };
@@ -129,7 +131,7 @@ export function useRipLive() {
             functionName: "allowance",
             args: [address, cfg.intakeAddress],
           })) as bigint;
-        if ((await readAllowance()) < depositBase) {
+        if ((await readAllowance()) < depositOnchain) {
           const approveHash = await writeContractAsync({
             address: cfg.usdcAddress,
             abi: ERC20_APPROVE_ABI,
@@ -138,7 +140,7 @@ export function useRipLive() {
             chainId: activeChainId,
           });
           await publicClient.waitForTransactionReceipt({ hash: approveHash });
-          for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) {
+          for (let i = 0; i < 15 && (await readAllowance()) < depositOnchain; i++) {
             await new Promise((r) => setTimeout(r, 1500));
           }
         }
@@ -151,7 +153,7 @@ export function useRipLive() {
               address: cfg.intakeAddress,
               abi: INTAKE_DEPOSIT_ABI,
               functionName: "deposit",
-              args: [input.id, depositBase],
+              args: [input.id, depositOnchain],
               chainId: activeChainId,
             });
           } catch (e) {
@@ -179,6 +181,7 @@ export function useRipLive() {
       const ref = typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("ref") : null;
       const referral = await resolveReferralWallet(cfg.workerUrl, ref);
       const { input, depositBase } = await buildRip(cfg, machine, address, turbo, referral); // live CC price + fee buffer
+      const depositOnchain = toChainUnits(depositBase, cfg.stablecoinDecimals); // 6-dec -> active chain units
 
       // PAY WITH A STOCK (optional): swap the chosen Robinhood stock token for EXACTLY
       // depositBase USDG first, then the normal approve+deposit below runs unchanged —
@@ -208,7 +211,7 @@ export function useRipLive() {
           functionName: "allowance",
           args: [address, cfg.intakeAddress],
         })) as bigint;
-      if ((await readAllowance()) < depositBase) {
+      if ((await readAllowance()) < depositOnchain) {
         const approveHash = await writeContractAsync({
           address: cfg.usdcAddress,
           abi: ERC20_APPROVE_ABI,
@@ -219,7 +222,7 @@ export function useRipLive() {
         await publicClient.waitForTransactionReceipt({ hash: approveHash });
         // Load-balanced RPCs can serve a node that hasn't seen the approve yet (it spuriously
         // reverted a real deposit) — poll until the allowance actually reflects.
-        for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) {
+        for (let i = 0; i < 15 && (await readAllowance()) < depositOnchain; i++) {
           await new Promise((r) => setTimeout(r, 1500));
         }
       }
@@ -235,7 +238,7 @@ export function useRipLive() {
             address: cfg.intakeAddress,
             abi: INTAKE_DEPOSIT_ABI,
             functionName: "deposit",
-            args: [input.id, depositBase],
+            args: [input.id, depositOnchain],
             chainId: activeChainId,
           });
         } catch (e) {
@@ -329,6 +332,7 @@ export function useRipLive() {
       if (!(await workerHealth(cfg.workerUrl))) throw new Error(UPDATING_MESSAGE);
 
       const { input, depositBase } = buildBuy(cfg, listing, address);
+      const depositOnchain = toChainUnits(depositBase, cfg.stablecoinDecimals); // 6-dec -> active chain units
 
       // 1) Arm the worker's Intake watcher BEFORE the deposit lands.
       await postRip(cfg.workerUrl, input);
@@ -342,7 +346,7 @@ export function useRipLive() {
           functionName: "allowance",
           args: [address, cfg.intakeAddress],
         })) as bigint;
-      if ((await readAllowance()) < depositBase) {
+      if ((await readAllowance()) < depositOnchain) {
         const approveHash = await writeContractAsync({
           address: cfg.usdcAddress,
           abi: ERC20_APPROVE_ABI,
@@ -351,7 +355,7 @@ export function useRipLive() {
           chainId: activeChainId,
         });
         await publicClient.waitForTransactionReceipt({ hash: approveHash });
-        for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) {
+        for (let i = 0; i < 15 && (await readAllowance()) < depositOnchain; i++) {
           await new Promise((r) => setTimeout(r, 1500));
         }
       }
@@ -366,7 +370,7 @@ export function useRipLive() {
             address: cfg.intakeAddress,
             abi: INTAKE_DEPOSIT_ABI,
             functionName: "deposit",
-            args: [input.id, depositBase],
+            args: [input.id, depositOnchain],
             chainId: activeChainId,
           });
         } catch (e) {
@@ -409,6 +413,7 @@ export function useRipLive() {
       if (!(await workerHealth(cfg.workerUrl))) throw new Error(UPDATING_MESSAGE);
 
       const { input, depositBase } = buildOffer(cfg, listing, bidUsd, address);
+      const depositOnchain = toChainUnits(depositBase, cfg.stablecoinDecimals); // 6-dec -> active chain units
       await postOffer(cfg.workerUrl, input); // arm the watcher BEFORE the deposit lands
 
       onPhase?.("approving");
@@ -419,7 +424,7 @@ export function useRipLive() {
           functionName: "allowance",
           args: [address, cfg.intakeAddress],
         })) as bigint;
-      if ((await readAllowance()) < depositBase) {
+      if ((await readAllowance()) < depositOnchain) {
         const approveHash = await writeContractAsync({
           address: cfg.usdcAddress,
           abi: ERC20_APPROVE_ABI,
@@ -428,7 +433,7 @@ export function useRipLive() {
           chainId: activeChainId,
         });
         await publicClient.waitForTransactionReceipt({ hash: approveHash });
-        for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) {
+        for (let i = 0; i < 15 && (await readAllowance()) < depositOnchain; i++) {
           await new Promise((r) => setTimeout(r, 1500));
         }
       }
@@ -442,7 +447,7 @@ export function useRipLive() {
             address: cfg.intakeAddress,
             abi: INTAKE_DEPOSIT_ABI,
             functionName: "deposit",
-            args: [input.id, depositBase],
+            args: [input.id, depositOnchain],
             chainId: activeChainId,
           });
         } catch (e) {
@@ -482,6 +487,7 @@ export function useRipLive() {
       if (!(await workerHealth(cfg.workerUrl))) throw new Error(UPDATING_MESSAGE);
 
       const { input, depositBase } = buildMemberBuy(listing, address);
+      const depositOnchain = toChainUnits(depositBase, cfg.stablecoinDecimals); // 6-dec -> active chain units
       await postMemberBuy(cfg.workerUrl, input); // settleability checks + watcher armed BEFORE money
 
       onPhase?.("approving");
@@ -492,7 +498,7 @@ export function useRipLive() {
           functionName: "allowance",
           args: [address, cfg.intakeAddress],
         })) as bigint;
-      if ((await readAllowance()) < depositBase) {
+      if ((await readAllowance()) < depositOnchain) {
         const approveHash = await writeContractAsync({
           address: cfg.usdcAddress,
           abi: ERC20_APPROVE_ABI,
@@ -501,7 +507,7 @@ export function useRipLive() {
           chainId: activeChainId,
         });
         await publicClient.waitForTransactionReceipt({ hash: approveHash });
-        for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) {
+        for (let i = 0; i < 15 && (await readAllowance()) < depositOnchain; i++) {
           await new Promise((r) => setTimeout(r, 1500));
         }
       }
@@ -515,7 +521,7 @@ export function useRipLive() {
             address: cfg.intakeAddress,
             abi: INTAKE_DEPOSIT_ABI,
             functionName: "deposit",
-            args: [input.id, depositBase],
+            args: [input.id, depositOnchain],
             chainId: activeChainId,
           });
         } catch (e) {
@@ -555,6 +561,7 @@ export function useRipLive() {
       if (!(await workerHealth(cfg.workerUrl))) throw new Error(UPDATING_MESSAGE);
 
       const { input, depositBase } = await buildGift(cfg, machine, address, bind);
+      const depositOnchain = toChainUnits(depositBase, cfg.stablecoinDecimals); // 6-dec -> active chain units
       // 1) Register the gift + start its parked saga (arms the Intake watcher), get the token.
       const { token } = await postGiftCreate(cfg.workerUrl, input);
 
@@ -562,10 +569,10 @@ export function useRipLive() {
       onPhase?.("approving");
       const readAllowance = async () =>
         (await publicClient.readContract({ address: cfg.usdcAddress, abi: ERC20_APPROVE_ABI, functionName: "allowance", args: [address, cfg.intakeAddress] })) as bigint;
-      if ((await readAllowance()) < depositBase) {
+      if ((await readAllowance()) < depositOnchain) {
         const approveHash = await writeContractAsync({ address: cfg.usdcAddress, abi: ERC20_APPROVE_ABI, functionName: "approve", args: [cfg.intakeAddress, (1n << 256n) - 1n], chainId: activeChainId });
         await publicClient.waitForTransactionReceipt({ hash: approveHash });
-        for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) await new Promise((r) => setTimeout(r, 1500));
+        for (let i = 0; i < 15 && (await readAllowance()) < depositOnchain; i++) await new Promise((r) => setTimeout(r, 1500));
       }
 
       // 3) Deposit, tagged by the sagaId. Retry through a stale-node revert (never a rejection).
@@ -574,7 +581,7 @@ export function useRipLive() {
       let lastErr: unknown;
       for (let i = 0; i < 3 && !depositHash; i++) {
         try {
-          depositHash = await writeContractAsync({ address: cfg.intakeAddress, abi: INTAKE_DEPOSIT_ABI, functionName: "deposit", args: [input.id, depositBase], chainId: activeChainId });
+          depositHash = await writeContractAsync({ address: cfg.intakeAddress, abi: INTAKE_DEPOSIT_ABI, functionName: "deposit", args: [input.id, depositOnchain], chainId: activeChainId });
         } catch (e) {
           lastErr = e;
           const msg = e instanceof Error ? e.message : String(e);
@@ -628,6 +635,7 @@ export function useRipLive() {
       if (!cfg) throw new Error("rip-live not configured");
       if (!address) throw new Error("connect your wallet");
       if (!publicClient) throw new Error("no Robinhood RPC client");
+      const depositOnchain = toChainUnits(depositBase, cfg.stablecoinDecimals); // 6-dec -> active chain units
 
       onPhase?.("approving");
       const readAllowance = async () =>
@@ -637,7 +645,7 @@ export function useRipLive() {
           functionName: "allowance",
           args: [address, cfg.intakeAddress],
         })) as bigint;
-      if ((await readAllowance()) < depositBase) {
+      if ((await readAllowance()) < depositOnchain) {
         const approveHash = await writeContractAsync({
           address: cfg.usdcAddress,
           abi: ERC20_APPROVE_ABI,
@@ -646,7 +654,7 @@ export function useRipLive() {
           chainId: activeChainId,
         });
         await publicClient.waitForTransactionReceipt({ hash: approveHash });
-        for (let i = 0; i < 15 && (await readAllowance()) < depositBase; i++) {
+        for (let i = 0; i < 15 && (await readAllowance()) < depositOnchain; i++) {
           await new Promise((r) => setTimeout(r, 1500));
         }
       }
@@ -660,7 +668,7 @@ export function useRipLive() {
             address: cfg.intakeAddress,
             abi: INTAKE_DEPOSIT_ABI,
             functionName: "deposit",
-            args: [sagaId, depositBase],
+            args: [sagaId, depositOnchain],
             chainId: activeChainId,
           });
         } catch (e) {

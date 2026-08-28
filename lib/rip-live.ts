@@ -1071,6 +1071,13 @@ export function toUsdcBase(dollars: number): bigint {
   return BigInt(Math.round(dollars * 1_000_000));
 }
 
+/** Scale a canonical 6-dec amount to the ACTIVE chain's stablecoin units for on-chain calls
+ *  (the Intake.deposit arg + the ERC-20 allowance compare). Robinhood/Base are 6-dec (factor 1,
+ *  a no-op); BSC USDT/USDC are 18-dec (× 1e12). All worker-side accounting stays canonical 6-dec. */
+export function toChainUnits(base6: bigint, decimals: number): bigint {
+  return base6 * 10n ** BigInt(decimals - 6);
+}
+
 // ---------------------------------------------------------------------------
 // INSTANT SELL (live): quote -> start sell saga -> poll until paid.
 // The worker escrows the mirror, sells the real card back to CC, bridges CC's
