@@ -166,35 +166,74 @@ async function fetchMentions(creds: XCreds, sinceId?: string): Promise<Mention[]
     .reverse();
 }
 
+/** Candidate origins to fetch a card image from: the given URL first, then the SAME path on a
+ *  domain-independent fallback frontend (X_IMAGE_FALLBACK_BASE, default the always-up onrender app),
+ *  deduped by host. The image is fetched server-side and re-uploaded to X as raw bytes, so the origin
+ *  is never shown to anyone — this only guarantees the fetch can succeed even when the custom domain's
+ *  DNS is down (as on 2026-08-29), which otherwise strips the image off every tweet. */
+export function imageFetchCandidates(
+  imageUrl: string,
+  fallbackBase: string = process.env.X_IMAGE_FALLBACK_BASE || "https://fletcher.onrender.com",
+  log?: (m: string) => void,
+): string[] {
+  const out = [imageUrl];
+  try {
+    const u = new URL(imageUrl); // absolute? (a relative/blank URL can't be origin-swapped)
+    try {
+      const fb = new URL(fallbackBase);
+      if (u.host !== fb.host) out.push(`${fb.origin}${u.pathname}${u.search}`);
+    } catch {
+      // A malformed X_IMAGE_FALLBACK_BASE (e.g. missing scheme) must not silently drop the fallback
+      // for a valid primary — log loudly so the misconfig is visible, and keep the primary candidate.
+      log?.(`xbot: X_IMAGE_FALLBACK_BASE is not a valid URL (${String(fallbackBase).slice(0, 60)}) — no image fallback origin`);
+    }
+  } catch {
+    /* relative/blank primary URL — nothing to swap */
+  }
+  return out;
+}
+
 /** Download an image and upload it to X; returns a media_id to attach to a tweet (null on any
  *  failure — a missing image must never block the result reply). Multipart body is excluded
  *  from the OAuth1 signature base, so only the oauth params are signed.
  *  Uses the v2 media endpoint — the v1.1 upload.x.com endpoint is SUNSET on current API tiers
  *  and fails silently, which would strip the card image from every result tweet. */
 export async function uploadMedia(creds: XCreds, imageUrl: string, log?: (m: string) => void): Promise<string | null> {
-  // RETRY: a transient card-image render or X upload hiccup used to silently drop the image and post
-  // a text-only tweet (the "where's the slab" bug). Retry a few times with backoff, and LOG every
-  // failure (the fetch-not-ok path was previously silent) so a genuine failure is never invisible.
+  // RETRY + ORIGIN FALLBACK: a transient render/upload hiccup — OR a dead custom-domain DNS — used to
+  // silently drop the image and post a text-only tweet (the "where's the slab" bug; on 2026-08-29 the
+  // fletcher.cards DNS outage made EVERY slab-draw tweet imageless, so X auto-previewed the blockscout
+  // link as a broken card). Retry with backoff AND fetch the image from whichever origin answers (custom
+  // domain when up, onrender fallback when not) so a domain outage can never strip a tweet's art again.
+  const candidates = imageFetchCandidates(imageUrl, undefined, log);
   for (let attempt = 1; attempt <= 3; attempt++) {
     try {
-      const img = await fetch(imageUrl, { signal: AbortSignal.timeout(12_000) });
-      if (!img.ok) {
-        log?.(`xbot: media fetch ${img.status} (attempt ${attempt}/3) ${imageUrl.slice(0, 90)}`);
+      // Try each origin until one returns a REAL image. Falling through on a bad body (0 bytes, or a
+      // 200 HTML error page from a half-recovered domain) — not just on !ok — is what lets the onrender
+      // fallback rescue a primary that is "up but broken", not only one whose DNS is dead.
+      let bytes: ArrayBuffer | null = null;
+      let contentType = "image/png";
+      for (const u of candidates) {
+        // eslint-disable-next-line no-await-in-loop
+        const res = await fetch(u, { signal: AbortSignal.timeout(20_000) }).catch(() => null);
+        if (!res?.ok) { if (res) log?.(`xbot: media fetch ${res.status} ${u.slice(0, 90)}`); continue; }
+        const ct = res.headers.get("content-type") || "";
+        // eslint-disable-next-line no-await-in-loop
+        const buf = await res.arrayBuffer();
+        if (buf.byteLength === 0) { log?.(`xbot: media fetch 0 bytes ${u.slice(0, 90)}`); continue; }
+        if (ct && !/^image\//i.test(ct)) { log?.(`xbot: media fetch non-image (${ct}) ${u.slice(0, 90)}`); continue; }
+        bytes = buf; contentType = ct || "image/png"; break;
+      }
+      if (!bytes) {
+        log?.(`xbot: media fetch failed on all origins (attempt ${attempt}/3) ${imageUrl.slice(0, 90)}`);
         await new Promise((r) => setTimeout(r, 1500 * attempt));
         continue;
       }
-      const bytes = Buffer.from(await img.arrayBuffer());
-      if (bytes.length === 0) {
-        log?.(`xbot: media fetch returned 0 bytes (attempt ${attempt}/3)`);
-        await new Promise((r) => setTimeout(r, 1500 * attempt));
-        continue;
-      }
-      if (bytes.length > 5_000_000) return null; // X image cap; skip oversized art rather than fail
+      if (bytes.byteLength > 5_000_000) return null; // X image cap; skip oversized art rather than fail
       const uploadUrl = "https://api.x.com/2/media/upload";
       const form = new FormData();
-      form.append("media", new Blob([bytes], { type: img.headers.get("content-type") || "image/png" }));
+      form.append("media", new Blob([bytes], { type: contentType }));
       form.append("media_category", "tweet_image"); // REQUIRED on v2 — omitting it is a 400 (seen live 2026-07-11)
-      const r = await fetch(uploadUrl, { method: "POST", headers: { authorization: oauth1Header("POST", uploadUrl, creds) }, body: form });
+      const r = await fetch(uploadUrl, { method: "POST", headers: { authorization: oauth1Header("POST", uploadUrl, creds) }, body: form, signal: AbortSignal.timeout(30_000) });
       if (!r.ok) {
         log?.(`xbot: media upload ${r.status}: ${(await r.text()).slice(0, 120)} (attempt ${attempt}/3)`);
         await new Promise((r) => setTimeout(r, 1500 * attempt));
@@ -231,6 +270,17 @@ async function postReply(creds: XCreds, text: string, inReplyTo: string, mediaId
   if (!r.ok) throw new Error(`X reply ${r.status}: ${(await r.text()).slice(0, 200)}`);
   const j = (await r.json()) as { data?: { id?: string } };
   return j.data?.id ?? null;
+}
+
+/** Delete a tweet by id (X API v2 DELETE /2/tweets/:id). Used to remove a broken post before re-posting
+ *  it fixed (e.g. an imageless slab-draw tweet from the domain outage). Throws on a non-2xx so the caller
+ *  can decide whether to proceed; returns whether X reported it deleted. */
+export async function deleteTweet(creds: XCreds, tweetId: string): Promise<boolean> {
+  const url = `${X_API}/2/tweets/${tweetId}`;
+  const r = await fetch(url, { method: "DELETE", headers: { authorization: oauth1Header("DELETE", url, creds) } });
+  if (!r.ok) throw new Error(`X delete ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const j = (await r.json()) as { data?: { deleted?: boolean } };
+  return j.data?.deleted === true;
 }
 
 /** Post a STANDALONE tweet (no reply) with optional media — used by the holder giveaway engine. */

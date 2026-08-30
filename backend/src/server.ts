@@ -108,6 +108,8 @@ export type GiveawayProvider = {
   status?: () => { enabled: boolean; intervalMs: number; nextDropAt: number };
   triggerNow?: () => void;
   reschedule?: () => void;
+  /** re-post a round's winner tweet WITH the card image + delete the broken original — POST /admin/giveaway-retweet */
+  retweetRound?: (round: number, opts?: { deleteOld?: boolean }) => Promise<{ ok: boolean; oldTweetId?: string; newTweetId?: string | null; deletedOld?: boolean; error?: string }>;
   /** published holder snapshot for one draw round — GET /giveaways/snapshot/<round> */
   snapshot?: (round: number) => unknown | null;
   /** read-only holder-source diagnostic (no draw, no spend) — POST /admin/giveaway-preview */
@@ -908,6 +910,20 @@ export async function route(
     if (!giveaway?.triggerNow) return { status: 400, body: { error: "giveaway not armed" } };
     giveaway.triggerNow();
     return { status: 200, body: { triggered: true, note: "next maintenance tick (<=45s) will drop" } };
+  }
+  if (method === "POST" && path === "/admin/giveaway-retweet") {
+    // OPERATOR: re-post a past round's winner tweet WITH the card image and delete the broken original
+    // (e.g. an imageless slab-draw tweet from the fletcher.cards DNS outage). The pack was already
+    // delivered on-chain; this only fixes the tweet. Token-gated. Body: { token, round, deleteOld? }.
+    const bRt = (body ?? {}) as { token?: string; round?: number; deleteOld?: boolean };
+    const expectedRt = process.env.ADMIN_TOKEN;
+    if (!expectedRt || bRt.token !== expectedRt) return { status: 401, body: { error: "unauthorized" } };
+    if (!giveaway?.retweetRound) return { status: 400, body: { error: "giveaway not armed" } };
+    if (typeof bRt.round !== "number" || !Number.isInteger(bRt.round)) return { status: 400, body: { error: "round (integer) required" } };
+    // Coerce explicitly: only a genuine `false` suppresses the delete (a mistyped "false"/0 must not
+    // silently keep the old tweet, nor should a mistyped truthy value force an unwanted delete).
+    const res = await giveaway.retweetRound(bRt.round, { deleteOld: bRt.deleteOld !== false });
+    return { status: res.ok ? 200 : 400, body: res as unknown as Record<string, unknown> };
   }
   if (method === "POST" && path === "/admin/giveaway-reschedule") {
     // OPERATOR: reset the flywheel clock so the NEXT drop is a full interval from now (e.g. after

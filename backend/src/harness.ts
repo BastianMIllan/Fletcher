@@ -1226,6 +1226,25 @@ async function main(): Promise<void> {
       "gift: underscores/digits in a handle are captured");
   }
 
+  console.log("\nTweet image origin fallback (domain-outage resilience)");
+  {
+    const { imageFetchCandidates } = await import("./xbot");
+    const FB = "https://fletcher.onrender.com";
+    // A custom-domain image URL keeps the SAME path+query on the fallback origin, primary first — so a
+    // dead fletcher.cards DNS can't strip the image off a tweet (the 2026-08-29 slab-draw bug).
+    const c = imageFetchCandidates("https://fletcher.cards/api/x/card-image?name=Test&palmult=46", FB);
+    ok(c.length === 2 && c[0] === "https://fletcher.cards/api/x/card-image?name=Test&palmult=46",
+      "image fallback: primary custom-domain URL is tried first");
+    ok(c[1] === "https://fletcher.onrender.com/api/x/card-image?name=Test&palmult=46",
+      "image fallback: onrender origin appended with the identical path + query");
+    // A URL already on the fallback host is NOT duplicated (dedup by host).
+    const same = imageFetchCandidates("https://fletcher.onrender.com/api/x/card-image?name=X", FB);
+    ok(same.length === 1, "image fallback: a URL already on the fallback origin is not duplicated");
+    // A non-absolute URL can't be host-swapped — return it unchanged, never throw.
+    ok(imageFetchCandidates("/api/x/card-image?name=X", FB).length === 1,
+      "image fallback: a relative URL is returned as-is (no throw)");
+  }
+
   console.log("\nPals art gate (reveal-on-mint)");
   {
     // eslint-disable-next-line @typescript-eslint/no-var-requires

@@ -26,7 +26,7 @@
 import { Contract, Wallet, formatUnits, keccak256, toUtf8Bytes } from "ethers";
 import type { Worker } from "./worker";
 import type { XCreds, XLinkStore } from "./xbot";
-import { postTweet, uploadMedia, cardImageUrl, parseCardMeta } from "./xbot";
+import { postTweet, uploadMedia, deleteTweet, cardImageUrl, parseCardMeta } from "./xbot";
 
 type Hex = `0x${string}`;
 
@@ -447,6 +447,10 @@ export function giveawayEngine(cfg: GiveawayConfig): {
   status: () => GiveawayStatus;
   triggerNow: () => void;
   reschedule: () => void;
+  /** Re-post a past round's winner tweet WITH the card image (recomposed through the current, now
+   *  origin-resilient, image path) and delete the broken original — for tweets that went out imageless
+   *  during an outage. deleteOld defaults to true. */
+  retweetRound: (round: number, opts?: { deleteOld?: boolean }) => Promise<{ ok: boolean; oldTweetId?: string; newTweetId?: string | null; deletedOld?: boolean; error?: string }>;
   snapshot: (round: number) => unknown | null;
   preview: () => Promise<{ source: "blockscout" | "rpc"; floorLabel: string; floorTokens: string; count: number; sample: { addr: string; tokens: string }[] }>;
 } {
@@ -488,6 +492,10 @@ export function giveawayEngine(cfg: GiveawayConfig): {
     fs.writeFileSync(tmp, JSON.stringify(state, null, 2));
     fs.renameSync(tmp, statePath);
   };
+
+  // rounds with a retweet in flight — serializes retweetRound so a double-fire (double-click, client
+  // retry, two operators) can't post duplicate tweets / orphan one by racing on the shared record.
+  const retweeting = new Set<number>();
 
   const usdg = new Contract(cfg.usdcAddress, USDG_ABI, cfg.giveawaySigner);
   const intake = new Contract(cfg.intakeAddress, INTAKE_DEPOSIT_ABI, cfg.giveawaySigner);
@@ -976,8 +984,12 @@ export function giveawayEngine(cfg: GiveawayConfig): {
     }
   }
 
-  /** Post the giveaway tweet with the card composite. Never throws (a tweet must never strand funds). */
-  async function tweetGiveaway(rec: GiveawayRecord): Promise<string | null> {
+  /** Post the giveaway tweet with the card composite. Never throws (a tweet must never strand funds).
+   *  `requireImage` (retweet path only): if the card image can't be attached, do NOT post — return null
+   *  so the caller keeps the existing (broken-but-present) tweet instead of replacing it with another
+   *  imageless one. The live settle path leaves it off, so a real draw always announces the winner even
+   *  if the image render is momentarily down. */
+  async function tweetGiveaway(rec: GiveawayRecord, opts?: { requireImage?: boolean }): Promise<string | null> {
     try {
       // the wallet always rides along — a linked @handle gets it in parens
       const who = rec.handle ? `@${rec.handle} (${short(rec.winner)})` : short(rec.winner);
@@ -1014,6 +1026,10 @@ export function giveawayEngine(cfg: GiveawayConfig): {
         : undefined;
       const imgUrl = cardImageUrl(cfg.siteUrl, rec.card ?? {}, parseCardMeta(rec.card?.name ?? ""), { mirrorTokenId: rec.mirrorTokenId, pal });
       const mediaId = await uploadMedia(cfg.x, imgUrl, log);
+      if (opts?.requireImage && !mediaId) {
+        log(`giveaway: retweet aborted for round ${rec.proof?.round ?? "?"} — card image still unavailable, keeping the existing tweet`);
+        return null; // don't replace a broken tweet with another imageless one
+      }
       return await postTweet(cfg.x, text, mediaId ? [mediaId] : undefined);
     } catch (e) {
       log(`giveaway: tweet failed (card is delivered regardless): ${String(e).slice(0, 140)}`);
@@ -1107,6 +1123,47 @@ export function giveawayEngine(cfg: GiveawayConfig): {
       state.lastRunAt = Date.now();
       persist();
       log(`giveaway: rescheduled — next drop in ${Math.round(cfg.intervalMs / 60000)}min`);
+    },
+
+    // Re-post a past round's winner tweet WITH the card image and delete the broken original. The pack
+    // was already delivered on-chain (state stays untouched) — this ONLY fixes the tweet. It recomposes
+    // through tweetGiveaway, so the image rides the now origin-resilient uploadMedia (works even while the
+    // custom domain's DNS is down). If the repost fails, the old tweet is LEFT untouched (never delete
+    // without a working replacement). deleteOld defaults to true.
+    async retweetRound(round: number, opts?: { deleteOld?: boolean }): Promise<{ ok: boolean; oldTweetId?: string; newTweetId?: string | null; deletedOld?: boolean; error?: string }> {
+      const rec = state.records.find((r) => r.proof?.round === round);
+      if (!rec) return { ok: false, error: `no record for round ${round}` };
+      // Only fix an ACTUAL winner tweet — never manufacture one. A refund/timeout round has no card
+      // (and no original tweet), so re-posting it would publish a fabricated "winner" for a draw that
+      // paid out nothing.
+      if (!rec.card) return { ok: false, error: `round ${round} delivered no card (state=${rec.state}) — nothing to repost` };
+      // Serialize per round: a concurrent second call would post a duplicate and orphan one tweet.
+      if (retweeting.has(round)) return { ok: false, error: `round ${round} retweet already in progress` };
+      retweeting.add(round);
+      try {
+        const oldTweetId = rec.tweetId;
+        // requireImage: if the card image STILL can't be attached, tweetGiveaway posts nothing and
+        // returns null — so we keep the existing (broken) tweet rather than replace it with another
+        // imageless one and then destroy the original. "Never delete without a WORKING replacement."
+        const newTweetId = await tweetGiveaway(rec, { requireImage: true });
+        if (!newTweetId) return { ok: false, oldTweetId, error: "card image still unavailable (or X post failed) — old tweet left untouched" };
+        let deletedOld = false;
+        if ((opts?.deleteOld ?? true) && oldTweetId) {
+          try {
+            deletedOld = await deleteTweet(cfg.x, oldTweetId);
+            log(`giveaway: retweeted round ${round} — new ${newTweetId}, deleted old ${oldTweetId} (${deletedOld})`);
+          } catch (e) {
+            // New tweet is live; the old one couldn't be deleted. Surface it so the operator can
+            // remove it manually — the log carries the stale id, and deletedOld:false flags it.
+            log(`giveaway: retweet round ${round} — posted new ${newTweetId} but delete of old ${oldTweetId} failed: ${String(e).slice(0, 120)}`);
+          }
+        }
+        rec.tweetId = newTweetId;
+        persist();
+        return { ok: true, oldTweetId, newTweetId, deletedOld };
+      } finally {
+        retweeting.delete(round);
+      }
     },
 
     // Read-only holder-source diagnostic (no draw, no spend) — see preview() above.
