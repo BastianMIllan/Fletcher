@@ -65,7 +65,7 @@ Capture and save for the PR:
 
 - A run log of a GameAgent using the plugin (the README quickstart against the live worker;
   `fletcher_get_machines` and `fletcher_get_feed` work with zero config and no funds).
-- A screenshot of fletcher.cards and, ideally, of a delivered ACP job / minted MirrorCard.
+- A screenshot of fletcher.market and, ideally, of a delivered ACP job / minted MirrorCard.
 
 ## 6. Commit and push
 

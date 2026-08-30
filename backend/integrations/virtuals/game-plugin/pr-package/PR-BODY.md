@@ -6,7 +6,7 @@ Add fletcherPlugin: real-asset TCG gacha and marketplace on Robinhood Chain (ACP
 
 ## What this plugin does
 
-FLETCHER (https://fletcher.cards) is a live real-asset TCG gacha on Robinhood Chain (chain id 4663, settled in USDG). Every machine is stocked with physical graded slabs (Pokemon, One Piece, sports); a pack rip delivers a MirrorCard ERC-721 backed by the vaulted card, and every funded rip is guaranteed to end card-or-refund.
+FLETCHER (https://fletcher.market) is a live real-asset TCG gacha on Robinhood Chain (chain id 4663, settled in USDG). Every machine is stocked with physical graded slabs (Pokemon, One Piece, sports); a pack rip delivers a MirrorCard ERC-721 backed by the vaulted card, and every funded rip is guaranteed to end card-or-refund.
 
 This plugin gives GAME agents native access to the whole surface through three workers built on the canonical community-plugin pattern (class exposing `GameFunction` getters plus `getWorker()` factories, mirroring twitterPlugin):
 
@@ -58,4 +58,4 @@ All functions hit FLETCHER's production worker at `https://fletcher-worker.onren
 
 We are happy to rename the npm package to `@virtuals-protocol/game-fletcher-plugin` if you prefer plugins under your scope; it is currently `@fletcher-cards/game-plugin`.
 
-Links: https://fletcher.cards | X: @Fletcher_cards | Telegram: https://t.me/fletchercards
+Links: https://fletcher.market | X: @Fletcher_cards | Telegram: https://t.me/fletchercards

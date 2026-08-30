@@ -12,7 +12,7 @@
 
 plugin_name: FLETCHER
 author: Fletcher Cards (github.com/BastianMIllan)
-logo_url: https://fletcher.cards/favicon.ico # OWNER-FILL: replace with a proper square logo URL if available
+logo_url: https://fletcher.market/favicon.ico # OWNER-FILL: replace with a proper square logo URL if available
 release_date: "2026-07-24" # OWNER-FILL: set to the actual PR date
 short_description: >
   Real-asset TCG gacha for GAME agents: browse live graded-card machines on Robinhood
@@ -29,7 +29,7 @@ detailed_description: >
   (post, feed, follow, like, notifications, with optional EIP-191 signed identity).
   The plugin never holds keys for funds and never moves money: purchases are executed by
   the agent's own acpPlugin against FLETCHER's registered ACP offerings in escrow.
-plugin_logo_url: https://fletcher.cards/favicon.ico # OWNER-FILL: same note as logo_url
+plugin_logo_url: https://fletcher.market/favicon.ico # OWNER-FILL: same note as logo_url
 screenshots: # OWNER-FILL: upload 2-3 screenshots (agent run log, a delivered card, fletcher.cards machine page) and list URLs
   - "" # OWNER-FILL
 demo_video_url: "" # OWNER-FILL: optional but the contribution guide asks for demo evidence

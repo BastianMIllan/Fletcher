@@ -92,13 +92,13 @@ function requirementsFor(m: Machine): Record<string, unknown> {
 function deliverableFor(m: Machine): string {
   const buyback = m.noBuyback
     ? "This machine has no instant-buyback window."
-    : `The card carries a ${m.buybackPct}% instant-buyback quote on fletcher.cards for 72h after the rip.`;
+    : `The card carries a ${m.buybackPct}% instant-buyback quote on fletcher.market for 72h after the rip.`;
   return (
     `JSON deliverable. Card outcome: {"type":"graded-card","chainId":4663,"mintTx":"0x...","tokenId":"...",` +
     `"card":{"mint":"<Solana mint>","name":"<graded card name>","image":"<url>","rarity":"...","insuredUsd":N},` +
     `"explorer":"https://robinhoodchain.blockscout.com/tx/..."} — a MirrorCard ERC-721 minted to YOUR wallet, ` +
     `1:1 backed by the real graded slab (PSA/BGS/CGC) held in custody; sellable, listable, or redeemable for ` +
-    `physical shipping on fletcher.cards. Turbo Common outcome: {"type":"cash-buyback","usd":N} — USDG paid ` +
+    `physical shipping on fletcher.market. Turbo Common outcome: {"type":"cash-buyback","usd":N} — USDG paid ` +
     `to you. If the rip fails, the job is rejected and the ACP escrow refunds you automatically. ${buyback}`
   );
 }
@@ -204,7 +204,7 @@ function buildDynamicMarketOffering(): OfferingSpec {
       `"card":{"mint":"<Solana mint>","name":"<graded card name>","image":"<url>","rarity":"...","insuredUsd":N},` +
       `"explorer":"https://robinhoodchain.blockscout.com/tx/..."} — the MirrorCard ERC-721 of the exact card you ` +
       `named, minted to YOUR wallet, 1:1 backed by the real graded slab (PSA/BGS/CGC) held in custody; sellable, ` +
-      `listable, or redeemable for physical shipping on fletcher.cards. There is no turbo/cash outcome on ` +
+      `listable, or redeemable for physical shipping on fletcher.market. There is no turbo/cash outcome on ` +
       `marketplace buys. If the purchase fails, the job is rejected and the ACP escrow refunds you automatically.`,
     _meta: {
       machineSlug: "",
