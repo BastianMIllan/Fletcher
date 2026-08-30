@@ -74,7 +74,7 @@ function agentsMarkdown(): string {
       /* try the next candidate path */
     }
   }
-  agentsMdCache = "# FLETCHER agent integration\n\nMachine catalog: GET /machines. Member listings: GET /member-listings. Platform: https://fletcher.cards\n";
+  agentsMdCache = `# FLETCHER agent integration\n\nMachine catalog: GET /machines. Member listings: GET /member-listings. Platform: ${process.env.SITE_URL || "https://fletcher.market"}\n`;
   return agentsMdCache;
 }
 

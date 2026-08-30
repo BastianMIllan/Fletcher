@@ -1008,14 +1008,16 @@ export function giveawayEngine(cfg: GiveawayConfig): {
       // Keep the whole tweet under 280 (X counts the blockscout URL as 23) WITH the full on-chain
       // link intact — the URL is the proof, so it must never be the thing truncated. fitTweetText is
       // now URL-safe as a backstop, but we also keep the copy tight so nothing gets cut in practice.
+      // Mint host follows SITE_URL (cfg.siteUrl) so a domain switch needs no code change.
+      const mintHost = `${cfg.siteUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "")}/mint`;
       const text = rec.palId
         ? `SLAB DRAW WINNER 🏆\n\n` +
           `Pal #${rec.palId} won — congrats ${who}!\n\n` +
           `Prize: ${rec.card?.name ?? "a graded card"}${worth}, ripped free (${holding} in the drum).` +
-          `${tx}\n\nNext SLAB DRAW in ${everyH}h. Mint your Pal: fletcher.cards/mint`
+          `${tx}\n\nNext SLAB DRAW in ${everyH}h. Mint your Pal: ${mintHost}`
         : `SLAB DRAW WINNER 🏆\n\n` +
           `${who} won a free rip (${holding}): ${rec.card?.name ?? "a graded card"}${worth}.` +
-          `${tx}\n\n${passMode ? `Next draw in ${everyH}h. Mint your Pal: fletcher.cards/mint` : `Hold $FLETCHER, get picked. Next draw in ${everyH}h.`}`;
+          `${tx}\n\n${passMode ? `Next draw in ${everyH}h. Mint your Pal: ${mintHost}` : `Hold $FLETCHER, get picked. Next draw in ${everyH}h.`}`;
       // slab-draw composites carry the winner's Pal (art via a public gateway — the OG route
       // fetches it server-side and can't resolve ipfs://)
       const pa = rec.palId ? cfg.palArt?.(rec.palId) : undefined;
