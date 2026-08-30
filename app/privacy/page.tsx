@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = {
   description: "What FLETCHER collects, what it never collects, and the controls you keep.",
 };
 
@@ -37,7 +37,7 @@ export default function PrivacyPage() {
       </span>
       <h1 style={{ fontSize: 30, fontWeight: 800, color: "#fff", margin: "14px 0 6px" }}>Privacy Policy</h1>
       <p className="dim" style={{ ...p, marginBottom: 30 }}>
-        Effective June 11, 2026 · FLETCHER (fletcher.cards)
+        Effective June 11, 2026 · FLETCHER (fletcher.market)
       </p>
 
       <Section title="The short version">

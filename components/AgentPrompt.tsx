@@ -6,7 +6,7 @@
 
 import { useState } from "react";
 
-const PROMPT = `You are building an integration on FLETCHER (fletcher.cards), a real-asset graded-card gacha platform. Physical PSA/CGC/BGS slabs sit in insured custody; each is mirrored 1:1 as a MirrorCard ERC-721 on Robinhood Chain. Users rip gacha packs, trade, sell back, and redeem physical cards. You will build against FLETCHER's public worker API and on-chain contracts. No API key exists; do not invent one.
+const PROMPT = `You are building an integration on FLETCHER (fletcher.market), a real-asset graded-card gacha platform. Physical PSA/CGC/BGS slabs sit in insured custody; each is mirrored 1:1 as a MirrorCard ERC-721 on Robinhood Chain. Users rip gacha packs, trade, sell back, and redeem physical cards. You will build against FLETCHER's public worker API and on-chain contracts. No API key exists; do not invent one.
 
 CONSTANTS
 - Chain: Robinhood Chain, chainId 4663 (EVM). Explorer: https://robinhoodchain.blockscout.com

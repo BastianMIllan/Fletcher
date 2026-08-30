@@ -75,7 +75,7 @@ function ReferralModal({ machine, onClose }: { machine: Machine; onClose: () => 
     };
   }, [workerUrl, user.address]);
 
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://fletcher.cards";
+  const origin = typeof window !== "undefined" ? window.location.origin : (process.env.NEXT_PUBLIC_SITE_URL || "https://fletcher.market");
   const activeHandle = (saved ?? handle).trim().replace(/^@+/, "").toLowerCase();
   const link = `${origin}/gacha?cat=${encodeURIComponent(machine.category)}&machine=${machine.slug}&ref=${encodeURIComponent(activeHandle)}`;
   const cleanHandle = handle.trim().replace(/^@+/, "").toLowerCase();

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
-export const metadata: Metadata = {
+export const metadata: Metadata = {
   description: "The rules of using FLETCHER — the gacha, the marketplace, and the X bot.",
 };
 
@@ -37,7 +37,7 @@ export default function TermsPage() {
       </span>
       <h1 style={{ fontSize: 30, fontWeight: 800, color: "#fff", margin: "14px 0 6px" }}>Terms of Service</h1>
       <p className="dim" style={{ ...p, marginBottom: 30 }}>
-        Effective June 11, 2026 · FLETCHER (fletcher.cards)
+        Effective June 11, 2026 · FLETCHER (fletcher.market)
       </p>
 
       <Section title="Agreement and eligibility">

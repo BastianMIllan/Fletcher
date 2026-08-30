@@ -14,7 +14,7 @@ import { NextResponse } from "next/server";
 
 export const dynamic = "force-static";
 
-const SITE = "https://fletcher.cards";
+const SITE = process.env.NEXT_PUBLIC_SITE_URL || "https://fletcher.market";
 const TREASURY = "0x8d50e2FbbD9A0b539c76F205761366a8Fbbab4ca";
 
 export async function GET(): Promise<NextResponse> {
@@ -28,7 +28,7 @@ export async function GET(): Promise<NextResponse> {
         "Rarity was committed before the mint opened with the public keccak256 hash " +
         "0x8e610cf84f0d6321775147d10e8f6f14f6d2ccbce27cc791edf9ddaaeebcf5be, and the full mapping is published, so " +
         "anyone can recompute one from the other and confirm no rarity moved after the fact.\n\n" +
-        "Mint at fletcher.cards/mint, in ETH or $FLETCHER.",
+        `Mint at ${SITE.replace(/^https?:\/\//, "")}/mint, in ETH or $FLETCHER.`,
       image: `${SITE}/mint/pal-sealed.jpg`,
       banner_image_url: `${SITE}/default-banner.jpg`,
       external_link: `${SITE}/mint`,

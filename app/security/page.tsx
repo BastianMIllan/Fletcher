@@ -43,7 +43,7 @@ export default function SecurityPage() {
       <section className="sec-block">
         <h2 className="sec-h">Seeing a wallet warning?</h2>
         <p>
-          Some wallet security scanners currently show an automated warning for fletcher.cards. We believe this is a
+          Some wallet security scanners currently show an automated warning for fletcher.market. We believe this is a
           false positive triggered by how our settlement works (explained below), and a review is underway with the
           wallet security providers. Nothing about the warning changes what the contracts on this page can or cannot
           do — that is defined by their verified source code, which anyone can read.

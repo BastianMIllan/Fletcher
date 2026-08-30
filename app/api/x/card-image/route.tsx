@@ -207,7 +207,7 @@ export async function GET(req: Request): Promise<Response> {
             {soldUsd ? (
               <span style={{ color: ACCENT, fontSize: 20, fontWeight: 600 }}>Instantly sold — paid to your wallet</span>
             ) : (
-              <span style={{ color: DIM, fontSize: 19 }}>fletcher.cards</span>
+              <span style={{ color: DIM, fontSize: 19 }}>fletcher.market</span>
             )}
           </div>
         </div>

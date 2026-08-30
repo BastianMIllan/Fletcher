@@ -164,7 +164,7 @@ export default function PartnersPage() {
           <h1 className="doc-title">Build your gacha on FLETCHER</h1>
           <p className="doc-lede">
             Your storefront, your brand — our machines, custody, settlement, and card data underneath. The same API
-            fletcher.cards itself runs on, open to any builder: no API keys, no contracts to sign, and a built-in 1%
+            fletcher.market itself runs on, open to any builder: no API keys, no contracts to sign, and a built-in 1%
             referral revenue stream on every pack you route.
           </p>
         </div>

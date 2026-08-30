@@ -36,7 +36,7 @@ export const metadata: Metadata = {
   title: "FLETCHER | Robinhood's first real-asset TCG gacha",
   description:
     "Fletcher brings collector liquidity on-chain — the first real-asset trading-card gacha on Robinhood Chain. Rip packs and win authentic graded cards, each backed 1:1 by the real slab in the vault.",
-  metadataBase: new URL("https://fletcher.cards"),
+  metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL || "https://fletcher.market"),
   openGraph: {
     title: "FLETCHER | Robinhood's first real-asset TCG gacha",
     description:

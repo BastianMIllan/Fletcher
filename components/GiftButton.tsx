@@ -136,7 +136,7 @@ function GiftComposer({ machine, onClose }: { machine: Machine; onClose: () => v
 /** The share sheet shown once a gift is funded — a copyable claim link + a ready-to-send line. */
 function GiftShareModal({ token, machine, boundTo, onClose }: { token: string; machine: Machine; boundTo: string | null; onClose: () => void }) {
   const [copied, setCopied] = useState<"link" | "msg" | null>(null);
-  const origin = typeof window !== "undefined" ? window.location.origin : "https://fletcher.cards";
+  const origin = typeof window !== "undefined" ? window.location.origin : (process.env.NEXT_PUBLIC_SITE_URL || "https://fletcher.market");
   const link = `${origin}/gift/${token}`;
   const art = packArt(machine.slug).front;
   const shareMsg = boundTo
