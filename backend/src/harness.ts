@@ -1245,6 +1245,32 @@ async function main(): Promise<void> {
       "image fallback: a relative URL is returned as-is (no throw)");
   }
 
+  console.log("\nTweet fitter never chops a URL (the 422 slab-draw link bug)");
+  {
+    const { fitTweetText } = await import("./xbot");
+    const txUrl = `https://robinhoodchain.blockscout.com/tx/0x${"a".repeat(64)}`;
+    // An over-length tweet with the explorer URL in the MIDDLE must keep that URL byte-for-byte —
+    // the old raw slice(0,277) cut the 66-char hash to 44 and 422'd the link.
+    const long =
+      `SLAB DRAW WINNER 🏆\n\nThe owner of Pal #76 won this draw — congratulations 0xafe1…2b8f!\n\n` +
+      `Prize: 2026 #22 Mega Greninja ex CGC 10 (market ~$18), ripped free (46 tickets in the drum).` +
+      `\n\nOn-chain: ${txUrl}\n\nNext drop in 2h. To enter the hourly SLAB DRAW, mint your Pal now:\nfletcher.cards/mint`;
+    const fitted = fitTweetText(long);
+    ok(fitted.includes(txUrl), "over-length tweet keeps the FULL blockscout URL (never a partial hash)");
+    const xLen = fitted.replace(/https?:\/\/\S+/g, "x".repeat(23)).length;
+    ok(xLen <= 280, "fitted tweet is within X's 280 limit");
+    ok(!/https?:\/\/[^\s]*…/.test(fitted), "no truncation ellipsis is ever glued onto a URL");
+    // A short tweet is returned untouched.
+    ok(fitTweetText("gm") === "gm", "short tweet passes through unchanged");
+    // The real shortened slab-draw copy fits WITH the URL whole (no truncation at all).
+    const real =
+      `SLAB DRAW WINNER 🏆\n\nPal #76 won — congrats 0xafe1…2b8f!\n\n` +
+      `Prize: 2026 #22 Mega Greninja ex CGC 10 (market ~$18), ripped free (46 tickets in the drum).` +
+      `\n\nOn-chain: ${txUrl}\n\nNext SLAB DRAW in 2h. Mint your Pal: fletcher.cards/mint`;
+    ok(fitTweetText(real) === real && real.replace(/https?:\/\/\S+/g, "x".repeat(23)).length <= 280,
+      "shortened slab-draw copy fits under 280 untouched, URL intact");
+  }
+
   console.log("\nPals art gate (reveal-on-mint)");
   {
     // eslint-disable-next-line @typescript-eslint/no-var-requires

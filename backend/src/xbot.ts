@@ -253,8 +253,20 @@ export async function uploadMedia(creds: XCreds, imageUrl: string, log?: (m: str
  *  truncate when the X-computed length actually exceeds 280 — else a long explorer URL gets
  *  chopped mid-string (a latent bug in the sell-receipt reply, fixed here for all posts). */
 export function fitTweetText(text: string): string {
-  const xLen = text.replace(/https?:\/\/\S+/g, "x".repeat(23)).length;
-  return xLen <= 280 ? text : text.slice(0, 277) + "…";
+  const weight = (t: string): number => t.replace(/https?:\/\/\S+/g, "x".repeat(23)).length;
+  if (weight(text) <= 280) return text;
+  // Over the limit (X counts every URL as 23 t.co chars). Trim from the END at WHITESPACE boundaries
+  // so a URL is NEVER chopped mid-string — a raw slice() cut the blockscout tx hash in half and made
+  // every slab-draw "On-chain:" link 422 (2026-08-29). Splitting on whitespace keeps each URL whole.
+  const tokens = text.split(/(\s+)/); // whitespace kept as its own tokens
+  let out = "";
+  for (const tok of tokens) {
+    if (weight(out + tok) > 279) break; // leave room for the ellipsis
+    out += tok;
+  }
+  out = out.replace(/\s+$/, "");
+  if (!out) return text.replace(/https?:\/\/\S+/g, "").slice(0, 279) + "…"; // degenerate: giant leading token
+  return /https?:\/\/\S+$/.test(out) ? out : out + "…"; // never glue "…" onto a URL
 }
 
 /** Post a reply; returns the new tweet's id (null on failure). Optional media_ids attach art. */
