@@ -56,6 +56,12 @@ export default function RenderRipPage() {
          RevealOverlay / boot overlay live outside .sc-shell, so they keep playing on top. */
       .sc-shell, .sc-bg-fx, .sc-bg-grid, .sc-bg-particles, .sc-beta-bar,
       .dev-reveal-test, .maintenance-banner, .xlink-prompt, .mobile-tabbar, .mobile-tab-bar { display:none !important; }
+      /* RENDER-OPTIMIZED reveal: keep the card DEAD-CENTER (the live app slides it left for the info
+         panel) and hide the panel, so the reveal ends with the card flat, centered and static — a
+         fixed rectangle the per-rip card image composites into perfectly. */
+      .reveal-cinema.is-revealed .packopen3d { transform: none !important; }
+      .reveal-info, .reveal-side, .reveal-ticket { display: none !important; }
+      .reveal-overlay { background: radial-gradient(ellipse at center, rgba(4,5,11,0.65) 0%, #000 80%) !important; }
     `}</style>
   );
 }
