@@ -54,7 +54,7 @@ export default function RenderRipPage() {
       html, body { background:#000 !important; margin:0 !important; overflow:hidden !important; }
       /* Clean stage: hide all site chrome so the recorder captures only the cinematic. The
          RevealOverlay / boot overlay live outside .sc-shell, so they keep playing on top. */
-      .sc-shell, .sc-bg-fx, .sc-bg-grid, .sc-bg-particles,
+      .sc-shell, .sc-bg-fx, .sc-bg-grid, .sc-bg-particles, .sc-beta-bar,
       .dev-reveal-test, .maintenance-banner, .xlink-prompt, .mobile-tabbar, .mobile-tab-bar { display:none !important; }
     `}</style>
   );

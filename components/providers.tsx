@@ -689,7 +689,9 @@ export function Providers({ children }: { children: React.ReactNode }) {
       setResult(res);
       setRipMachine(m);
       setRipError(null);
-      setPhase("booting"); // boot terminal -> cinematic -> staged reveal (same path as a live rip)
+      // Skip the live-rip BOOT hold: RipBoot parks at "Pack locked — opening" until a live result
+      // arrives, which never happens in render mode. Go straight into the pack-opening cinematic.
+      startRevealRef.current();
     };
     w.__fletcherRenderReady = true;
     return () => {
