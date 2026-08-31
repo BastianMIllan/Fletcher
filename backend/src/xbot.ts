@@ -119,10 +119,15 @@ const X_API = "https://api.x.com";
 /** RFC 3986 percent-encoding (encodeURIComponent misses !'()* — OAuth1 requires them). */
 const pct = (s: string) => encodeURIComponent(s).replace(/[!'()*]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase());
 
-/** OAuth 1.0a HMAC-SHA1 Authorization header for a JSON-body request (no body params are
- *  signed for application/json — only the oauth params + query params, per spec). */
+/** OAuth 1.0a HMAC-SHA1 Authorization header. Body params are NOT signed for application/json or
+ *  multipart (only the oauth params + any QUERY params, per spec). The signature base must use the
+ *  base URL WITHOUT its query string and fold the query params into the parameter string, so a GET
+ *  like media/upload?command=STATUS&media_id=... signs correctly (needed for chunked video upload).
+ *  For a URL with no query this is byte-identical to the previous behavior. */
 export function oauth1Header(method: string, url: string, creds: Pick<XCreds, "apiKey" | "apiSecret" | "accessToken" | "accessSecret">): string {
-  const p: Record<string, string> = {
+  const u = new URL(url);
+  const baseUrl = `${u.origin}${u.pathname}`; // query stripped — it goes into the parameter string
+  const oauth: Record<string, string> = {
     oauth_consumer_key: creds.apiKey,
     oauth_nonce: randomBytes(16).toString("hex"),
     oauth_signature_method: "HMAC-SHA1",
@@ -130,9 +135,14 @@ export function oauth1Header(method: string, url: string, creds: Pick<XCreds, "a
     oauth_token: creds.accessToken,
     oauth_version: "1.0",
   };
-  const base = [method.toUpperCase(), pct(url), pct(Object.keys(p).sort().map((k) => `${pct(k)}=${pct(p[k]!)}`).join("&"))].join("&");
-  p.oauth_signature = createHmac("sha1", `${pct(creds.apiSecret)}&${pct(creds.accessSecret)}`).update(base).digest("base64");
-  return "OAuth " + Object.keys(p).sort().map((k) => `${pct(k)}="${pct(p[k]!)}"`).join(", ");
+  // Parameter string = oauth params + query params, all sorted together (query values excluded from
+  // the Authorization header itself, which only ever carries the oauth_* fields).
+  const all: Record<string, string> = { ...oauth };
+  u.searchParams.forEach((v, k) => { all[k] = v; });
+  const paramStr = Object.keys(all).sort().map((k) => `${pct(k)}=${pct(all[k]!)}`).join("&");
+  const base = [method.toUpperCase(), pct(baseUrl), pct(paramStr)].join("&");
+  oauth.oauth_signature = createHmac("sha1", `${pct(creds.apiSecret)}&${pct(creds.accessSecret)}`).update(base).digest("base64");
+  return "OAuth " + Object.keys(oauth).sort().map((k) => `${pct(k)}="${pct(oauth[k]!)}"`).join(", ");
 }
 
 // `replyTo` carries the ids of tweets THIS mention is a reply to — used to match a
@@ -247,6 +257,86 @@ export async function uploadMedia(creds: XCreds, imageUrl: string, log?: (m: str
     }
   }
   return null;
+}
+
+/** Upload a VIDEO to X and return a media_id to attach to a tweet (null on any failure — a missing
+ *  video must never block the result reply; the caller falls back to the still image). Video needs the
+ *  CHUNKED async flow (INIT -> APPEND chunks -> FINALIZE -> poll STATUS until transcode succeeds), which
+ *  is entirely different from the single-shot image upload. `source` is the rendered MP4: either an https
+ *  URL (fetched here) or raw bytes. Same OAuth1 discipline as uploadMedia (multipart body excluded from
+ *  the signature base). Used by the rip-video pipeline; keep uploadMedia (PNG) as the instant fallback. */
+export async function uploadVideo(creds: XCreds, source: string | ArrayBuffer, log?: (m: string) => void): Promise<string | null> {
+  const UP = "https://api.x.com/2/media/upload";
+  const CHUNK = 4_000_000; // 4MB per APPEND (X caps a chunk at 5MB; leave headroom)
+  const MAX_BYTES = 512_000_000; // X tweet-video ceiling
+  try {
+    // 1) Get the MP4 bytes (fetch the render URL, or accept bytes directly).
+    let buf: ArrayBuffer;
+    if (typeof source === "string") {
+      const r = await fetch(source, { signal: AbortSignal.timeout(60_000) });
+      if (!r.ok) { log?.(`xbot: video fetch ${r.status} ${source.slice(0, 90)}`); return null; }
+      buf = await r.arrayBuffer();
+    } else {
+      buf = source;
+    }
+    const total = buf.byteLength;
+    if (total === 0) { log?.(`xbot: video is 0 bytes — skipping`); return null; }
+    if (total > MAX_BYTES) { log?.(`xbot: video ${total} bytes over X's ${MAX_BYTES} cap — skipping`); return null; }
+
+    // 2) INIT — declare size/type; get the media_id the rest of the flow appends to.
+    const initForm = new FormData();
+    initForm.append("command", "INIT");
+    initForm.append("total_bytes", String(total));
+    initForm.append("media_type", "video/mp4");
+    initForm.append("media_category", "tweet_video");
+    const initRes = await fetch(UP, { method: "POST", headers: { authorization: oauth1Header("POST", UP, creds) }, body: initForm });
+    if (!initRes.ok) { log?.(`xbot: video INIT ${initRes.status}: ${(await initRes.text()).slice(0, 160)}`); return null; }
+    const initJson = (await initRes.json()) as { data?: { id?: string }; media_id_string?: string };
+    const mediaId = initJson.data?.id ?? initJson.media_id_string;
+    if (!mediaId) { log?.(`xbot: video INIT returned no media_id`); return null; }
+
+    // 3) APPEND — upload the bytes in ordered chunks.
+    const bytes = new Uint8Array(buf);
+    for (let seg = 0, off = 0; off < total; seg++, off += CHUNK) {
+      const slice = bytes.subarray(off, Math.min(off + CHUNK, total));
+      const form = new FormData();
+      form.append("command", "APPEND");
+      form.append("media_id", mediaId);
+      form.append("segment_index", String(seg));
+      form.append("media", new Blob([slice], { type: "application/octet-stream" }));
+      // eslint-disable-next-line no-await-in-loop
+      const ar = await fetch(UP, { method: "POST", headers: { authorization: oauth1Header("POST", UP, creds) }, body: form, signal: AbortSignal.timeout(60_000) });
+      if (!ar.ok) { log?.(`xbot: video APPEND seg ${seg} ${ar.status}: ${(await ar.text()).slice(0, 120)}`); return null; }
+    }
+
+    // 4) FINALIZE — X begins async transcode; processing_info tells us to poll.
+    const finForm = new FormData();
+    finForm.append("command", "FINALIZE");
+    finForm.append("media_id", mediaId);
+    const finRes = await fetch(UP, { method: "POST", headers: { authorization: oauth1Header("POST", UP, creds) }, body: finForm });
+    if (!finRes.ok) { log?.(`xbot: video FINALIZE ${finRes.status}: ${(await finRes.text()).slice(0, 160)}`); return null; }
+    let proc = ((await finRes.json()) as { processing_info?: { state?: string; check_after_secs?: number } }).processing_info;
+
+    // 5) STATUS — poll until transcode succeeds (or fails). No processing_info => already ready.
+    const deadline = Date.now() + 180_000;
+    while (proc && (proc.state === "pending" || proc.state === "in_progress")) {
+      const wait = Math.min(15, Math.max(1, proc.check_after_secs ?? 3));
+      // eslint-disable-next-line no-await-in-loop
+      await new Promise((r) => setTimeout(r, wait * 1000));
+      if (Date.now() > deadline) { log?.(`xbot: video ${mediaId} transcode timed out`); return null; }
+      const statusUrl = `${UP}?command=STATUS&media_id=${mediaId}`;
+      // eslint-disable-next-line no-await-in-loop
+      const sr = await fetch(statusUrl, { headers: { authorization: oauth1Header("GET", statusUrl, creds) } });
+      if (!sr.ok) { log?.(`xbot: video STATUS ${sr.status}`); return null; }
+      // eslint-disable-next-line no-await-in-loop
+      proc = ((await sr.json()) as { processing_info?: { state?: string; check_after_secs?: number } }).processing_info;
+    }
+    if (proc && proc.state !== "succeeded") { log?.(`xbot: video ${mediaId} transcode state=${proc.state} (not succeeded)`); return null; }
+    return mediaId;
+  } catch (e) {
+    log?.(`xbot: video upload error: ${String(e).slice(0, 140)}`);
+    return null;
+  }
 }
 
 /** X wraps every URL to 23 chars (t.co). Send the FULL raw text when X will accept it; only
