@@ -646,6 +646,58 @@ export function Providers({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  // RENDER SERVICE hook: window.__fletcherRenderReveal(card) plays the real reveal cinematic for a
+  // SPECIFIC pulled card (no wallet, no money), used by the headless render service to record the
+  // rip video for the X bot. Gated to the /render route so it can never be triggered on the live app.
+  // Mirrors the live-rip card mapping exactly (grade/year derived from the name), so the recorded
+  // video matches what a real pull shows.
+  useEffect(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__fletcherRenderReveal = (p: {
+      name?: string; image?: string; back?: string; valueUsd?: number; mint?: string; rarity?: string;
+      grade?: string; cert?: string; mirrorTokenId?: string; autoSoldUsd?: number; slug?: string;
+    }) => {
+      if (!window.location.pathname.startsWith("/render")) return; // never on the live app
+      const r: Rarity = p?.rarity && (RARITIES as readonly string[]).includes(p.rarity) ? (p.rarity as Rarity) : "Rare";
+      const m = getMachine(p?.slug ?? "pokemon_50") ?? getMachine("pokemon_50")!;
+      const base = openPack(m);
+      const name = String(p?.name ?? "Graded Card");
+      const g = parseGradedName(name);
+      const card: Card = {
+        ...base.card,
+        mint: p?.mint ?? "",
+        name,
+        set: "",
+        year: g.year,
+        num: g.num,
+        gradeCompany: g.gradeCompany,
+        gradeNum: g.gradeNum,
+        grade: p?.grade ?? g.grade,
+        cert: p?.cert,
+        valueUsd: Number(p?.valueUsd) || base.card.valueUsd,
+        image: p?.image ?? base.card.image,
+        back: p?.back ?? base.card.back,
+        rarity: r,
+        viaRip: true,
+        acquiredAt: Date.now(),
+        buybackPct: m.buybackPct,
+        autoSoldUsd: p?.autoSoldUsd,
+        mirrorTokenId: p?.mirrorTokenId,
+      };
+      const res: PackResult = { ...base, card, rarity: r };
+      pendingRes.current = res;
+      setResult(res);
+      setRipMachine(m);
+      setRipError(null);
+      setPhase("booting"); // boot terminal -> cinematic -> staged reveal (same path as a live rip)
+    };
+    w.__fletcherRenderReady = true;
+    return () => {
+      delete w.__fletcherRenderReveal;
+      delete w.__fletcherRenderReady;
+    };
+  }, []);
+
   const closeReveal = useCallback(() => {
     // Kill any in-flight reveal timer: a stale 2.8s cinematic timer firing after a close
     // would flip phase to "revealed" with no result = invisible overlay + rip buttons dead.
