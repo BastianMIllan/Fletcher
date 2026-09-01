@@ -1073,9 +1073,17 @@ export function giveawayEngine(cfg: GiveawayConfig): {
         state.inFlight = undefined;
         persist();
         if (won) {
-          rec.tweetId = (await tweetGiveaway(rec)) ?? undefined;
+          // GIVEAWAY_TWEET_OFF=1 suppresses the announce IMAGE tweet: the SLAB DRAW video
+          // pipeline is the sole announcer (it posts the cinematic minutes after settle).
+          // The draw itself is untouched and the record persists (tweetId simply stays unset);
+          // the operator retweetRound path still posts on explicit command as a manual fallback.
+          if (process.env.GIVEAWAY_TWEET_OFF === "1") {
+            log(`giveaway: ${handle ? "@" + handle : short(winner)} won ${rec.card?.name ?? "a card"} (announce tweet OFF — video pipeline announces)`);
+          } else {
+            rec.tweetId = (await tweetGiveaway(rec)) ?? undefined;
+            log(`giveaway: ${handle ? "@" + handle : short(winner)} won ${rec.card?.name ?? "a card"}${rec.tweetId ? " (tweeted)" : ""}`);
+          }
           persist();
-          log(`giveaway: ${handle ? "@" + handle : short(winner)} won ${rec.card?.name ?? "a card"}${rec.tweetId ? " (tweeted)" : ""}`);
         } else {
           log(`giveaway: saga ${sagaId.slice(0, 10)}… ended ${rec.state} (no card) — refund routes to the giveaway wallet, not tweeted`);
         }
