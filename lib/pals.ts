@@ -135,21 +135,36 @@ export type MintedArt = { image: string; rarity: string; tickets: number; type: 
 
 /** True art for ALREADY-MINTED ids, straight from the worker's gate. Empty map when the
  *  service isn't armed / reachable — callers fall back to the sealed asset. */
+/** The worker answers at most 60 ids per call (its own abuse cap). Ask in 60-id BATCHES —
+ *  a single truncated request silently dropped every id past the 60th, and because the id
+ *  list is ASCENDING that meant a holder's OLDEST 60 Pals rendered while every newer one sat
+ *  on "Unsealing…" forever. Reported by a 60+ Pal holder whose day-old mints were the ones
+ *  missing. One bad batch no longer costs the others their art. */
+const PALS_ART_BATCH = 60;
+
 export async function fetchMintedArt(ids: number[]): Promise<Map<number, MintedArt>> {
   const out = new Map<number, MintedArt>();
   const cfg = ripLiveConfig();
   if (!cfg || ids.length === 0) return out;
-  try {
-    const res = await fetch(`${cfg.workerUrl}/pals/art?ids=${ids.slice(0, 60).join(",")}`, {
-      headers: { accept: "application/json" },
-    });
-    if (!res.ok) return out;
-    const j = (await res.json()) as { arts?: Record<string, MintedArt> };
-    for (const [k, v] of Object.entries(j.arts ?? {})) {
+  const batches: number[][] = [];
+  for (let i = 0; i < ids.length; i += PALS_ART_BATCH) batches.push(ids.slice(i, i + PALS_ART_BATCH));
+  const results = await Promise.all(
+    batches.map(async (batch) => {
+      try {
+        const res = await fetch(`${cfg.workerUrl}/pals/art?ids=${batch.join(",")}`, {
+          headers: { accept: "application/json" },
+        });
+        if (!res.ok) return null;
+        return (await res.json()) as { arts?: Record<string, MintedArt> };
+      } catch {
+        return null; // worker unreachable for THIS batch — the others still render
+      }
+    }),
+  );
+  for (const j of results) {
+    for (const [k, v] of Object.entries(j?.arts ?? {})) {
       if (v && typeof v.image === "string") out.set(Number(k), { ...v, image: ipfsHttp(v.image) });
     }
-  } catch {
-    /* worker unreachable — sealed fallback */
   }
   return out;
 }
