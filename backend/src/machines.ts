@@ -16,7 +16,7 @@
 
 import { packMarginUsd } from "./margin";
 
-export type MachineCategory = "Pokemon" | "One Piece" | "Sports" | "Marvel";
+export type MachineCategory = "Pokemon" | "One Piece" | "Sports" | "Marvel" | "Anime" | "Watches";
 
 export type CatalogMachine = {
   slug: string; // CC machine code
@@ -63,8 +63,11 @@ export const CATALOG: CatalogMachine[] = [
   { slug: "pokemon_25", name: "Starter Pokémon Pack", category: "Pokemon", priceUsd: 25, evUsd: 28, buybackPct: 85, stock: 2210, odds: O_75 },
   { slug: "pokemon_50", name: "Elite Pokémon Pack", category: "Pokemon", priceUsd: 50, evUsd: 55, buybackPct: 85, stock: 1943, odds: O_80 },
   { slug: "sealed_80", name: "Sealed Pokémon Pack", category: "Pokemon", priceUsd: 80, evUsd: 85, buybackPct: 90, stock: 256, odds: O_80 },
-  { slug: "firegrass_100", name: "Fire & Grass Pack", category: "Pokemon", priceUsd: 100, evUsd: 112, buybackPct: 90, stock: 612, odds: O_75 },
-  { slug: "water_100", name: "Water Pack", category: "Pokemon", priceUsd: 100, evUsd: 107, buybackPct: 90, stock: 588, odds: O_75 },
+  // firegrass_100 and water_100 were RETIRED by CC (gone from /api/machines entirely, verified
+  // 2026-09-03). They were still listed here, and because overlayLive falls back to the static
+  // row for anything the live feed omits, the site advertised them with frozen stock — a buyer
+  // would have paid and the rip would have died at the CC leg. Removed rather than left to rot.
+  { slug: "pokemon_100", name: "Bronze Pokémon Pack", category: "Pokemon", priceUsd: 100, evUsd: 105, buybackPct: 90, stock: 3726, odds: O_80 },
   { slug: "pokemon_151", name: "151 & Friends Pack", category: "Pokemon", priceUsd: 151, evUsd: 160, buybackPct: 90, stock: 1282, odds: O_75 },
   { slug: "pokemon_250", name: "Legendary Pokémon Pack", category: "Pokemon", priceUsd: 250, evUsd: 262, buybackPct: 90, stock: 326, odds: O_75 },
   // Charizard-themed $250 (CC code echarizard_250, public:false -> listed in PRIVATE_MACHINES). Live
@@ -73,6 +76,7 @@ export const CATALOG: CatalogMachine[] = [
   // Vintage 90s: NO turbo, NO instant buyback (sell = marketplace listing only). buybackPct 0
   // is intentional — CC's metadata claims instantBuyback:90 but vintage cards are ineligible.
   { slug: "ev90s_500", name: "Vintage 90s Pack", category: "Pokemon", priceUsd: 500, evUsd: 528, buybackPct: 0, stock: 442, odds: O_75, noTurbo: true, noBuyback: true },
+  { slug: "pokemon_500", name: "Hyper Pokémon Pack", category: "Pokemon", priceUsd: 500, evUsd: 525, buybackPct: 90, stock: 1034, odds: O_75 },
   { slug: "pokemon_1000", name: "Grail Pokémon Pack", category: "Pokemon", priceUsd: 1000, evUsd: 1015, buybackPct: 93, stock: 41, odds: O_75 },
   { slug: "pokemon_2500", name: "Mythic Pokémon Pack", category: "Pokemon", priceUsd: 2500, evUsd: 2550, buybackPct: 93, stock: 594, odds: O_75 },
   // Celestial $5000 — CC's new flagship (pokemon_5000, public). Commons $2.5k-5k, epics to $280k
@@ -96,9 +100,17 @@ export const CATALOG: CatalogMachine[] = [
   { slug: "basketball_50", name: "Basketball Pack", category: "Sports", priceUsd: 50, evUsd: 56, buybackPct: 85, stock: 472, odds: O_80 },
   { slug: "basketball_100", name: "Basketball Elite Pack", category: "Sports", priceUsd: 100, evUsd: 105, buybackPct: 90, stock: 527, odds: O_75 },
   { slug: "basketball_250", name: "Basketball Legendary Pack", category: "Sports", priceUsd: 250, evUsd: 262, buybackPct: 90, stock: 301, odds: O_75 },
+  { slug: "sports_500", name: "All-Star Sports Pack", category: "Sports", priceUsd: 500, evUsd: 510, buybackPct: 93, stock: 782, odds: O_75 },
   // ---- Marvel ---- (espider_50's CC name field is wrong upstream — names are always ours)
   { slug: "espider_25", name: "Spider-Man Pack", category: "Marvel", priceUsd: 25, evUsd: 25, buybackPct: 85, stock: 421, odds: O_80 },
   { slug: "espider_50", name: "Spider-Man Elite Pack", category: "Marvel", priceUsd: 50, evUsd: 52, buybackPct: 85, stock: 304, odds: O_75 },
+
+  // ---- Anime ---- (CC groups this under "Others"; it's its own tab for us)
+  { slug: "anime_75", name: "Anime Pop Culture Pack", category: "Anime", priceUsd: 75, evUsd: 83, buybackPct: 85, stock: 4015, odds: O_80 },
+
+  // ---- Watches ---- (not cards at all: graded/authenticated timepieces, same rip + mirror rails)
+  { slug: "ewatch_250", name: "Watch Pack", category: "Watches", priceUsd: 250, evUsd: 263, buybackPct: 90, stock: 3155, odds: O_75 },
+  { slug: "ewatch_500", name: "Watch Elite Pack", category: "Watches", priceUsd: 500, evUsd: 518, buybackPct: 93, stock: 2304, odds: O_75 },
 ];
 
 const CC_GACHA = process.env.CC_GACHA_URL ?? "https://gacha.collectorcrypt.com";
