@@ -103,8 +103,11 @@ export const MACHINES: Machine[] = [
   // Sealed Pokémon product (booster boxes, complete sets) — a real CC machine; numbers
   // (price/odds/ev/buyback/stock) refresh live via listMachines(). 90% buyback like the $100s.
   { ...machine("sealed_80", "Sealed Pokémon Pack", 80, 85, "", "linear-gradient(150deg,#d8c9a8,#8a7a4a 55%,#3a3320)", "#d8c9a8", 256, odds(0.8, 0.15, 0.04, 0.01)), buybackPct: 90 },
-  { ...machine("firegrass_100", "Fire & Grass Pack", 100, 112, "🔥", "linear-gradient(150deg,#ff7a3d,#5fe39b)", "#ff7a3d", 612, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
-  { ...machine("water_100", "Water Pack", 100, 107, "💧", "linear-gradient(150deg,#38e0ff,#3b6bff)", "#38e0ff", 588, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
+  // Bronze $100 (CC pokemon_100) replaces the retired Fire & Grass / Water $100s — CC dropped
+  // both from /api/machines entirely (verified 2026-09-03), and because the live overlay falls
+  // back to these static rows for anything it can't find, they were still being advertised with
+  // frozen stock on a machine that no longer exists.
+  { ...machine("pokemon_100", "Bronze Pokémon Pack", 100, 105, "🥉", "linear-gradient(150deg,#cd7f32,#7a4a1d 55%,#ffd7a1)", "#cd7f32", 3726, odds(0.8, 0.15, 0.04, 0.01)), buybackPct: 90 },
   // 151 & Friends — CC's $151 Kanto/Mew-era machine (commons ~$82-144 insured, epics to $14k).
   // CC marks it public:false (creator-owned) like the Spider-Man pair, so it's also named in
   // PRIVATE_MACHINES (lib/collectorcrypt.ts) or the live overlay would freeze these fallbacks.
@@ -120,6 +123,8 @@ export const MACHINES: Machine[] = [
   // flags render in the panel + gate the turbo toggle and instant-sell CTAs. public:false on
   // CC, so it's also in PRIVATE_MACHINES. buybackPct 0 is intentional (overlay preserves it).
   { ...machine("ev90s_500", "Vintage 90s Pack", 500, 528, "", "linear-gradient(150deg,#e8c872,#a06a2c 55%,#4a3312)", "#e8c872", 442, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 0, noTurbo: true, noBuyback: true },
+  // Hyper $500 (CC pokemon_500) — closes the gap between Legendary $250 and Grail $1000.
+  { ...machine("pokemon_500", "Hyper Pokémon Pack", 500, 525, "🔆", "linear-gradient(150deg,#ffd23d,#ff7a3d 55%,#9b6bff)", "#ffd23d", 1034, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 90 },
   { ...machine("pokemon_1000", "Grail Pokémon Pack", 1000, 1015, "💎", "linear-gradient(150deg,#38e0ff,#9b6bff 50%,#9aff00)", "#38e0ff", 41, odds(0.75, 0.2, 0.04, 0.01)), buybackPct: 93 },
   // Mythic — CC's top Pokémon pack ($2,500): grail-tier epics (Base Set Charizard, PSA 10
   // Lugia, CGC 10 Gengar). Public + stocked; numbers refresh live via listMachines().
@@ -169,6 +174,14 @@ export const MACHINES: Machine[] = [
   { ...machine("basketball_50", "Basketball Pack", 50, 56, "", "linear-gradient(150deg,#ff7a3d,#8a3d12)", "#ff7a3d", 472, odds(0.8, 0.15, 0.04, 0.01)), category: "Sports" },
   { ...machine("basketball_100", "Basketball Elite Pack", 100, 105, "", "linear-gradient(150deg,#ff7a3d,#8a3d12)", "#ff7a3d", 527, odds(0.75, 0.2, 0.04, 0.01)), category: "Sports", buybackPct: 90 },
   { ...machine("basketball_250", "Basketball Legendary Pack", 250, 262, "", "linear-gradient(150deg,#ff7a3d,#8a3d12)", "#ff7a3d", 301, odds(0.75, 0.2, 0.04, 0.01)), category: "Sports", buybackPct: 90 },
+  { ...machine("sports_500", "All-Star Sports Pack", 500, 510, "🏆", "linear-gradient(150deg,#ffd23d,#3b82f6 55%,#14532d)", "#ffd23d", 782, odds(0.75, 0.2, 0.04, 0.01)), category: "Sports", buybackPct: 93 },
+
+  // Anime pop culture (CC anime_75) and WATCHES (ewatch_250 / ewatch_500). CC files both under
+  // its catch-all "Others" menu; we give them their own tabs. Watches are the first non-card
+  // vertical on FLETCHER — graded/authenticated timepieces, ripped and mirrored on the same rails.
+  { ...machine("anime_75", "Anime Pop Culture Pack", 75, 83, "🌸", "linear-gradient(150deg,#ff5cc8,#9b6bff 55%,#38e0ff)", "#ff5cc8", 4015, odds(0.8, 0.15, 0.04, 0.01)), category: "Anime" },
+  { ...machine("ewatch_250", "Watch Pack", 250, 263, "⌚", "linear-gradient(150deg,#c0c6d0,#5a6270 55%,#e8edf5)", "#c0c6d0", 3155, odds(0.75, 0.2, 0.04, 0.01)), category: "Watches", buybackPct: 90 },
+  { ...machine("ewatch_500", "Watch Elite Pack", 500, 518, "⌚", "linear-gradient(150deg,#ffd7a1,#b08d57 55%,#3a2f1d)", "#d4a86a", 2304, odds(0.75, 0.2, 0.04, 0.01)), category: "Watches", buybackPct: 93 },
   // Marvel — CC's two comic gachas (espider_25 / espider_50): graded slabs and comics
   // (1973 Amazing Spider-Man, Spider-Man 2099 CGC 9.8…). CC marks both `public:false` and
   // creator-owned, so they're absent from CC's storefront but sell keylessly like any other
@@ -195,6 +208,9 @@ export const CATEGORIES: { key: string; label: string; logo: string }[] = [
   // 1280x720 canvas around a 1212x487 wordmark, which .cat-tab img (height:32px) would have
   // scaled to ~22px tall next to Sports' 32px.
   { key: "Marvel", label: "Marvel", logo: "/logo-marvel.png" },
+  // No brand art for these two — .cat-tab renders a styled wordmark when logo is empty.
+  { key: "Anime", label: "Anime", logo: "" },
+  { key: "Watches", label: "Watches", logo: "" },
 ];
 
 export function getMachine(slug: string): Machine | undefined {
@@ -206,8 +222,8 @@ export function getMachine(slug: string): Machine | undefined {
 const PACK_BY_SLUG: Record<string, string> = {
   pokemon_25: "starter",
   pokemon_50: "elite",
-  firegrass_100: "fire",
-  water_100: "water",
+  pokemon_100: "elite", // no dedicated foil art — Bronze sits next to Elite in the ladder
+  pokemon_500: "grail",
   pokemon_151: "legendary", // no dedicated foil art yet — the $250 art is the closest tier
   pokemon_250: "legendary",
   echarizard_250: "fire", // Charizard is fire-type — the fire foil art is the on-theme match
