@@ -30,6 +30,16 @@ import type { RedemptionQuote } from "./domain/shipping";
 import { fromChainUnits } from "./domain/money";
 import { isRedeemPaid, markRedeemPaid, markMintRedeemed } from "./redeem-guards";
 
+// AUTO-HEAL RETRY BACKOFF. A heal attempt that fails WITHOUT throwing (the executor errors,
+// the reducer catches it and parks the saga back in manual_review) used to mark that saga
+// "attempted" for the life of the process and never touch it again. So an outage that cleared
+// minutes later — a gas top-up, an RPC recovering — stayed broken until someone restarted the
+// worker: on 2026-09-02 the treasury ran dry mid-mint and two giveaway rounds sat stuck for
+// hours with gas already back in the wallet. Failures now schedule an exponential retry.
+const HEAL_RETRY_BASE_MS = 5 * 60_000; //      first retry 5 min after a failed sweep
+const HEAL_RETRY_MAX_MS = 2 * 3_600_000; //    …doubling up to a 2 h ceiling
+const HEAL_MAX_ATTEMPTS = 8; //                ~4 h of trying, then it genuinely needs a human
+
 /** MirrorCard.State enum -> label (mirrors wrapper/contracts/MirrorCard.sol). Exposed on the
  *  tokenId-keyed integration endpoints so a consuming machine can gate on lifecycle. */
 const MIRROR_STATE_LABELS: Record<number, string> = {
@@ -439,10 +449,10 @@ export class Worker {
   private readonly openingMetaCache = new Map<string, { name?: string; image?: string; back?: string; rarity?: string }>();
   private readonly cardByMintCache = new Map<string, { name?: string; image?: string; back?: string; valueUsd: number; grade?: string; year?: string; attrs: Record<string, string> }>();
 
-  /** Saga ids the auto-heal sweep has already acted on this process — one attempt per saga per
-   *  worker lifetime, so a genuinely-stuck saga (alerted) doesn't re-fire every 45s tick. A
-   *  success leaves manual_review (not re-scanned); a restart re-attempts once more. */
-  private readonly healAttempted = new Set<string>();
+  /** Auto-heal bookkeeping per saga: attempts so far + the earliest time the next one may run.
+   *  A saga that heals leaves manual_review and is never re-scanned; one that fails backs off
+   *  (see HEAL_RETRY_BASE_MS) instead of being written off for the life of the process. */
+  private readonly healState = new Map<string, { attempts: number; nextAt: number }>();
 
   async recentOpenings(limit = 500): Promise<
     Array<{ mint: string; name: string; image?: string; back?: string; rarity?: string; valueUsd: number; who: string; at?: number; packUsd?: number; turbo?: boolean; via?: string; mirrorTx?: string }>
@@ -705,8 +715,9 @@ export class Worker {
    *   - mint-stage (we hold a real card, no mirror): RETRY_MINT — the adapter hands over a
    *     treasury-parked mirror from a recycled re-pull instead of conflicting.
    *   - buy-stage (funded, no card): AUTO_REFUND — bridge the swept USDC back + refund the user.
-   *  Each saga is attempted at most once per process (healAttempted) so a genuinely-stuck one
-   *  doesn't re-fire each tick; the dispatches are idempotent regardless (bridge/payout stores).
+   *  A failed attempt backs off exponentially (healState) rather than re-firing every tick or
+   *  being abandoned for the process; the dispatches are idempotent regardless (bridge/payout
+   *  stores), so a retry after a transient outage is always safe.
    *  Guarantee: a paid user ALWAYS ends with a card or a refund — never silently stranded. */
   async healStuckRips(): Promise<void> {
     // Operator override: saga ids settled OUTSIDE the saga (e.g. manually refunded from the
@@ -718,7 +729,8 @@ export class Worker {
     const stuck = (this.engines.ripStore.list?.() ?? []).filter((i) => i.state === "manual_review");
     for (const inst of stuck) {
       if (skip.has(inst.id.toLowerCase())) continue; // settled off-chain — a human said hands off
-      if (this.healAttempted.has(inst.id)) continue;
+      const prior = this.healState.get(inst.id);
+      if (prior && (prior.attempts >= HEAL_MAX_ATTEMPTS || Date.now() < prior.nextAt)) continue;
       const c = inst.ctx;
       const mintStage = c.card && !c.card.autoSold && !c.mirror && !c.refund;
       const buyStage = c.funded && !c.card && !c.mirror && !c.refund;
@@ -731,20 +743,32 @@ export class Worker {
         !c.funded && !c.card && !c.mirror && !c.refund &&
         Date.now() - (c.startedAt ?? 0) < 48 * 3_600_000;
       if (!mintStage && !buyStage && !fundStage) continue; // turbo-credit / other escalations stay with a human
-      this.healAttempted.add(inst.id);
+      const attempts = (prior?.attempts ?? 0) + 1;
+      // Schedule the NEXT attempt before trying this one, so any exit path (throw, silent
+      // failure, even a crash mid-dispatch) leaves a sane retry time rather than a saga that
+      // is either hammered every tick or abandoned forever.
+      const backoff = Math.min(HEAL_RETRY_BASE_MS * 2 ** (attempts - 1), HEAL_RETRY_MAX_MS);
+      this.healState.set(inst.id, { attempts, nextAt: Date.now() + backoff });
       const kind = mintStage ? "mint" : buyStage ? "refund" : "fund";
+      const retryIn = `retry in ${Math.round(backoff / 60_000)}m`;
       try {
-        this.log(`AUTO-HEAL ${inst.id} (${kind}) — ${mintStage ? "retrying mirror mint" : buyStage ? "bridging back + refunding the user" : "re-driving the fund/bridge leg"}`);
+        this.log(`AUTO-HEAL ${inst.id} (${kind}, attempt ${attempts}) — ${mintStage ? "retrying mirror mint" : buyStage ? "bridging back + refunding the user" : "re-driving the fund/bridge leg"}`);
         const after = await this.engines.rip.dispatch(
           inst.id,
           mintStage ? { type: "RETRY_MINT" } : buyStage ? { type: "AUTO_REFUND" } : { type: "RETRY_FUND" }
         );
         const ok = after.state === "completed" || after.state === "refunded";
-        this.log(`AUTO-HEAL ${inst.id} (${kind}) -> ${String(after.state)}${ok ? " ✓" : ""}`);
+        if (ok) this.healState.delete(inst.id); // terminal — stop tracking it
+        // A dispatch that returns WITHOUT healing is the dangerous case: the executor failed and
+        // the reducer parked it back in manual_review, so nothing threw. Leave the backoff armed.
+        this.log(
+          `AUTO-HEAL ${inst.id} (${kind}) -> ${String(after.state)}${ok ? " ✓" : ` (still stuck, ${retryIn})`}`
+        );
       } catch (e) {
-        // Re-allow a retry next tick on a transient dispatch error (RPC blip, bridge timeout).
-        this.healAttempted.delete(inst.id);
-        this.log(`AUTO-HEAL ${inst.id} (${kind}) failed this tick: ${String(e).slice(0, 120)}`);
+        this.log(`AUTO-HEAL ${inst.id} (${kind}) threw: ${String(e).slice(0, 120)} — ${retryIn}`);
+      }
+      if (attempts >= HEAL_MAX_ATTEMPTS) {
+        this.log(`AUTO-HEAL ${inst.id} (${kind}) — ${HEAL_MAX_ATTEMPTS} attempts exhausted, leaving it for a human`);
       }
     }
   }

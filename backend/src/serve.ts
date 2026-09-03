@@ -12,7 +12,7 @@
 
 import "dotenv/config"; // load wrapper/.env so all the deployed addresses + keys are present
 import { readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
-import { JsonRpcProvider, NonceManager, Wallet, parseUnits } from "ethers";
+import { JsonRpcProvider, NonceManager, Wallet, parseEther, parseUnits } from "ethers";
 import { Worker } from "./worker";
 import { startServer } from "./server";
 import { giveawayEngine, loadPassRarities } from "./giveaway";
@@ -20,6 +20,7 @@ import { loadPalsArt, palsArtEngine } from "./pals-art";
 import { stakeRaffleEngine } from "./stake-raffle";
 import { acpRip } from "./acp-rip";
 import { telegramFeed } from "./telegram";
+import { gasWatch, telegramAlerter } from "./gas-watch";
 import type { XCreds } from "./xbot";
 import { grailReader } from "./grail";
 import { grailKeeper } from "./grail-keeper";
@@ -537,6 +538,27 @@ async function main(): Promise<void> {
     return e;
   })();
 
+  // GAS WATCHDOG: the worker signer pays for every mint/sweep/payout. When it empties, rips
+  // still take money and buy cards and THEN fail to deliver — silently, until a human notices
+  // a quiet giveaway (2026-09-02). Warn while there is still runway. Always armed; the
+  // Telegram push is a bonus when the bot is configured, otherwise it is a loud log line.
+  const gas = gasWatch({
+    provider,
+    address: wallet.address,
+    minWei: parseEther(process.env.GAS_ALERT_MIN_ETH || "0.005"), // ~36 mints ≈ 3 days of giveaways
+    checkEveryMs: Number(process.env.GAS_ALERT_CHECK_MS || 5 * 60_000),
+    alertEveryMs: Number(process.env.GAS_ALERT_EVERY_MS || 60 * 60_000),
+    log,
+    notify:
+      process.env.TELEGRAM_BOT_TOKEN && (process.env.TELEGRAM_ALERT_CHAT_ID || process.env.TELEGRAM_CHANNEL_ID)
+        ? telegramAlerter(
+            env("TELEGRAM_BOT_TOKEN"),
+            process.env.TELEGRAM_ALERT_CHAT_ID || env("TELEGRAM_CHANNEL_ID"),
+          )
+        : undefined,
+  });
+  log(`GAS WATCH: armed on ${wallet.address} (alert under ${process.env.GAS_ALERT_MIN_ETH || "0.005"} ETH)`);
+
   // NOTE: the background TreasuryManager (rebalance + settlement cranks) slots in via
   // startServer({ manager }) once its sources are fully wired. The host runs RIP/SELL today.
   // REVEAL-ON-MINT art gate — PALS_ART_FILE (the secret id->art assignment) + the pass contract
@@ -587,6 +609,7 @@ async function main(): Promise<void> {
       grailKeep?.tick() ?? Promise.resolve(), // GRAIL KEEPER: deliver commit-reveal randomness for hits
       telegram?.tick() ?? Promise.resolve(), // TELEGRAM: post new openings (giveaways + paid rips)
       thaw?.tick() ?? Promise.resolve(), // MIRROR THAW: unfreeze Syncing cards (gift/buy/RWA-win) via the ack verifier
+      gas.tick(), // GAS WATCH: shout while the signer still has runway (self-rate-limited)
     ]).then((rs) => {
       for (const r of rs) if (r.status === "rejected") log(`maintenance tick: ${String(r.reason).slice(0, 120)}`);
       // Advance the deposit catch-up cursor to a few blocks behind the chain head. The live watcher
