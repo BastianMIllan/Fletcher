@@ -44,6 +44,7 @@ contract Marketplace is Ownable, ReentrancyGuard {
     event OfferMade(uint256 indexed tokenId, address indexed bidder, uint256 amount);
     event OfferCancelled(uint256 indexed tokenId, address indexed bidder, uint256 amount);
     event OfferAccepted(uint256 indexed tokenId, address indexed seller, address indexed bidder, uint256 amount, uint256 fee);
+    event MirrorRescued(uint256 indexed tokenId, address indexed to);
 
     constructor(address owner_, address mirror_, address usdc_, address feeWallet_, uint16 feeBps_) Ownable(owner_) {
         require(mirror_ != address(0) && usdc_ != address(0) && feeWallet_ != address(0), "zero addr");
@@ -182,5 +183,58 @@ contract Marketplace is Ownable, ReentrancyGuard {
 
         mirror.transferFrom(from, bidder, tokenId); // deliver -> hook re-syncs owner to Solana
         emit OfferAccepted(tokenId, seller, bidder, amount, fee);
+    }
+
+    // ============================ stray-mirror rescue ============================
+    /// @notice Owner-only escape for a mirror that is sitting in this contract with NO listing
+    ///         behind it — i.e. one somebody `transferFrom`'d in directly instead of calling
+    ///         `list`. Without this the card is lost forever, and it is somebody's real graded
+    ///         card: the marketplace is an allowlisted MirrorCard `mover`, so it is the ONLY
+    ///         address that can move a token it owns, and every other exit here
+    ///         (`buy` / `cancel` / `acceptOffer`) needs a `listings` entry that a direct
+    ///         transfer never creates. MirrorCard has no admin unlock either — `setMarketplace`
+    ///         / `setMover` change who may move, not what this contract chooses to move — so the
+    ///         rescue has to live here, in the contract that holds the token. Same shape as the
+    ///         admin escapes elsewhere in this repo (PrizeVault.withdraw, SlabzScratch
+    ///         .withdrawPrize): onlyOwner, gated on a lifecycle status that makes theft
+    ///         impossible rather than on the owner's good behaviour, and it emits.
+    ///
+    /// @dev HOW A STRAY GETS HERE: this contract implements no `onERC721Received`, so
+    ///      `safeTransferFrom` into it already reverts. A plain `transferFrom` does not, and
+    ///      MirrorCard._update waves it through on the `auth == from` branch as long as the card
+    ///      is Free. It lands owned by this contract, in state Free (moving INTO a mover does not
+    ///      set Syncing), with `listings[tokenId].seller == address(0)`. It is unreachable by
+    ///      every other function on this contract, including `acceptOffer` — the no-listing
+    ///      branch there requires `mirror.ownerOf(tokenId) == msg.sender`, and this contract
+    ///      never calls itself.
+    ///
+    /// @dev IT CAN NEVER TAKE AN ESCROWED LISTING OUT FROM UNDER A SELLER — two independent gates,
+    ///      either of which alone is sufficient:
+    ///        1. `listings[tokenId].seller == address(0)`. Every token this contract escrows on
+    ///           purpose is written into `listings` in the SAME transaction that takes custody
+    ///           (`list`), and the entry is only ever cleared by `buy` / `cancel` / `acceptOffer`
+    ///           — each of which hands the token out in that same call. So "held here AND no
+    ///           listing entry" is exactly the stray set, with no window in between.
+    ///        2. `mirror.state(tokenId) != STATE_LISTED_BASE`. Asserted rather than assumed, in
+    ///           the same spirit as the `listing not locked` check in `acceptOffer`: even if the
+    ///           listings mapping were somehow corrupted, a card the MirrorCard itself considers
+    ///           escrowed-for-listing cannot be rescued out.
+    ///      An in-flight `acceptOffer` cannot be raced either: acceptance is atomic (there is no
+    ///      "accepted, awaiting delivery" state to steal from) and both functions are
+    ///      `nonReentrant`, so a malicious settlement token cannot re-enter mid-accept to rescue
+    ///      the token after the listing entry is deleted but before it is delivered.
+    ///
+    /// @dev Escrowed OFFER funds are deliberately out of scope: this moves a token and never
+    ///      touches USDC, so a bidder's `cancelOffer` refund can never be skimmed by it.
+    ///
+    /// @dev Handing the token to a non-mover `to` sets State.Syncing and emits OwnerUpdate, exactly
+    ///      as `cancel` does — the thaw keeper clears it back to Free on its next tick.
+    function rescueMirror(uint256 tokenId, address to) external onlyOwner nonReentrant {
+        require(to != address(0), "to=0");
+        require(listings[tokenId].seller == address(0), "listed"); // never a live listing
+        require(mirror.ownerOf(tokenId) == address(this), "not held");
+        require(mirror.state(tokenId) != STATE_LISTED_BASE, "card locked to a listing");
+        mirror.transferFrom(address(this), to, tokenId);
+        emit MirrorRescued(tokenId, to);
     }
 }

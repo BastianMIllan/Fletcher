@@ -35,11 +35,17 @@ describe("ADV-1 cutover: a listing created between deploy and cutover", () => {
     expect(await mc.ownerOf(1)).to.equal(a1);
     expect(await mc.state(1)).to.equal(LISTED_BASE);
 
-    // CUTOVER as the printed runbook does it
+    // CUTOVER done the WRONG way — this is the ANTI-PATTERN the runbook exists to forbid,
+    // not the runbook itself. scripts/deploy-marketplace.cjs step 3 is setMover(OLD, TRUE):
+    // it RE-ARMS the old marketplace's escrow exit, because setMarketplace(new) silently
+    // revoked it on the line above. Revoking it here instead is the "DO NOT, EVER: run
+    // setMover(old,false) in the same breath as setMarketplace(new)" bullet, and the rest of
+    // this test is the proof of what that costs. (Doing it properly is the RECOVERY test below,
+    // and deferring it to a provably-empty old marketplace is the real step 5.)
     const m2 = await mk(); const a2 = await m2.getAddress();
     await mc.setMarketplace(a2);          // auto de-movers m1
-    await mc.setMover(a2, true);
-    await mc.setMover(a1, false);         // step 3 of the runbook
+    await mc.setMover(a2, true);          // runbook step 2
+    await mc.setMover(a1, false);         // <-- THE MISTAKE: the inverse of runbook step 3
 
     // every exit path from the old marketplace now reverts
     await expect(m1.connect(alice).cancel(1)).to.be.revertedWith("card locked");

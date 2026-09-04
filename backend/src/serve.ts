@@ -14,7 +14,7 @@ import "dotenv/config"; // load wrapper/.env so all the deployed addresses + key
 import { readFileSync, writeFileSync, existsSync, renameSync } from "node:fs";
 import { JsonRpcProvider, NonceManager, Wallet, parseEther, parseUnits } from "ethers";
 import { Worker } from "./worker";
-import { startServer } from "./server";
+import { registerKeeperProbe, startServer } from "./server";
 import { giveawayEngine, loadPassRarities } from "./giveaway";
 import { loadPalsArt, palsArtEngine } from "./pals-art";
 import { stakeRaffleEngine } from "./stake-raffle";
@@ -101,6 +101,15 @@ function env(k: string, required = true): string {
   if (!v && required) throw new Error(`missing required env: ${k}`);
   return v ?? "";
 }
+/** MIRROR_WRAPPER — the deployed TradableMirror address, or undefined when the wrapper does
+ *  not exist yet. Validated here (not at first use) so a typo fails the BOOT rather than
+ *  degrading into "every wrapped card is owned by a mystery address". */
+function mirrorWrapperAddr(): string | undefined {
+  const v = process.env.MIRROR_WRAPPER?.trim();
+  if (!v) return undefined;
+  if (!/^0x[0-9a-fA-F]{40}$/.test(v)) throw new Error(`MIRROR_WRAPPER is not an address: ${v}`);
+  return v;
+}
 function abiOf(path: string): ReadonlyArray<unknown> {
   return (JSON.parse(readFileSync(path, "utf8")) as { abi: ReadonlyArray<unknown> }).abi;
 }
@@ -182,12 +191,20 @@ async function main(): Promise<void> {
     usdc: env("USDC"),
     treasury: process.env.TREASURY || wallet.address, // default to the deployer (no separate treasury)
     desk: process.env.DESK_ADDR, // SettlementDesk — the approval target users grant (verified contract)
+    // TradableMirror — the OpenSea-tradable twin wrapper. UNSET => nothing deployed and every
+    // wrapper-aware path in the worker is inert (holders/inventory/auth all behave as before).
+    // A malformed value is fatal ON PURPOSE: silently ignoring it would leave a live wrapper
+    // invisible to the worker, and an invisible wrapper is exactly the bug this wiring fixes
+    // (wrapped cards vanishing from their owner's inventory).
+    mirrorWrapper: mirrorWrapperAddr(),
     dataDir,
     cc,
     bridge: solSecret && process.env.SOLANA_RPC
       ? { solanaRpc: env("SOLANA_RPC"), solanaTreasurySecret: solSecret, log }
       : undefined,
   };
+
+  if (cfg.mirrorWrapper) log(`TradableMirror wrapper: ${cfg.mirrorWrapper} — wrapped mirrors resolve to their twin holder`);
 
   const worker = new Worker(cfg, { log });
 
@@ -309,6 +326,12 @@ async function main(): Promise<void> {
     : undefined;
   if (thaw) log("Mirror thaw keeper: armed (auto-thaws Syncing cards via the ack verifier)");
   else log("Mirror thaw keeper: OFF (set ACK_SIGNER_KEY to auto-thaw gifted/bought/won cards)");
+  // Surface the keeper's own status() at GET /health -> keepers.mirrorThaw. This is the ONLY
+  // machine-readable proof that a restarted worker re-armed on the CURRENTLY wired verifier:
+  // mirror-thaw latches VERIFIER for its process lifetime, so a worker left running across a
+  // setWormhole() swap keeps signing against the old address and every settle() reverts
+  // "bad ack signer" while the logs look like an RPC flake. See scripts/deploy-ack-verifier.cjs.
+  if (thaw) registerKeeperProbe("mirrorThaw", () => thaw.status());
 
   // X BOT — tweet-to-rip. The link store (X account <-> wallet) is always on so users can
   // link before the bot itself launches; the bot needs the deployed XBotIntake + X API creds.

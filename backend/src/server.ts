@@ -5,7 +5,7 @@
 //
 //   POST /rip   { ...RipInput }   -> worker.startRip()   -> 202 { started, id }
 //   POST /sell  { ...SellInput }  -> worker.startSell()  -> 202 { started, id }
-//   GET  /health                  -> 200 { ok, uptimeMs }
+//   GET  /health                  -> 200 { ok, uptimeMs, keepers }
 //
 // The pure `route()` is unit-tested; `createHandler`/`startServer` are the thin I/O shell.
 
@@ -208,6 +208,38 @@ function enrichPost(p: Post, viewer: string | undefined, xlinks?: XLinkStore, pr
   };
 }
 
+// ---------------------------------------------------------------------------------------
+// KEEPER STATUS PROBES — what /health reports about the in-process background keepers.
+//
+// Written for the ack-verifier cutover (scripts/deploy-ack-verifier.cjs): the mirror-thaw
+// keeper caches MirrorCard.wormhole() for its process lifetime, so after a setWormhole(V2)
+// swap the ONLY thing that distinguishes "restarted and re-armed on V2" from "still signing
+// against V1 and silently failing every settle()" is which verifier address the live process
+// is holding. That was previously visible only in a boot log line that scrolls away. It is a
+// read-only mirror of the keeper's own status(); it starts no keeper and changes no behaviour.
+//
+// Registered by serve.ts at boot — a registry rather than another positional parameter on
+// route()/createHandler(), which already carry more than enough of those.
+const keeperProbes = new Map<string, () => unknown>();
+
+/** Expose a keeper's status() under `keepers.<name>` on GET /health. */
+export function registerKeeperProbe(name: string, read: () => unknown): void {
+  keeperProbes.set(name, read);
+}
+
+/** Snapshot every probe. A throwing probe reports its error rather than 500-ing /health. */
+function keeperStatus(): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [name, read] of keeperProbes) {
+    try {
+      out[name] = read();
+    } catch (e) {
+      out[name] = { error: String((e as Error)?.message ?? e).slice(0, 120) };
+    }
+  }
+  return out;
+}
+
 /** Pure router — testable without binding a port. */
 export async function route(
   worker: Worker,
@@ -233,7 +265,10 @@ export async function route(
   // HEAD makes them mark the URI dead. Node strips the body for HEAD responses automatically.
   if (method === "HEAD") method = "GET";
   if (method === "GET" && path === "/health") {
-    return { status: 200, body: { ok: true, uptimeMs: Date.now() - startedAt, maintenanceUntil: maintenanceUntil() } };
+    // `keepers` is additive — existing consumers read ok/uptimeMs/maintenanceUntil and are
+    // unaffected. It is what the ack-verifier cutover runbook checks to PROVE the mirror-thaw
+    // keeper came back up armed on the new verifier instead of the one it cached before the swap.
+    return { status: 200, body: { ok: true, uptimeMs: Date.now() - startedAt, maintenanceUntil: maintenanceUntil(), keepers: keeperStatus() } };
   }
   if (method === "POST" && path === "/admin/maintenance") {
     // Deliberately open/close the "Updating FLETCHER" banner window (default 2 min; minutes<=0 clears).
@@ -1174,6 +1209,21 @@ export async function route(
     // Live member resales (public) — the marketplace's SCALPERS tab.
     return { status: 200, body: { listings: worker.memberListings() } };
   }
+  if (method === "POST" && path === "/wrap-permit") {
+    // The operator attestation TradableMirror.wrap requires. The worker refuses to sign when
+    // the card has a live Collector Crypt listing — that refusal is the only thing stopping a
+    // holder from listing the PHYSICAL card and selling a tradable twin of it at the same time.
+    // Unsigned on purpose: the permit grants nothing on its own (wrap still checks mirror
+    // ownership) and is bound to one wallet, one tokenId and one nonce.
+    const b = body as { user?: string; mirrorTokenId?: string };
+    if (!b?.user || !b.mirrorTokenId) return { status: 400, body: { error: "missing fields" } };
+    try {
+      const p = await worker.signWrapPermit({ user: b.user, mirrorTokenId: b.mirrorTokenId });
+      return { status: 200, body: { ok: true, ...p } };
+    } catch (e) {
+      return { status: 409, body: { error: e instanceof Error ? e.message : String(e) } };
+    }
+  }
   if (method === "POST" && path === "/list") {
     const b = body as { user?: string; mirrorTokenId?: string; cardMint?: string; priceUsd?: number; ts?: number; sig?: string };
     if (!b?.user || !b.mirrorTokenId || !b.cardMint || !b.priceUsd) return { status: 400, body: { error: "missing fields" } };
@@ -1186,7 +1236,17 @@ export async function route(
       const r = await worker.listCardForUser({ user: b.user, mirrorTokenId: b.mirrorTokenId, cardMint: b.cardMint, priceUsd: b.priceUsd });
       return { status: 200, body: { listed: true, txSig: r.txSig } };
     } catch (e) {
-      return { status: 409, body: { error: e instanceof Error ? e.message : String(e) } };
+      // LIST_ONCHAIN_REQUIRED is a HANDSHAKE, not a failure: the mirror has to be frozen with
+      // the holder's own MirrorCard.listOnCC transaction before we will post the card to
+      // Collector Crypt, otherwise it could be listed and WRAPPED at the same time (see
+      // worker.listCardForUser). Forward `code` + `need` so the client can prompt the wallet
+      // with the exact arguments and retry, instead of showing a dead-end error string.
+      const meta = e as { code?: string; need?: Record<string, string> };
+      const error = e instanceof Error ? e.message : String(e);
+      if (meta?.code === "LIST_ONCHAIN_REQUIRED") {
+        return { status: 409, body: { error, code: meta.code, need: meta.need } };
+      }
+      return { status: 409, body: { error } };
     }
   }
   if (method === "POST" && path === "/delist") {
@@ -1196,7 +1256,10 @@ export async function route(
     if (authD) return { status: 401, body: { error: authD } };
     try {
       const r = await worker.delistCardForUser({ user: b.user, cardMint: b.cardMint });
-      return { status: 200, body: { delisted: true, txSig: r.txSig } };
+      // The CC listing is down (that leg is ours). `needsCancelCC` says the mirror is still
+      // frozen in ListedCC and only the holder can thaw it — the client prompts
+      // MirrorCard.cancelCC(mirrorTokenId). Skipping it strands the card frozen, not exposed.
+      return { status: 200, body: { delisted: true, txSig: r.txSig, mirrorTokenId: r.mirrorTokenId, needsCancelCC: r.needsCancelCC } };
     } catch (e) {
       return { status: 409, body: { error: e instanceof Error ? e.message : String(e) } };
     }

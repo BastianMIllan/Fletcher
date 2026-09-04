@@ -291,3 +291,87 @@ describe("Marketplace — offers: lifecycle gating (double-pay fix)", function (
     expect(await usdc.balanceOf(marketAddr)).to.equal(0);
   });
 });
+
+// =====================================================================================
+// STRAY-MIRROR RESCUE — a card sent straight to the marketplace instead of via list().
+// Before rescueMirror this was a permanent loss: the marketplace is the only address that
+// can move a token it owns (it is a MirrorCard `mover`), every other exit here needs a
+// `listings` entry a direct transfer never creates, and MirrorCard has no admin unlock.
+// =====================================================================================
+describe("Marketplace.rescueMirror", function () {
+  it("rescues a stray mirror that was transferred in with no listing behind it", async () => {
+    const { mc, market, owner, operator, alice, bob } = await deploy();
+    const marketAddr = await market.getAddress();
+    await mc.connect(operator).mint(alice.address, M("stray1"));
+
+    // The accident: a plain transferFrom straight into the marketplace. MirrorCard._update
+    // takes the `auth == from` branch and allows it because the card is Free; landing on a
+    // mover does NOT set Syncing, so it parks here in state Free with no listing entry.
+    await mc.connect(alice).transferFrom(alice.address, marketAddr, 1);
+    expect(await mc.ownerOf(1)).to.equal(marketAddr);
+    expect(await mc.state(1)).to.equal(FREE);
+    expect((await market.listings(1)).seller).to.equal(ethers.ZeroAddress);
+
+    // ...and it is unreachable by every ordinary exit.
+    await expect(market.connect(alice).cancel(1)).to.be.revertedWith("not seller");
+    await expect(market.connect(bob).buy(1)).to.be.revertedWith("not listed");
+
+    await expect(market.connect(owner).rescueMirror(1, alice.address))
+      .to.emit(market, "MirrorRescued").withArgs(1, alice.address);
+
+    expect(await mc.ownerOf(1)).to.equal(alice.address);
+    expect(await mc.state(1)).to.equal(SYNCING); // handed to a non-mover -> owner re-sync, like cancel()
+  });
+
+  it("REVERTS for an actively listed token — a seller's escrow can never be rescued away", async () => {
+    const { mc, market, owner, operator, alice } = await deploy();
+    const marketAddr = await market.getAddress();
+    await mc.connect(operator).mint(alice.address, M("stray2"));
+    await mc.connect(alice).setApprovalForAll(marketAddr, true);
+    await market.connect(alice).list(1, USDC(1000));
+    expect(await mc.ownerOf(1)).to.equal(marketAddr);
+    expect(await mc.state(1)).to.equal(LISTED_BASE);
+
+    await expect(market.connect(owner).rescueMirror(1, owner.address)).to.be.revertedWith("listed");
+    // untouched: still escrowed, still locked, still alice's to cancel
+    expect(await mc.ownerOf(1)).to.equal(marketAddr);
+    expect(await mc.state(1)).to.equal(LISTED_BASE);
+    await market.connect(alice).cancel(1);
+    expect(await mc.ownerOf(1)).to.equal(alice.address);
+  });
+
+  it("REVERTS for a non-owner caller", async () => {
+    const { mc, market, operator, alice, bob } = await deploy();
+    const marketAddr = await market.getAddress();
+    await mc.connect(operator).mint(alice.address, M("stray3"));
+    await mc.connect(alice).transferFrom(alice.address, marketAddr, 1);
+
+    await expect(market.connect(bob).rescueMirror(1, bob.address))
+      .to.be.revertedWithCustomError(market, "OwnableUnauthorizedAccount");
+    await expect(market.connect(alice).rescueMirror(1, alice.address))
+      .to.be.revertedWithCustomError(market, "OwnableUnauthorizedAccount");
+    expect(await mc.ownerOf(1)).to.equal(marketAddr); // still stranded, correctly
+  });
+
+  it("REVERTS on to=0 and on a token this marketplace does not hold", async () => {
+    const { mc, market, owner, operator, alice } = await deploy();
+    const marketAddr = await market.getAddress();
+    await mc.connect(operator).mint(alice.address, M("stray4"));
+    await mc.connect(alice).transferFrom(alice.address, marketAddr, 1);
+
+    await expect(market.connect(owner).rescueMirror(1, ethers.ZeroAddress)).to.be.revertedWith("to=0");
+
+    // a card that never came here at all
+    await mc.connect(operator).mint(alice.address, M("stray5"));
+    await expect(market.connect(owner).rescueMirror(2, owner.address)).to.be.revertedWith("not held");
+  });
+
+  it("second rescue of the same token reverts — it is gone, not re-rescuable", async () => {
+    const { mc, market, owner, operator, alice } = await deploy();
+    const marketAddr = await market.getAddress();
+    await mc.connect(operator).mint(alice.address, M("stray6"));
+    await mc.connect(alice).transferFrom(alice.address, marketAddr, 1);
+    await market.connect(owner).rescueMirror(1, owner.address);
+    await expect(market.connect(owner).rescueMirror(1, owner.address)).to.be.revertedWith("not held");
+  });
+});

@@ -361,7 +361,7 @@ function reportSyncing(found) {
   if (found.length > 0) {
     console.log("        Let the keeper drain this to 0 BEFORE you stop it. Cards that freeze during the");
     console.log("        swap window are fine — the restarted keeper's boot full-scan sweeps them up — but");
-    console.log("        a clear queue makes step 4's verification unambiguous instead of a guess.");
+    console.log("        a clear queue makes step 5's verification unambiguous instead of a guess.");
   }
 }
 
@@ -405,8 +405,11 @@ function printCutover(mirrorAddr, plan, v2Addr, syncing) {
   console.log("       mirror-thaw's boot full-scan is block-range-independent and sweeps up every");
   console.log("       freeze that happened while it was gone.");
   console.log("");
-  console.log("       Confirm it is actually down before continuing — check the worker's /health or");
-  console.log("       its mirror-thaw status block, not just the deploy dashboard.\n");
+  console.log("       Confirm it is actually DOWN before continuing — not just that the dashboard says");
+  console.log("       'suspended'. The worker answers GET /health while it lives:");
+  console.log(`           curl -s $WORKER_URL/health`);
+  console.log("       A connection refused / 502 is the proof. A 200 means it is still up and still");
+  console.log("       signing, whatever the dashboard claims.\n");
 
   console.log("  2) point MirrorCard at V2");
   console.log(`       mirror.setWormhole("${v2Addr}", ${consistencyLevel})`);
@@ -419,15 +422,60 @@ function printCutover(mirrorAddr, plan, v2Addr, syncing) {
 
   console.log("  3) RESTART THE THAW KEEPER");
   console.log("       a. the worker: no config change needed — mirror-thaw.ts resolves VERIFIER from");
-  console.log("          MirrorCard.wormhole() at boot, so a plain restart picks up V2. It logs");
-  console.log(`          \"mirror-thaw: armed — verifier ${v2Addr}\" — read that line before you walk away.`);
+  console.log("          MirrorCard.wormhole() at boot, so a plain restart picks up V2.");
   console.log("       b. the standalone poller pins VERIFIER from ENV and exits on a mismatch, so its");
   console.log("          env MUST be updated or it will refuse to start (by design):");
   console.log(`             VERIFIER=${v2Addr}`);
   console.log("       Both keepers hard-stop rather than sign against the wrong verifier. If one starts");
   console.log("       quietly and thaws nothing, that is the mismatch — do not 'fix' it by removing the check.\n");
 
-  console.log("  4) VERIFY — thaw ONE real card end to end. Not a call, not a simulation: a settle().");
+  console.log("  4) PROVE THE WORKER KEEPER RE-ARMED ON V2 — do not infer it from 'the deploy went green'.");
+  console.log("");
+  console.log("       This is its own step because 'the service restarted' and 'the keeper is armed on");
+  console.log("       V2' are different facts. The keeper resolves its verifier LAZILY, on the first");
+  console.log("       tick, and latches it: a worker that boots while the RPC is flaky, or with");
+  console.log("       ACK_SIGNER_KEY unset, or against a verifier whose signer() does not match the");
+  console.log("       key, comes up perfectly healthy and thaws nothing. Read the armed verifier back.");
+  console.log("");
+  console.log("       MACHINE-READABLE — GET /health carries the keeper's own status():");
+  console.log("           curl -s $WORKER_URL/health | jq .keepers.mirrorThaw");
+  console.log("       Expect, once the first tick has run (<= 45s after boot):");
+  console.log("           {");
+  console.log("             \"ready\": true,          // resolveConfig() succeeded and latched");
+  console.log("             \"disabled\": false,      // true => ACK_SIGNER_KEY is not V2.signer()");
+  console.log(`             "verifier": "${v2Addr}",`);
+  console.log("             \"lastBlock\": <recent>,  // cursor is advancing");
+  console.log("             \"thawedCount\": <n>      // acks accepted since THIS process booted");
+  console.log("           }");
+  console.log("       THE FIELD THAT MATTERS IS `verifier`. If it still reads");
+  console.log(`           ${v1Addr}`);
+  console.log("       the process never restarted and is signing V1-addressed acks that V2 rejects —");
+  console.log("       stop and restart it before any card freezes. `\"ready\": false` means it has not");
+  console.log("       resolved yet (or MirrorCard.wormhole()/solanaEmitter reads unset); `\"disabled\":");
+  console.log("       true` means the key/signer mismatch, which is the SILENT brick the preflight");
+  console.log("       exists to prevent. `keepers.mirrorThaw` MISSING entirely => the keeper was never");
+  console.log("       constructed at all, i.e. ACK_SIGNER_KEY is not set in this deploy's environment.");
+  console.log("");
+  console.log("       IN THE LOGS — the same fact, if /health is unreachable (older build, private");
+  console.log("       network, keeper run standalone). mirror-thaw prints EXACTLY ONE line when it arms,");
+  console.log("       from src/mirror-thaw.ts, and it names the verifier it latched:");
+  console.log("");
+  console.log(`           mirror-thaw: armed — verifier ${v2Addr}, signer ${thawSigner}, chain <chainid>`);
+  console.log("");
+  console.log("       (em dash, lower-case, one line — grep for `mirror-thaw: armed`.) It is printed");
+  console.log("       ONCE PER PROCESS, on the first successful resolveConfig(), so it must appear AFTER");
+  console.log("       the restart's boot banner. An armed line naming V1 is the failure. The other lines");
+  console.log("       that mean 'not armed', verbatim:");
+  console.log("           mirror-thaw: MirrorCard.wormhole is unset — verifier not wired yet; idling.");
+  console.log("           mirror-thaw: solanaEmitter unset — idling.");
+  console.log("           mirror-thaw: DISABLED — ACK_SIGNER_KEY (0x…) is not the verifier's signer (0x…). …");
+  console.log("       and the line that proves it is actually working, one per card:");
+  console.log("           mirror-thaw: thawed token <id> -> Free (tx 0x…)");
+  console.log("       Absence of `mirror-thaw: armed` after a restart is NOT 'probably fine, nothing to");
+  console.log("       do' — the keeper only arms on a tick, and every tick that does not arm is a card");
+  console.log("       that will not thaw.\n");
+
+  console.log("  5) VERIFY — thaw ONE real card end to end. Not a call, not a simulation: a settle().");
   console.log(`       target: token ${canary}${syncing && syncing.length ? "  (currently Syncing — read live just now)" : ""}`);
   if (!syncing || !syncing.length) {
     console.log("       Nothing is Syncing right now. Either wait for organic traffic (any gift/buy/");
@@ -468,7 +516,9 @@ function printCutover(mirrorAddr, plan, v2Addr, syncing) {
   console.log("        against V2's address and V1 will reject every one of those acks)");
   console.log(`    R2) cast send ${mirrorAddr} "setWormhole(address,uint8)" ${v1Addr} ${consistencyLevel} ${RPC}`);
   console.log(`    R3) restart the keepers (standalone poller back to VERIFIER=${v1Addr})`);
-  console.log("    R4) thaw one card, exactly as in step 4, to prove V1 is serving again");
+  console.log(`    R4) re-read the armed verifier (step 4) — /health keepers.mirrorThaw.verifier and`);
+  console.log(`        the "mirror-thaw: armed" log line must BOTH now name ${v1Addr}`);
+  console.log("    R5) thaw one card, exactly as in step 5, to prove V1 is serving again");
   console.log("");
   console.log("  What rolling back costs: the burn path. Any V2 burn ack signed in the meantime is dead");
   console.log("  (its digest names V2's address) — which is the correct outcome, not a loss: burn acks");
@@ -625,7 +675,7 @@ async function rehearse(mirror, mirrorAddr, plan, v2, v2Addr, synthetic) {
     );
     check("...and the card is still frozen after that failure", Number(await mirror.state(tokenId)) === SYNCING, `state ${STATE[Number(await mirror.state(tokenId))]}`);
 
-    // ---- CUTOVER step 4, for real ---------------------------------------------------
+    // ---- CUTOVER step 5, for real ---------------------------------------------------
     await (await mirror.connect(funded).settle(await buildAck(mint, v2Addr, 900002n))).wait();
     const after = Number(await mirror.state(tokenId));
     check("VERIFY: a correctly-addressed ack thaws the card Syncing -> Free", after === FREE, `state ${STATE[after]}`);

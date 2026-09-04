@@ -44,6 +44,14 @@ export type LiveConfig = {
   treasury: string; // Base treasury address (custodies escrowed mirrors + holds the float)
   /** SettlementDesk address — the verified contract users approve for mirror transfers. */
   desk?: string;
+  /** TradableMirror ("FLETCHER Vault Card") — the OpenSea-tradable ERC-721 twin wrapper.
+   *  While a mirror is wrapped, THIS CONTRACT is its on-chain owner, so every ownership read
+   *  in the backend would otherwise attribute the slab to the wrapper and the real holder's
+   *  card would vanish from inventory / PnL / holders / posts. Where the true holder matters
+   *  we resolve it through TradableMirror.ownerOf(tokenId) — the twin's owner IS the holder.
+   *  UNSET (nothing deployed) => every wrapper-aware path is a no-op and the worker behaves
+   *  exactly as it did before the wrapper existed. */
+  mirrorWrapper?: string;
   /** CC adapter — pass liveCc() in production; defaults to mock so EVM can be tested in isolation. */
   cc?: CcAdapter;
   /** Real CCTP V2 bridge. Omit to use the mock (EVM-only tests). When set, instant-sell

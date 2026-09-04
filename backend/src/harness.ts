@@ -502,6 +502,29 @@ async function main(): Promise<void> {
     } as unknown as Worker;
     const h = await route(fakeWorker, "GET", "/health", undefined);
     ok(h.status === 200 && (h.body as { ok?: boolean }).ok === true, "host: GET /health -> 200 ok");
+
+    // KEEPER PROBES — /health carries each registered background keeper's status(). This is what
+    // the ack-verifier cutover runbook reads to PROVE the mirror-thaw keeper re-armed on the newly
+    // wired verifier after setWormhole(V2), instead of silently signing against the address it
+    // cached before the swap (the failure that bricked 33 cards).
+    {
+      const { registerKeeperProbe } = await import("./server");
+      type Health = { ok?: boolean; keepers?: Record<string, { verifier?: string; error?: string }> };
+      const before = (await route(fakeWorker, "GET", "/health", undefined)).body as Health;
+      ok(!!before.keepers && before.keepers.mirrorThaw === undefined, "health: keepers is present and empty before any probe registers");
+
+      registerKeeperProbe("mirrorThaw", () => ({ ready: true, disabled: false, lastBlock: 42, thawedCount: 3, verifier: "0xV2" }));
+      const after = (await route(fakeWorker, "GET", "/health", undefined)).body as Health;
+      ok(after.keepers?.mirrorThaw?.verifier === "0xV2", "health: keepers.mirrorThaw reports the armed verifier");
+
+      // A throwing probe must degrade to an error field, never take /health down with it — an
+      // operator mid-cutover needs this endpoint answering more than they need it complete.
+      registerKeeperProbe("boom", () => { throw new Error("rpc down"); });
+      const broken = await route(fakeWorker, "GET", "/health", undefined);
+      const bb = broken.body as Health;
+      ok(broken.status === 200 && !!bb.keepers?.boom?.error && bb.keepers?.mirrorThaw?.verifier === "0xV2",
+        "health: a throwing keeper probe reports an error without 500-ing /health");
+    }
     const r = await route(fakeWorker, "POST", "/rip", { id: "rip1" });
     ok(r.status === 202 && calls.includes("rip:rip1"), "host: POST /rip starts a rip");
     // Sells are signature-gated (EIP-191): unsigned -> 401, properly signed -> 202.

@@ -12,11 +12,50 @@
 // guard throws until a human puts it back. Callers turn the throw into a refused rip
 // (mirror.live.ts mint) or a manual_review redemption (worker.ts onRedemptionPaid); both are
 // recoverable, a double-claim is not.
+//
+// A MISSING file used to be the one fail-OPEN hole left: "no file" was read as "nothing has ever
+// been redeemed", so a wiped DATA_DIR (fresh disk, a bad mount, DATA_DIR pointed at the wrong
+// path) would silently re-enable re-mirroring of every card already in the post. The init marker
+// below closes it — see the `boot` snapshot.
 
-import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, existsSync, mkdirSync, readdirSync } from "node:fs";
 import { resolve, join, dirname, basename } from "node:path";
 
 const DIR = resolve(process.env.DATA_DIR || join(__dirname, "..", ".saga-state"));
+
+// ---- is an absent guard file "nothing yet" or "we lost it"? ----------------------------
+// Answered from the state of the whole data disk, snapshotted ONCE here — before anything
+// below writes to it, so our own first write can't change the verdict.
+//
+//   fresh disk (nothing at all in DIR)      -> genuinely first boot. Proceed, then write the
+//                                              marker AND both (empty) guard files, so the very
+//                                              next boot is the normal case rather than a fault.
+//   marker + guard file                     -> the normal case.
+//   no marker, guard file present           -> a deploy that predates the marker. Adopt it.
+//   marker present, guard file GONE         -> the file was lost under a live deploy. FAULT.
+//   no marker, no guard file, DIR NOT empty -> this disk has been in service and the guards are
+//                                              unaccounted for. FAULT.
+//
+// The last case is the only one that can cry wolf: a pre-marker deploy that has genuinely never
+// redeemed anything has other saga state on disk but no guard files. That's a refused rip, not a
+// double-claim, and the hatch below clears it in one boot.
+const MARKER_NAME = "redeem-guards.init";
+const MARKER = join(DIR, MARKER_NAME);
+
+/** OPERATOR ESCAPE HATCH: set REDEEM_GUARDS_BOOTSTRAP=1 for ONE boot to assert "this disk really
+ *  is fresh — nothing has ever been redeemed from it". It drops the marker on the way through, so
+ *  unset it again immediately: left on, it re-arms exactly the fail-open hole this closes. */
+const BOOTSTRAP = process.env.REDEEM_GUARDS_BOOTSTRAP === "1";
+
+const boot = ((): { marked: boolean; used: boolean } => {
+  let entries: string[] = [];
+  try {
+    entries = readdirSync(DIR);
+  } catch {
+    /* DIR itself absent — a genuinely empty disk, which `used: false` says below */
+  }
+  return { marked: entries.includes(MARKER_NAME), used: entries.some((f) => f !== MARKER_NAME) };
+})();
 
 /** A durable Set plus the reason it is unusable, if it is. `fault` is sticky for the process:
  *  once we have lost confidence in a guard file, nothing in this run gets it back. */
@@ -28,7 +67,15 @@ function reason(e: unknown): string {
 
 function loadGuard(file: string): Guard {
   const g: Guard = { file, set: new Set() };
-  if (!existsSync(file)) return g; // first boot — genuinely empty, not lost
+  if (!existsSync(file)) {
+    if (BOOTSTRAP || (!boot.marked && !boot.used)) return g; // genuinely empty, not lost
+    g.fault =
+      `${basename(file)} is MISSING but this data disk has been in service ` +
+      `(${boot.marked ? `${MARKER_NAME} present` : `${MARKER_NAME} absent, DIR not empty`}) — ` +
+      `a wiped or wrongly-mounted DATA_DIR reads as "nothing was ever redeemed", which would ` +
+      `re-open every shipped card for re-mirroring`;
+    return g;
+  }
   try {
     const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
     // Shape matters as much as parseability: a truncated write can still be valid JSON.
@@ -57,7 +104,9 @@ function assertUsable(g: Guard): void {
   if (!g.fault) return;
   throw new Error(
     `redeem guard ${basename(g.file)} is unusable: ${g.fault} — refusing to proceed (fail closed). ` +
-      `Restore it from the moved-aside copy or a backup, then restart.`
+      `Restore it from the moved-aside copy or a backup (check DATA_DIR=${DIR} is the disk you think ` +
+      `it is), then restart. If — and only if — you have confirmed nothing has ever been redeemed ` +
+      `from this disk, boot ONCE with REDEEM_GUARDS_BOOTSTRAP=1 and unset it again.`
   );
 }
 
@@ -66,7 +115,12 @@ function saveGuard(g: Guard): void {
   try {
     mkdirSync(dirname(g.file), { recursive: true });
     const tmp = `${g.file}.tmp`;
-    writeFileSync(tmp, JSON.stringify([...g.set].slice(-20000)));
+    // WHOLE set, never a window. This used to keep the newest 20000 — a fail-closed guard that
+    // quietly forgets is a fail-open guard on a long enough timeline: the 20001st redemption
+    // would have silently un-excluded the oldest shipped card's mirror. There is no size problem
+    // to trade against: an entry is a ~44-char base58 mint, so even 1M redemptions is ~46MB of
+    // JSON. If a bound is ever genuinely needed it must REFUSE and alert, never drop records.
+    writeFileSync(tmp, JSON.stringify([...g.set]));
     renameSync(tmp, g.file);
   } catch (e) {
     // A write we cannot land is the same hazard as a file we cannot read: this process would
@@ -112,6 +166,39 @@ export function isMintRedeemed(cardMint: string): boolean {
 export function markMintRedeemed(cardMint: string): void {
   redeemed.set.add(cardMint);
   saveGuard(redeemed);
+}
+
+// ---- 3. bless the disk ------------------------------------------------------------------
+// Both guards are established, so record that this DATA_DIR is under guard: the marker, plus the
+// guard files themselves (as empty arrays if this is a first boot). From here on the files are
+// ALWAYS on disk, so an absent one means LOST — which is the whole point.
+//
+// Writing the empty files is what keeps a genuinely fresh deploy out of a deadlock: without them,
+// the marker alone would make the very next restart — long before anyone has redeemed anything —
+// look like a disk that lost its guards. Only ever runs when neither guard faulted; a disk we
+// don't trust doesn't get blessed, and nothing here ever writes over a file that already exists
+// with content (saveGuard writes the set we just loaded FROM that file).
+if (!boot.marked && !paid.fault && !redeemed.fault) {
+  try {
+    mkdirSync(DIR, { recursive: true });
+    saveGuard(paid);
+    saveGuard(redeemed);
+    writeFileSync(
+      MARKER,
+      JSON.stringify(
+        {
+          initialisedAt: new Date().toISOString(),
+          note: "redeem-guards.ts wrote this. Its presence means redeem-paid.json / redeemed-mints.json are expected on this disk; if one is missing the worker refuses to redeem. Do not delete it — restore the guard files instead.",
+        },
+        null,
+        2
+      )
+    );
+  } catch {
+    // Best effort, and NOT a boot failure: a disk we cannot write to has already faulted the
+    // guard it failed on (saveGuard sets it), so the refusal lands on the first redemption
+    // attempt with a message for a human — rather than taking the whole worker down at import.
+  }
 }
 
 /** Test seam only — reset both Sets in memory (and clear any fault). */
