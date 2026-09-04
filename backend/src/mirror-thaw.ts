@@ -129,6 +129,16 @@ export function mirrorThawer(cfg: MirrorThawerConfig): { tick: () => Promise<voi
 
   // Domain-separated preimage — MUST match FletcherAckVerifier.parseAndVerifyVM exactly:
   // keccak256(abi.encode(block.chainid, verifier, chain, emitter, seq, payload)), signed EIP-191.
+  //
+  // THE THAW PAYLOAD IS EXACTLY 33 BYTES AND MUST STAY THAT WAY. FletcherAckVerifierV2 checks
+  // `payload.length == 33` for action 1 — not `>= 33`. This keeper is a hot, unattended process
+  // that is NOT redeployed atomically with the verifier (the verifier is swapped in by a single
+  // setWormhole() call while this keeps running), so a one-byte drift here freezes every card in
+  // State.Syncing at cutover. That failure already cost 33 cards once. V2's burn acks DO carry
+  // extra fields (deadline + tokenId, 73 bytes) precisely because they are hand-signed with the
+  // cold key by scripts/burn-ack.cjs, where there is no live process to break. This keeper never
+  // signs a burn ack and must never learn how to. test/ack-verifier-v2.test.cjs greps the
+  // literals below to keep this honest.
   async function buildAck(mint: string): Promise<string> {
     const seq = nextSeq();
     const payload = solidityPacked(["uint8", "bytes32"], [ACK_OWNER_SYNCED, mint]);

@@ -40,7 +40,9 @@ async function deploy() {
 async function signQuote(who, bb, { tokenId, payout, deadline, nonce }) {
   const net = await ethers.provider.getNetwork();
   const domain = {
-    name: "SCALPERS Buyback",
+    // Must match Buyback.sol's EIP712("FLETCHER Buyback", "1") domain — this string was left
+    // on the pre-rebrand name and every signature verified as 'bad quote sig'.
+    name: "FLETCHER Buyback",
     version: "1",
     chainId: net.chainId,
     verifyingContract: await bb.getAddress(),

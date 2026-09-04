@@ -76,23 +76,36 @@ export function liveMirror(cfg: MirrorLiveConfig): MirrorNft {
       // Idempotent recovery: if this mint already landed (crash after send),
       // the contract reverts "already mirrored" — return the existing token.
       const existing = (await mc.tokenOfMint(b32)) as bigint;
+
+      // ---- REDEMPTION GUARD — runs BEFORE anything, whether or not a prior mirror exists ----
+      // This check used to live inside the `existing !== 0n` treasury branch, which silently
+      // disarmed it: settling a redemption BURNS the mirror, and the burn clears
+      // MirrorCard.tokenOfMint (the reverse map), so a redeemed card reads back as
+      // existing == 0n — the "never mirrored" path — and would be freshly minted to the next
+      // ripper. The slab is physically in the first person's mailbox; a fresh mirror hands a
+      // second person a tradeable claim on it. `redeemedMints` is written at ESCROW (before
+      // anything ships) and is independent of chain state, so it is the only thing that still
+      // knows the truth after the token is gone. Fail into manual review: a stuck rip is
+      // recoverable, a double-claim is not.
+      if (isMintRedeemed(card.mint)) {
+        const where = existing !== 0n ? `mirror #${existing} still live` : "prior mirror burned (tokenOfMint cleared)";
+        throw new Error(
+          `mint conflict: ${card.mint} was physically redeemed (${where}) — CC should not have re-dealt it; do NOT mint or recycle, reconcile manually`
+        );
+      }
+
       if (existing !== 0n) {
         const owner = (await mc.ownerOf(existing)) as string;
         if (owner.toLowerCase() === to.toLowerCase()) {
           return { tokenId: existing, txHash: `0x${"0".repeat(64)}` as Hex };
         }
         if (owner.toLowerCase() === cfg.treasury.toLowerCase()) {
-          // NOT recyclable if the slab was physically redeemed. Recycling assumes the card went
-          // BACK to CC (instant-sell) and can legitimately be re-dealt. A redeemed card was burned
-          // at CC and posted to someone's house — it can never be re-dealt, so seeing it here means
-          // something upstream is wrong. Handing over its parked mirror would give a second person
-          // a tradeable claim on a card that is physically in the first person's hands. Fail the rip
-          // into manual review instead; a stuck rip is recoverable, a double-claim is not.
-          if (isMintRedeemed(card.mint)) {
-            throw new Error(
-              `mint conflict: ${card.mint} was physically redeemed (mirror #${existing} parked at treasury) — CC should not have re-dealt it; do NOT recycle, reconcile manually`
-            );
-          }
+          // NOT recyclable if the slab was physically redeemed — that case already threw above,
+          // in the unconditional redemption guard. Recycling assumes the card went BACK to CC
+          // (instant-sell) and can legitimately be re-dealt; a redeemed card was burned at CC and
+          // posted to someone's house, so it can never be re-dealt. Reaching here means the mint
+          // is NOT in `redeemedMints` and the parked mirror really is our inventory.
+          //
           // RECYCLED STOCK: the card was instant-sold (its mirror escrowed to the treasury —
           // burns need the ack relay) and CC re-dealt the same card from the machine. The
           // parked mirror is OUR inventory: hand it to the new ripper instead of failing the

@@ -1,7 +1,7 @@
 const { expect } = require("chai");
 const { ethers } = require("hardhat");
 
-const FREE = 1n, LISTED_BASE = 2n, SYNCING = 6n;
+const FREE = 1n, LISTED_BASE = 2n, LISTED_CC = 3n, REDEEMING = 4n, SYNCING = 6n;
 const USDC = (n) => BigInt(n) * 1_000000n; // 6 decimals
 const M = (s) => ethers.id(s); // bytes32 stand-in for a Solana mint
 
@@ -161,5 +161,133 @@ describe("Marketplace — offers", function () {
     await mc.connect(alice).setApprovalForAll(marketAddr, true);
     await expect(market.connect(alice).acceptOffer(1, bob.address, USDC(950))).to.be.revertedWith("amount < min");
     await expect(market.connect(alice).acceptOffer(1, alice.address, 0)).to.be.revertedWith("no offer");
+  });
+});
+
+// Regression suite for the acceptOffer double-pay bug: the marketplace is an allowlisted
+// MirrorCard mover, so MirrorCard._update does NOT state-check our transfers. acceptOffer's
+// live-owner branch therefore has to check the lifecycle itself, or a holder can sell the same
+// card twice (once to a bidder here, once to Collector Crypt).
+describe("Marketplace — offers: lifecycle gating (double-pay fix)", function () {
+  it("(a) listOnCC then acceptOffer REVERTS — the CC double-pay path", async () => {
+    const { usdc, mc, market, operator, alice, bob } = await deploy();
+    const marketAddr = await market.getAddress();
+    await mc.connect(operator).mint(alice.address, M("dp1"));
+
+    // bob bids while the card is still Free
+    await usdc.mint(bob.address, USDC(2000));
+    await usdc.connect(bob).approve(marketAddr, USDC(900));
+    await market.connect(bob).makeOffer(1, USDC(900));
+
+    // alice lists the REAL card on Collector Crypt: state -> ListedCC, mirror stays in her wallet
+    await mc.connect(alice).listOnCC(1, USDC(1200), alice.address);
+    expect(await mc.state(1)).to.equal(LISTED_CC);
+    expect(await mc.ownerOf(1)).to.equal(alice.address); // still hers — this is what made it exploitable
+
+    await mc.connect(alice).setApprovalForAll(marketAddr, true);
+    await expect(market.connect(alice).acceptOffer(1, bob.address, USDC(900))).to.be.revertedWith("card not free");
+
+    // nothing moved: bob's escrow intact, alice unpaid, mirror still hers and still ListedCC
+    expect(await market.offers(1, bob.address)).to.equal(USDC(900));
+    expect(await usdc.balanceOf(marketAddr)).to.equal(USDC(900));
+    expect(await usdc.balanceOf(alice.address)).to.equal(0);
+    expect(await mc.ownerOf(1)).to.equal(alice.address);
+    expect(await mc.state(1)).to.equal(LISTED_CC);
+
+    // and once she pulls the CC listing the offer is fillable again
+    await mc.connect(alice).cancelCC(1);
+    expect(await mc.state(1)).to.equal(FREE);
+    await market.connect(alice).acceptOffer(1, bob.address, USDC(900));
+    expect(await mc.ownerOf(1)).to.equal(bob.address);
+  });
+
+  it("(b) a Syncing card cannot be sold via acceptOffer", async () => {
+    const { usdc, mc, market, operator, alice, bob } = await deploy();
+    const marketAddr = await market.getAddress();
+    await mc.connect(operator).mint(alice.address, M("dp2"));
+
+    // alice gifts it to bob -> lands with a real user, so MirrorCard locks it Syncing
+    await mc.connect(alice).transferFrom(alice.address, bob.address, 1);
+    expect(await mc.ownerOf(1)).to.equal(bob.address);
+    expect(await mc.state(1)).to.equal(SYNCING);
+
+    // alice (no longer the owner) bids; bob tries to flip it mid-sync
+    await usdc.mint(alice.address, USDC(2000));
+    await usdc.connect(alice).approve(marketAddr, USDC(400));
+    await market.connect(alice).makeOffer(1, USDC(400));
+    await mc.connect(bob).setApprovalForAll(marketAddr, true);
+    await expect(market.connect(bob).acceptOffer(1, alice.address, USDC(400))).to.be.revertedWith("card not free");
+
+    expect(await mc.ownerOf(1)).to.equal(bob.address);
+    expect(await market.offers(1, alice.address)).to.equal(USDC(400));
+    expect(await usdc.balanceOf(bob.address)).to.equal(0);
+  });
+
+  it("(b2) a Redeeming card cannot be sold via acceptOffer either", async () => {
+    const { usdc, mc, market, operator, alice, bob } = await deploy();
+    const marketAddr = await market.getAddress();
+    await mc.connect(operator).mint(alice.address, M("dp3"));
+
+    await usdc.mint(bob.address, USDC(2000));
+    await usdc.connect(bob).approve(marketAddr, USDC(600));
+    await market.connect(bob).makeOffer(1, USDC(600));
+
+    await mc.connect(alice).redeem(1, ethers.id("solDest")); // burn-to-release in flight
+    expect(await mc.state(1)).to.equal(REDEEMING);
+
+    await mc.connect(alice).setApprovalForAll(marketAddr, true);
+    await expect(market.connect(alice).acceptOffer(1, bob.address, USDC(600))).to.be.revertedWith("card not free");
+    expect(await mc.ownerOf(1)).to.equal(alice.address);
+    expect(await usdc.balanceOf(alice.address)).to.equal(0);
+  });
+
+  it("(c) the normal Free-card acceptOffer still works and pays seller + fee", async () => {
+    const { usdc, mc, market, operator, alice, bob, feeWallet } = await deploy();
+    const marketAddr = await market.getAddress();
+    await mc.connect(operator).mint(alice.address, M("dp4"));
+    expect(await mc.state(1)).to.equal(FREE);
+
+    await usdc.mint(bob.address, USDC(3000));
+    await usdc.connect(bob).approve(marketAddr, USDC(1500));
+    await market.connect(bob).makeOffer(1, USDC(1500));
+
+    const amount = USDC(1500);
+    const fee = (amount * 250n) / 10000n;
+    await mc.connect(alice).setApprovalForAll(marketAddr, true);
+    await expect(market.connect(alice).acceptOffer(1, bob.address, amount))
+      .to.emit(market, "OfferAccepted").withArgs(1, alice.address, bob.address, amount, fee);
+
+    expect(await mc.ownerOf(1)).to.equal(bob.address);
+    expect(await mc.state(1)).to.equal(SYNCING);
+    expect(await usdc.balanceOf(alice.address)).to.equal(amount - fee);
+    expect(await usdc.balanceOf(feeWallet.address)).to.equal(fee);
+    expect(await usdc.balanceOf(marketAddr)).to.equal(0); // escrow fully paid out
+    expect(await market.offers(1, bob.address)).to.equal(0);
+  });
+
+  it("(d) accepting an offer on an already-listed (escrowed) token still works", async () => {
+    const { usdc, mc, market, operator, alice, bob, feeWallet } = await deploy();
+    const marketAddr = await market.getAddress();
+    await mc.connect(operator).mint(alice.address, M("dp5"));
+    await mc.connect(alice).setApprovalForAll(marketAddr, true);
+    await market.connect(alice).list(1, USDC(1000));
+    expect(await mc.state(1)).to.equal(LISTED_BASE);
+    expect(await mc.ownerOf(1)).to.equal(marketAddr);
+
+    await usdc.mint(bob.address, USDC(3000));
+    await usdc.connect(bob).approve(marketAddr, USDC(800));
+    await market.connect(bob).makeOffer(1, USDC(800));
+
+    const amount = USDC(800);
+    const fee = (amount * 250n) / 10000n;
+    await expect(market.connect(alice).acceptOffer(1, bob.address, amount))
+      .to.emit(market, "OfferAccepted").withArgs(1, alice.address, bob.address, amount, fee);
+
+    expect(await mc.ownerOf(1)).to.equal(bob.address);
+    expect(await mc.state(1)).to.equal(SYNCING);
+    expect(await usdc.balanceOf(alice.address)).to.equal(amount - fee);
+    expect(await usdc.balanceOf(feeWallet.address)).to.equal(fee);
+    expect((await market.listings(1)).seller).to.equal(ethers.ZeroAddress);
+    expect(await usdc.balanceOf(marketAddr)).to.equal(0);
   });
 });
