@@ -27,7 +27,11 @@ async function main() {
   const feeWallet = process.env.FEE_WALLET || treasury;
   const quoteSigner = process.env.QUOTE_SIGNER || treasury;
   const feeBps = Number(process.env.FEE_BPS || "0"); // no SCALPERS take rate on P2P sales
-  const baseURI = process.env.BASE_URI || "https://meta.fletcher.cards/";
+  // meta.fletcher.cards died with the fletcher.cards domain (2026-08-30) and this default
+  // quietly outlived it — the LIVE MirrorCard was still pointing at it until 2026-09-04, so
+  // every external indexer (OpenSea included) saw broken metadata. The worker serves the real
+  // thing at /meta/:tokenId; keep the fallback pointed somewhere that actually answers.
+  const baseURI = process.env.BASE_URI || "https://fletcher-worker.onrender.com/meta/";
 
   const log = (k, v) => console.log(`  ${k.padEnd(18)} ${v}`);
   console.log(`\nDeploying FLETCHER contracts to "${network.name}" as ${deployer.address}\n`);
