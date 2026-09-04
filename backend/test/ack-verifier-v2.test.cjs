@@ -109,20 +109,67 @@ describe("FletcherAckVerifierV2", function () {
   // (a) BACKWARD COMPATIBILITY — the live keeper must keep thawing
   // ------------------------------------------------------------------
   describe("backward compatibility with the running thaw keeper", function () {
-    it("wire format matches src/mirror-thaw.ts byte-for-byte (source parity)", async () => {
-      // Guards against someone 'tidying' the keeper's encoding later: if these literals change
-      // in mirror-thaw.ts without the verifier changing, cards brick. Fail loudly here first.
-      const src = fs.readFileSync(
-        path.join(__dirname, "..", "src", "mirror-thaw.ts"),
-        "utf8"
-      );
-      expect(src, "payload encoding").to.include('solidityPacked(["uint8", "bytes32"], [ACK_OWNER_SYNCED, mint])');
-      expect(src, "inner (signed) encoding").to.include('["uint256", "address", "uint16", "bytes32", "uint64", "bytes"]');
-      expect(src, "inner field order").to.include("[CHAIN_ID, VERIFIER, SOLANA_CHAIN, EMITTER, seq, payload]");
-      expect(src, "EIP-191 over keccak(inner)").to.include("signMessage(getBytes(keccak256(inner)))");
-      expect(src, "outer vaa encoding").to.include('["uint16", "bytes32", "uint64", "bytes", "bytes"]');
-      expect(src, "outer vaa fields").to.include("[SOLANA_CHAIN, EMITTER, seq, payload, sig]");
-      expect(src, "keeper only ever sends action 1").to.include("const ACK_OWNER_SYNCED = 1");
+    // TWO processes build thaw acks, not one, and either can brick cards on its own:
+    //   src/mirror-thaw.ts       — the in-process keeper inside the always-on worker
+    //   scripts/sync-keeper.mjs  — the standalone one-shot/poller used for unbricking + canaries
+    // They are independent transcriptions of the same wire format. Drift in EITHER is the 33-card
+    // failure, so both are pinned here. The only permitted difference is the import style
+    // (mirror-thaw destructures from "ethers", sync-keeper uses the namespace), which is why the
+    // source is normalised before matching rather than the assertions being forked per file.
+    const KEEPERS = [
+      { label: "src/mirror-thaw.ts", rel: ["src", "mirror-thaw.ts"] },
+      { label: "scripts/sync-keeper.mjs", rel: ["scripts", "sync-keeper.mjs"] },
+    ];
+    const readKeeper = (rel) => fs.readFileSync(path.join(__dirname, "..", ...rel), "utf8");
+    // `ethers.keccak256(...)` and a bare `keccak256(...)` are the same call; strip the namespace
+    // so one set of literals covers both files.
+    const normalise = (s) => s.replace(/\bethers\./g, "");
+    // Comments legitimately NAME the burn actions (both files explain that they must never sign
+    // one). Only executable code may be searched for them, or the negative checks below would
+    // fail on the very documentation that makes them true.
+    const codeOnly = (s) =>
+      s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/.*$/gm, "$1");
+
+    for (const { label, rel } of KEEPERS) {
+      it(`wire format matches ${label} byte-for-byte (source parity)`, async () => {
+        // Guards against someone 'tidying' a keeper's encoding later: if these literals change
+        // without the verifier changing, cards brick. Fail loudly here first.
+        const src = normalise(readKeeper(rel));
+        expect(src, "payload encoding").to.include('solidityPacked(["uint8", "bytes32"], [ACK_OWNER_SYNCED, mint])');
+        expect(src, "inner (signed) encoding").to.include('["uint256", "address", "uint16", "bytes32", "uint64", "bytes"]');
+        expect(src, "inner field order").to.include("[CHAIN_ID, VERIFIER, SOLANA_CHAIN, EMITTER, seq, payload]");
+        expect(src, "EIP-191 over keccak(inner)").to.include("signMessage(getBytes(keccak256(inner)))");
+        expect(src, "outer vaa encoding").to.include('["uint16", "bytes32", "uint64", "bytes", "bytes"]');
+        expect(src, "outer vaa fields").to.include("[SOLANA_CHAIN, EMITTER, seq, payload, sig]");
+        expect(src, "keeper only ever sends action 1").to.include("const ACK_OWNER_SYNCED = 1");
+      });
+
+      it(`${label} cannot sign a burn ack (no burn action, no burn fields)`, async () => {
+        // The hot key's entire safety argument is that the process holding it does not know how
+        // to build a burn payload. A well-meaning "let's reuse this signer for the burn runbook"
+        // refactor is exactly the change that turns a leaked server key into destroyed cards.
+        const code = normalise(codeOnly(readKeeper(rel)));
+        expect(code, "no ACK_REDEEMED").to.not.include("ACK_REDEEMED");
+        expect(code, "no ACK_CC_SOLD").to.not.include("ACK_CC_SOLD");
+        expect(code, "no burn payload shape").to.not.include('"uint64", "uint256"');
+        expect(code, "no deadline field").to.not.include("deadline");
+        expect(code, "no tokenId binding").to.not.include("tokenOfMint");
+      });
+    }
+
+    it("both keepers refuse to sign against the wrong verifier (the cutover interlock)", async () => {
+      // The verifier address is INSIDE the signed digest. A keeper that keeps running across a
+      // setWormhole() swap signs against the old address forever and every settle reverts. Each
+      // keeper has its own interlock, and the deploy runbook (scripts/deploy-ack-verifier.cjs)
+      // depends on both existing — stop, swap, restart, in that order.
+      const worker = readKeeper(["src", "mirror-thaw.ts"]);
+      expect(worker, "worker reads verifier.signer() at boot").to.include('getFunction("signer")');
+      expect(worker, "worker hard-disables on mismatch").to.include("disabled = true");
+
+      const standalone = readKeeper(["scripts", "sync-keeper.mjs"]);
+      expect(standalone, "standalone pins VERIFIER against MirrorCard.wormhole()")
+        .to.include("onWh.toLowerCase() !== VERIFIER.toLowerCase()");
+      expect(standalone, "standalone exits rather than signing stale").to.include("process.exit(1)");
     });
 
     it("exposes signer() = thawSigner (the keeper hard-disables itself without it)", async () => {
@@ -575,6 +622,164 @@ describe("FletcherAckVerifierV2", function () {
 
       await expect(v.encodeBurnPayload(ACK_OWNER_SYNCED, mint, dl, tid)).to.be.revertedWith("not a burn action");
       await expect(v.decodeAck("0x01")).to.be.revertedWith("short ack payload");
+    });
+
+    // ----------------------------------------------------------------
+    // MAX_BURN_ACK_TTL — the UPPER half of the deadline bound.
+    //
+    // The deadline alone only helps if it is SHORT, and nothing on chain made it short: the cold
+    // key signs the payload, so the cold key also picks the deadline. `deadline = uint64.max`
+    // rebuilds the permanently-armed ack the field exists to kill, and no amount of discipline in
+    // scripts/burn-ack.cjs can stop a signature made anywhere else. The cap is what turns the
+    // runbook's convention into an invariant the contract enforces.
+    // ----------------------------------------------------------------
+    describe("burn ack TTL cap", function () {
+      it("ships capped at 24h and announces it at construction", async () => {
+        const { v } = await deploy();
+        expect(await v.MAX_BURN_ACK_TTL()).to.equal(24n * 3600n);
+        expect(await v.maxBurnAckTtl()).to.equal(24n * 3600n);
+        expect(await v.BURN_ACK_TTL_CEILING()).to.equal(7n * 24n * 3600n);
+        expect(await v.BURN_ACK_TTL_FLOOR()).to.equal(300n);
+
+        // the deploy transaction itself logs the cap, so an indexer never has to infer it
+        const [owner] = await ethers.getSigners();
+        const mc2 = await (await ethers.getContractFactory("MirrorCard")).deploy(owner.address, "u/");
+        const V = await ethers.getContractFactory("FletcherAckVerifierV2");
+        const fresh = await V.deploy(owner.address, await mc2.getAddress(), ethers.Wallet.createRandom().address, ethers.Wallet.createRandom().address);
+        const rc = await fresh.deploymentTransaction().wait();
+        const ttlLog = rc.logs
+          .map((l) => { try { return fresh.interface.parseLog(l); } catch { return null; } })
+          .find((e) => e && e.name === "BurnAckTtlSet");
+        expect(ttlLog, "constructor emits BurnAckTtlSet").to.not.equal(undefined);
+        expect(ttlLog.args[0]).to.equal(0n);
+        expect(ttlLog.args[1]).to.equal(24n * 3600n);
+      });
+
+      it("THE FINDING: a far-future burn ack is rejected however impeccably the cold key signs it", async () => {
+        const { mc, ack, burnKey, operator, alice } = await deploy();
+        const mint = M("armed-forever");
+        await mc.connect(operator).mint(alice.address, mint);
+        await mc.connect(alice).redeem(1, M("d"));
+        expect(await mc.state(1)).to.equal(REDEEMING); // state right, signature right, TIME wrong
+
+        // the maximally-armed ack: never expires within the lifetime of the universe
+        const forever = (1n << 64n) - 1n;
+        await expect(mc.settle(await ack(burnKey, ACK_REDEEMED, mint, { deadline: forever })))
+          .to.be.revertedWith("burn ack ttl too long");
+        // ...and the merely-greedy one, a day and an hour out
+        await expect(mc.settle(await ack(burnKey, ACK_REDEEMED, mint, { deadline: (await now()) + 25n * 3600n })))
+          .to.be.revertedWith("burn ack ttl too long");
+        expect(await mc.ownerOf(1)).to.equal(alice.address);
+        expect(await mc.state(1)).to.equal(REDEEMING);
+
+        // the runbook's own 1-hour window is unaffected — the cap bounds abuse, not operations
+        await expect(mc.settle(await ack(burnKey, ACK_REDEEMED, mint, { deadline: (await now()) + BURN_TTL })))
+          .to.emit(mc, "Burned").withArgs(1);
+      });
+
+      it("the cap boundary is inclusive: deadline exactly maxBurnAckTtl out still settles", async () => {
+        const { mc, v, ack, burnKey, operator, alice } = await deploy();
+        const mint = M("cap-boundary");
+        await mc.connect(operator).mint(alice.address, mint);
+        await mc.connect(alice).redeem(1, M("d"));
+
+        const ttl = await v.maxBurnAckTtl();
+        const at = (await now()) + 5n; // the timestamp the settling block will carry
+        const vaa = await ack(burnKey, ACK_REDEEMED, mint, { deadline: at + ttl });
+        await ethers.provider.send("evm_setNextBlockTimestamp", [Number(at)]);
+        await expect(mc.settle(vaa)).to.emit(mc, "Burned").withArgs(1);
+      });
+
+      it("the cap only ever loosens with time — it cannot expire an ack early", async () => {
+        // A signed ack's distance to its deadline SHRINKS as blocks advance, so an ack that is
+        // inside the cap when signed stays inside it. This is what makes the check safe to
+        // evaluate at settle time rather than at signing time.
+        const { mc, ack, burnKey, operator, alice } = await deploy();
+        const mint = M("cap-shrinks");
+        await mc.connect(operator).mint(alice.address, mint);
+        await mc.connect(alice).redeem(1, M("d"));
+
+        const vaa = await ack(burnKey, ACK_REDEEMED, mint, { deadline: (await now()) + 23n * 3600n });
+        await ethers.provider.send("evm_increaseTime", [20 * 3600]); // still in date, now well inside the cap
+        await ethers.provider.send("evm_mine", []);
+        await expect(mc.settle(vaa)).to.emit(mc, "Burned").withArgs(1);
+      });
+
+      it("lowering the cap retroactively kills an over-long ack that is already signed", async () => {
+        // Tightening must be immediate. If already-signed acks were grandfathered in, the response
+        // to a suspected cold-key compromise would have a window in which it does nothing.
+        const { mc, v, ack, burnKey, owner, operator, alice } = await deploy();
+        const mint = M("retroactive");
+        await mc.connect(operator).mint(alice.address, mint);
+        await mc.connect(alice).redeem(1, M("d"));
+
+        const inFlight = await ack(burnKey, ACK_REDEEMED, mint, { deadline: (await now()) + 6n * 3600n });
+        await expect(v.connect(owner).setBurnAckTtl(300))
+          .to.emit(v, "BurnAckTtlSet").withArgs(24n * 3600n, 300n);
+        await expect(mc.settle(inFlight)).to.be.revertedWith("burn ack ttl too long");
+        expect(await mc.ownerOf(1)).to.equal(alice.address);
+
+        // and a freshly-signed ack inside the new, tighter window still works
+        await expect(mc.settle(await ack(burnKey, ACK_REDEEMED, mint, { deadline: (await now()) + 120n })))
+          .to.emit(mc, "Burned").withArgs(1);
+      });
+
+      it("raising the cap (within the ceiling) admits a longer window", async () => {
+        const { mc, v, ack, burnKey, owner, operator, alice } = await deploy();
+        const mint = M("raised");
+        await mc.connect(operator).mint(alice.address, mint);
+        await mc.connect(alice).redeem(1, M("d"));
+
+        const threeDays = (await now()) + 3n * 24n * 3600n;
+        await expect(mc.settle(await ack(burnKey, ACK_REDEEMED, mint, { deadline: threeDays })))
+          .to.be.revertedWith("burn ack ttl too long");
+        await v.connect(owner).setBurnAckTtl(7n * 24n * 3600n);
+        await expect(mc.settle(await ack(burnKey, ACK_REDEEMED, mint, { deadline: (await now()) + 3n * 24n * 3600n })))
+          .to.emit(mc, "Burned").withArgs(1);
+      });
+
+      it("setBurnAckTtl is owner-only and bounded by the floor and the ceiling", async () => {
+        const { v, owner, mallory } = await deploy();
+        await expect(v.connect(mallory).setBurnAckTtl(3600))
+          .to.be.revertedWithCustomError(v, "OwnableUnauthorizedAccount");
+        // a cap of zero would brick the burn path entirely (no ack can be signed for exactly now)
+        await expect(v.connect(owner).setBurnAckTtl(0)).to.be.revertedWith("ttl below floor");
+        await expect(v.connect(owner).setBurnAckTtl(299)).to.be.revertedWith("ttl below floor");
+        // and no fat finger can restore "armed forever" by another name
+        await expect(v.connect(owner).setBurnAckTtl(7n * 24n * 3600n + 1n)).to.be.revertedWith("ttl above ceiling");
+        await expect(v.connect(owner).setBurnAckTtl((1n << 64n) - 1n)).to.be.revertedWith("ttl above ceiling");
+        expect(await v.maxBurnAckTtl()).to.equal(24n * 3600n); // unchanged by every failed attempt
+
+        // the exact bounds are allowed
+        await v.connect(owner).setBurnAckTtl(300);
+        expect(await v.maxBurnAckTtl()).to.equal(300n);
+        await v.connect(owner).setBurnAckTtl(7n * 24n * 3600n);
+        expect(await v.maxBurnAckTtl()).to.equal(7n * 24n * 3600n);
+      });
+
+      it("expiry is reported before the cap — an old ack reads as expired, not as too long", async () => {
+        // Both bounds can never fire at once (one needs deadline < now, the other deadline >> now),
+        // but the ORDER is what the operator sees in the revert string, so pin it.
+        const { mc, ack, burnKey, operator, alice } = await deploy();
+        const mint = M("order");
+        await mc.connect(operator).mint(alice.address, mint);
+        await mc.connect(alice).redeem(1, M("d"));
+        await expect(mc.settle(await ack(burnKey, ACK_REDEEMED, mint, { deadline: (await now()) - 1n })))
+          .to.be.revertedWith("burn ack expired");
+      });
+
+      it("the cap does not touch the thaw path — the hot keeper is unaffected", async () => {
+        // Thaw payloads carry no deadline at all. A cap change must never be able to stop a thaw;
+        // that is the failure mode that bricks cards.
+        const { mc, v, ack, thawKey, owner, operator, alice, bob } = await deploy();
+        const mint = M("cap-vs-thaw");
+        await mc.connect(operator).mint(alice.address, mint);
+        await mc.connect(alice).transferFrom(alice.address, bob.address, 1);
+        expect(await mc.state(1)).to.equal(SYNCING);
+        await v.connect(owner).setBurnAckTtl(300); // tightest possible
+        await expect(mc.settle(await ack(thawKey, ACK_OWNER_SYNCED, mint))).to.emit(mc, "Settled");
+        expect(await mc.state(1)).to.equal(FREE);
+      });
     });
 
     it("ackDigest exposes exactly what the cold key must sign", async () => {

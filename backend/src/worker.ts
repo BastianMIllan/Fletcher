@@ -1558,7 +1558,12 @@ export class Worker {
    *  Also re-checks the mirror is Free. MirrorCard's own `_update` gate is bypassed by movers
    *  (the treasury is one), which is exactly why PrizeVault.sol:71-73 and Buyback.sol:118 re-impose
    *  it themselves — a listed or already-redeeming card must not be redeemable. Doing it here means
-   *  the user is refused BEFORE they pay, not after. */
+   *  the user is refused BEFORE they pay, not after.
+   *
+   *  And BINDS the mint to the token, same as listCardForUser(): `cardMint` and `mirrorTokenId`
+   *  arrive as two independent client fields, and the wallet signature only proves the requester
+   *  signed that mint — never that the mint belongs to that token. The recorded mint is the
+   *  ON-CHAIN one; the client's copy is downgraded to a cross-check. */
   async openRedemption(input: {
     wallet: string;
     cardMint: string;
@@ -1572,9 +1577,17 @@ export class Worker {
     const { Contract } = await import("ethers");
     const mc = new Contract(
       this.cfg.mirror.address,
-      ["function ownerOf(uint256) view returns (address)", "function state(uint256) view returns (uint8)"],
+      [
+        "function ownerOf(uint256) view returns (address)",
+        "function state(uint256) view returns (uint8)",
+        "function solanaMint(uint256) view returns (bytes32)",
+      ],
       this.cfg.evm.signer
-    ) as unknown as { ownerOf(id: string): Promise<string>; state(id: string): Promise<bigint> };
+    ) as unknown as {
+      ownerOf(id: string): Promise<string>;
+      state(id: string): Promise<bigint>;
+      solanaMint(id: string): Promise<string>;
+    };
 
     const owner = await mc.ownerOf(input.mirrorTokenId);
     if (owner.toLowerCase() !== input.wallet.toLowerCase()) {
@@ -1585,7 +1598,23 @@ export class Worker {
     if (BigInt(st) !== MIRROR_FREE) {
       throw new Error(`mirror #${input.mirrorTokenId} is not free (state ${st}) — delist or finish what's in flight first`);
     }
-    return this.createRedemption(input);
+
+    // MINT BINDING. Unbound, a caller who owns any free mirror can name someone ELSE's mint on
+    // the request: onRedemptionPaid then writes redeemed-mints.json (the never-recycle guard)
+    // against a card they don't hold — permanently excluding a mirror that was never redeemed,
+    // while the card they DO hold stays recyclable. MirrorCard.solanaMint(tokenId) is the only
+    // authority on the pairing, so it wins outright.
+    const b32 = await mc.solanaMint(input.mirrorTokenId);
+    if (!b32 || b32 === "0x" + "0".repeat(64)) {
+      throw new Error(`mirror #${input.mirrorTokenId} has no backing mint on chain`);
+    }
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const bs58 = require("bs58") as { encode(b: Buffer | Uint8Array): string };
+    const backing = bs58.encode(Buffer.from(b32.slice(2), "hex"));
+    if (input.cardMint && input.cardMint !== backing) throw new Error("mirror does not back this card mint");
+    // The on-chain value is what gets recorded, always — the client's field only ever got to
+    // disagree, never to decide.
+    return this.createRedemption({ ...input, cardMint: backing });
   }
 
   /** ADMIN: move a redemption's status. Refuses shipped-before-escrowed — the mirror must be
@@ -3093,7 +3122,9 @@ export class Worker {
    *  is a Wormhole ack that adapters/acks.solana.ts cannot yet publish, so calling it would
    *  brick the token permanently. Escrow is what the SELL saga already does and it is reversible.
    *
-   *  Idempotent via redeem-paid.json: the Intake watcher re-delivers on restart/catch-up. */
+   *  Idempotent via redeem-paid.json: the Intake watcher re-delivers on restart/catch-up. Both
+   *  guard files fail CLOSED (see redeem-guards.ts) — an unreadable one throws out of here and
+   *  the deposit stays unprocessed in Intake rather than escrowing with no durable record. */
   private async onRedemptionPaid(red: RedemptionRequest, d: DepositSeen): Promise<void> {
     if (isRedeemPaid(d.sagaId)) {
       this.log(`redemption ${red.id}: deposit ${d.sagaId} already processed — ignoring redelivery`);
@@ -3103,11 +3134,16 @@ export class Worker {
     this.updateRedemption(red.id, { status: "paid", paidAt: Date.now() });
 
     try {
-      const r = await this.engines.deps.mirror.escrow({ tokenId: BigInt(red.mirrorTokenId), idemKey: `redeem:${red.id}` });
-      // Mark the mint BEFORE flipping to escrowed: mirror.live.ts's recycle branch may hand a
-      // treasury-parked mirror to the next ripper, and this card is never returning to the vault.
+      // Never-recycle guard FIRST, before the on-chain move — the giveaway's in-flight-before-
+      // money rule (giveaway.ts:1329) and the pinned-nonce rule in adapters/wallet.live.ts. A
+      // crash between the escrow and this write used to leave the mirror parked on the treasury
+      // with nothing on disk saying why, and mirror.live.ts's recycle branch would then hand
+      // that parked mirror to the next ripper for a slab already in someone's mailbox.
+      // markMintRedeemed is idempotent, so the redelivered deposit re-marks harmlessly. Marking
+      // a mint we then fail to escrow only costs us a mirror we can no longer recycle, which is
+      // the direction to be wrong in.
       markMintRedeemed(red.cardMint);
-      markRedeemPaid(d.sagaId);
+      const r = await this.engines.deps.mirror.escrow({ tokenId: BigInt(red.mirrorTokenId), idemKey: `redeem:${red.id}` });
       this.updateRedemption(red.id, { status: "escrowed", escrowTx: r.txHash });
       this.log(`📦 REDEMPTION ${red.id} → escrowed (${String(r.txHash).slice(0, 12)}…) — ready to ship by hand`);
     } catch (e) {
@@ -3116,6 +3152,17 @@ export class Worker {
       // escrow, or refund. setRedemptionStatus() refuses to ship from this state.
       this.updateRedemption(red.id, { status: "manual_review", note: `escrow failed: ${String(e).slice(0, 300)}` });
       this.log(`🚨 REDEMPTION ${red.id}: PAID but escrow FAILED — ${String(e).slice(0, 200)} (manual review; do not ship)`);
+      return;
+    }
+
+    // Deposit marker LAST, and only on success: it SUPPRESSES redelivery, so writing it on a
+    // failed escrow would strand the redemption. If the write itself fails we shout instead of
+    // throwing — the escrow already landed, and mirror.live.ts escrow() returns early when the
+    // treasury holds the token, so a redelivery just re-runs it as a no-op.
+    try {
+      markRedeemPaid(d.sagaId);
+    } catch (e) {
+      this.log(`🚨 ALERT — needs a human: redemption ${red.id} escrowed but redeem-paid.json is unwritable — ${String(e).slice(0, 200)}`);
     }
   }
 

@@ -371,7 +371,11 @@ export async function route(
     if (!bR.wallet || !bR.cardMint || !bR.mirrorTokenId || !bR.sagaId) return { status: 400, body: { error: "missing fields" } };
 
     // Wallet-signature auth — same rail as /list and /delist. Template must byte-match
-    // SOLANA/lib/rip-live.ts redeemMessage().
+    // SOLANA/lib/rip-live.ts redeemMessage(). NOTE the signature covers `cardMint` but is made
+    // by the REQUESTER: it proves who asked, never that the mint belongs to `mirrorTokenId`.
+    // Those two stay independent client fields only because the signed template needs the mint;
+    // worker.openRedemption re-derives the pairing from MirrorCard.solanaMint(tokenId), refuses
+    // a mismatch (409), and records the ON-CHAIN mint — nothing downstream trusts this copy.
     const authR = await verifySig(bR.wallet, `FLETCHER: redeem ${bR.cardMint} saga ${bR.sagaId} ts ${bR.ts}`, bR.ts, bR.sig);
     if (authR) return { status: 401, body: { error: authR } };
 

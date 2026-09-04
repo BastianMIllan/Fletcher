@@ -110,6 +110,15 @@ interface IMirrorCardView {
 ///                           (default 1 hour in the runbook script) means an ack that misses its
 ///                           window has to be re-signed by the cold key, deliberately, again.
 ///                           An ack can no longer sit armed indefinitely.
+///                           AND, symmetrically, `deadline - block.timestamp <= maxBurnAckTtl`
+///                           (default 24h). Without the upper bound the deadline is only a
+///                           CONVENTION of the runbook script: the cold key could sign
+///                           `deadline = type(uint64).max` and re-create the permanently-armed
+///                           ack this field exists to kill — off-chain discipline enforcing an
+///                           on-chain invariant, which is not enforcement at all. The cap is a
+///                           contract-level ceiling on what ANY burn ack can commit to, so the
+///                           blast radius of a compromised or coerced cold key is bounded to one
+///                           day rather than forever. See MAX_BURN_ACK_TTL below.
 ///           * `tokenId`   — the signed tokenId must equal the LIVE `MirrorCard.tokenOfMint(mint)`
 ///                           at verification time. tokenIds are strictly increasing and never
 ///                           reused (`nextId++`), so a re-mirrored mint always has a different
@@ -171,6 +180,32 @@ contract FletcherAckVerifierV2 is Ownable {
     /// `[action:u8][mint:bytes32][deadline:u64][tokenId:u256]` — V2 burn shape.
     uint256 public constant BURN_PAYLOAD_LEN = 73;
 
+    // ---- burn ack time-to-live cap (see BURN ACK BINDING) ----
+    /// The shipped cap, and the value `maxBurnAckTtl` starts at. 24h is chosen to be far longer
+    /// than any real runbook (`scripts/burn-ack.cjs` defaults to a 1-hour TTL and reads this cap
+    /// off chain to refuse anything longer BEFORE the cold key is asked to sign) while still
+    /// being short enough that a leaked, in-flight ack dies of old age rather than waiting out a
+    /// re-mirror. It is a CEILING on the signed deadline, not a schedule: an ack signed with a
+    /// 10-minute TTL is unaffected by it.
+    uint64 public constant MAX_BURN_ACK_TTL = 24 hours;
+    /// Absolute bound on what the owner may raise the cap to. The owner is already trusted with
+    /// `setBurnSigner` — a strictly more powerful lever — so a settable TTL grants no new
+    /// capability; this ceiling exists to make a fat-fingered `setBurnAckTtl(type(uint64).max)`
+    /// impossible rather than merely unlikely. A window longer than a week is not a runbook.
+    uint64 public constant BURN_ACK_TTL_CEILING = 7 days;
+    /// And a floor, because a cap below the time it takes to get a signed ack from an air-gapped
+    /// machine into a mined block would brick the burn path entirely — the same class of
+    /// self-inflicted outage as the thaw drift, just reached through a config value.
+    uint64 public constant BURN_ACK_TTL_FLOOR = 5 minutes;
+
+    /// The LIVE cap. Settable so the burn path can be tightened (or, within the ceiling, relaxed
+    /// for a slow signing ceremony) without redeploying the verifier — and redeploying the
+    /// verifier means another `setWormhole` cutover, which is the single riskiest operation this
+    /// system has. Checked at VERIFICATION time, so lowering it retroactively kills longer acks
+    /// that are already signed and in flight. That is the desired direction: tightening is
+    /// immediate, and there is no window in which an old, over-long ack is grandfathered in.
+    uint64 public maxBurnAckTtl = MAX_BURN_ACK_TTL;
+
     /// The one MirrorCard this verifier serves. Immutable: the only address allowed to
     /// `publishMessage`, and the source of truth for the burn ack's tokenId binding.
     address public immutable mirror;
@@ -186,6 +221,8 @@ contract FletcherAckVerifierV2 is Ownable {
 
     event ThawSignerSet(address indexed previous, address indexed current);
     event BurnSignerSet(address indexed previous, address indexed current);
+    /// Emitted at construction (previous = 0) and on every owner change of the cap.
+    event BurnAckTtlSet(uint64 previous, uint64 current);
     /// Announced once, at construction. There is no `setMirror` — the binding is immutable.
     event MirrorSet(address indexed mirror);
     /// Same shape as the core bridge's event so existing log tooling keeps working: every
@@ -216,6 +253,10 @@ contract FletcherAckVerifierV2 is Ownable {
         emit MirrorSet(mirror_);
         emit ThawSignerSet(address(0), thawSigner_);
         emit BurnSignerSet(address(0), burnSigner_);
+        // Announced, not parameterised: the constructor signature stays (owner, mirror, thaw,
+        // burn) so the deploy runbook and every reviewer read the same four arguments they
+        // already know. The cap ships at its documented default and is tuned, if ever, by tx.
+        emit BurnAckTtlSet(0, maxBurnAckTtl);
     }
 
     // ============================ admin ============================
@@ -239,10 +280,22 @@ contract FletcherAckVerifierV2 is Ownable {
         emit BurnSignerSet(prev, s);
     }
 
-    /// V1 compatibility shim. `src/mirror-thaw.ts` and `scripts/sync-keeper.mjs` call
-    /// `verifier.signer()` at boot and hard-disable themselves ("not wasting gas on reverting
-    /// settles") unless it equals their ACK_SIGNER_KEY address. Dropping this getter would
-    /// silently stop every thaw — it is load-bearing, keep it.
+    /// Tighten (or, within BURN_ACK_TTL_CEILING, relax) the cap on how far out a burn ack's
+    /// deadline may be signed. Takes effect immediately for acks not yet submitted, including
+    /// ones already signed — see `maxBurnAckTtl`.
+    function setBurnAckTtl(uint64 ttl) external onlyOwner {
+        require(ttl >= BURN_ACK_TTL_FLOOR, "ttl below floor");
+        require(ttl <= BURN_ACK_TTL_CEILING, "ttl above ceiling");
+        uint64 prev = maxBurnAckTtl;
+        maxBurnAckTtl = ttl;
+        emit BurnAckTtlSet(prev, ttl);
+    }
+
+    /// V1 compatibility shim. `src/mirror-thaw.ts` calls `verifier.signer()` at boot and
+    /// hard-disables itself ("not wasting gas on reverting settles") unless it equals its
+    /// ACK_SIGNER_KEY address; `scripts/sync-keeper.mjs` pins its VERIFIER env against
+    /// `MirrorCard.wormhole()` and exits on a mismatch. Dropping this getter would silently
+    /// stop every thaw from the worker — it is load-bearing, keep it.
     function signer() external view returns (address) {
         return thawSigner;
     }
@@ -354,10 +407,22 @@ contract FletcherAckVerifierV2 is Ownable {
     function _checkBurnBindings(bytes memory payload) private view returns (string memory) {
         (, bytes32 mint, uint64 deadline, uint256 tokenId) = decodeAck(payload);
 
-        // Time bound: a burn ack that missed its window is dead and must be re-signed by
-        // the cold key. Without this, an ack that reverts on MirrorCard's state check is
-        // never consumed (consumedVAA rolls back with the revert) and stays armed forever.
+        // Time bound, LOWER half: a burn ack that missed its window is dead and must be
+        // re-signed by the cold key. Without this, an ack that reverts on MirrorCard's state
+        // check is never consumed (consumedVAA rolls back with the revert) and stays armed
+        // forever.
         if (block.timestamp > deadline) return "burn ack expired";
+
+        // Time bound, UPPER half: and the window itself is capped. The lower half alone only
+        // works if the deadline is SHORT, and nothing but the runbook script's own politeness
+        // made it short — the cold key signs the payload, so it also chooses the deadline, and
+        // `type(uint64).max` would rebuild the permanently-armed ack exactly. Capping the
+        // distance here moves that guarantee from a convention into the contract: no signature,
+        // from any key, can commit this verifier to a burn more than `maxBurnAckTtl` away.
+        // Evaluated against the CURRENT block, so an in-flight ack only ever gets closer to its
+        // deadline and this check only loosens with time — it can never expire an ack early.
+        // Subtraction is safe: the branch above guarantees deadline >= block.timestamp.
+        if (uint256(deadline) - block.timestamp > maxBurnAckTtl) return "burn ack ttl too long";
 
         // Target bound: the signed tokenId must be the mint's CURRENT tokenId. tokenIds are
         // never reused, so this severs a stale ack from any later lifecycle instance of the

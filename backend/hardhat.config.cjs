@@ -29,11 +29,19 @@ module.exports = {
     artifacts: "artifacts",
   },
   networks: {
-    // Dry-run: fork Robinhood Chain locally (FORK_RH=1) to rehearse the deploy against real
-    // chain state with a fake funded account — zero real ETH spent.
-    hardhat: process.env.FORK_RH
-      ? { forking: { url: process.env.ROBINHOOD_RPC || "https://rpc.mainnet.chain.robinhood.com" }, chainId: 4663 }
-      : {},
+    // Dry-run forking, config-level (hardhat_reset mid-run loses the `chains` hardfork hints):
+    //  - SIM_FORK_URL=<rpc>  fork ANY chain for the multichain simulations (scripts/sim-multichain.cjs);
+    //    `chains` teaches hardhat the hardfork schedule of foreign chain ids (Base 8453, BSC 56) —
+    //    without it, executing on a forked block fails with "No known hardfork … in chain id 8453".
+    //  - FORK_RH=1           fork Robinhood Chain to rehearse deploys — zero real ETH spent.
+    hardhat: process.env.SIM_FORK_URL
+      ? {
+          forking: { url: process.env.SIM_FORK_URL },
+          chains: { 8453: { hardforkHistory: { cancun: 0 } }, 56: { hardforkHistory: { cancun: 0 } } },
+        }
+      : process.env.FORK_RH
+        ? { forking: { url: process.env.ROBINHOOD_RPC || "https://rpc.mainnet.chain.robinhood.com" }, chainId: 4663 }
+        : {},
     // Robinhood Chain MAINNET (the FLETCHER settlement chain). ETH gas, chainId 4663.
     // url + key come from .env (ROBINHOOD_RPC, ROBINHOOD_PRIVATE_KEY). Deploy with:
     //   npx hardhat run scripts/deploy.cjs --network robinhood
@@ -41,6 +49,19 @@ module.exports = {
       url: process.env.ROBINHOOD_RPC || "https://rpc.mainnet.chain.robinhood.com",
       chainId: 4663,
       accounts: PK,
+    },
+    // ANVIL FORK of Robinhood Chain — the rehearsal target for the ack-verifier cutover
+    // (scripts/deploy-ack-verifier.cjs FORK_RH=1). Hardhat's OWN fork engine cannot be used for
+    // 4663: it ignores `networks.hardhat.chains` when executing on a forked block, so every
+    // eth_call against the real MirrorCard dies with "No known hardfork … in chain with id 4663".
+    // anvil auto-detects the hardfork schedule, so the rehearsal talks to it over JSON-RPC —
+    // the same reason scripts/sim-anvil.cjs exists for Base/BSC. Start it first:
+    //   anvil --fork-url $ROBINHOOD_RPC --port 8546 --chain-id 4663
+    // (--chain-id is belt-and-braces: block.chainid is a field of the ack digest, so a fork that
+    //  renumbered itself to anvil's default 31337 would rehearse a different domain separator.)
+    robinhoodFork: {
+      url: process.env.FORK_RPC || "http://127.0.0.1:8546",
+      chainId: 4663,
     },
     // Robinhood testnet (chainId 46630) for a free dry-run before mainnet.
     robinhoodTestnet: {

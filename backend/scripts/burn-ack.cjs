@@ -10,9 +10,12 @@
 //     never passed in. The verifier re-reads the same value at settle time and rejects a
 //     mismatch, so a tokenId that went stale between signing and submitting is a dead ack
 //     rather than someone else's burned card.
-//   * deadline is ALWAYS set (default 60 minutes). An unbounded burn ack is the finding this
-//     exists to close: MirrorCard writes consumedVAA BEFORE its state checks, so an ack that
-//     reverts on state is rolled back UN-consumed and, without an expiry, stays armed forever.
+//   * deadline is ALWAYS set (default 60 minutes) AND is bounded by the verifier's own
+//     `maxBurnAckTtl`, read from chain — not by a constant in this file. An unbounded burn ack is
+//     the finding this exists to close: MirrorCard writes consumedVAA BEFORE its state checks, so
+//     an ack that reverts on state is rolled back UN-consumed and, without an expiry, stays armed
+//     forever. The contract now enforces the ceiling too, so a hand-edited TTL cannot get past it;
+//     this check just turns "the settle reverted" into "the script refused, here is the cap".
 //   * The payload layout comes from the CONTRACT (`encodeBurnPayload`) and the digest comes from
 //     the CONTRACT (`ackDigest`), so this script cannot drift from what the verifier enforces.
 //   * A state preflight runs first. Burning needs Redeeming(4) for action 2 or ListedCC(3) for
@@ -60,7 +63,7 @@ async function main() {
 
   if (!ethers.isHexString(mint, 32)) die("MINT must be a 0x-prefixed 32-byte Solana mint");
   if (action !== ACK_REDEEMED && action !== ACK_CC_SOLD) die("ACTION must be 2 (redeemed) or 3 (cc sold)");
-  if (!(ttlMin > 0) || ttlMin > 24 * 60) die("TTL_MINUTES must be between 1 and 1440 — a burn ack is a runbook step, not a standing permission");
+  if (!(ttlMin > 0)) die("TTL_MINUTES must be positive — a burn ack is a runbook step, not a standing permission");
 
   const mirror = await ethers.getContractAt("MirrorCard", mirrorAddr);
 
@@ -100,6 +103,23 @@ async function main() {
   const deadline = process.env.DEADLINE_AT ? BigInt(process.env.DEADLINE_AT) : now + BigInt(ttlMin) * 60n;
   const seq = process.env.SEQ ? BigInt(process.env.SEQ) : BigInt(Date.now()) * 1000n;
 
+  // The cap is the CONTRACT's, read live. Checking it here means a too-long TTL is refused before
+  // the cold key is ever asked to sign, instead of after — an ack the verifier will reject is a
+  // wasted signing ceremony at best, and at worst an operator who "fixes" it by widening the
+  // window until something lands. Note this also catches a DEADLINE_AT carried over from an
+  // offline-prepare run that has since gone stale in the other direction.
+  const maxTtl = await verifier.maxBurnAckTtl();
+  if (deadline < now) die(`deadline ${deadline} is already in the past (chain time ${now}) — re-run prepare for a fresh window`);
+  if (deadline - now > maxTtl) {
+    die(
+      `deadline is ${(deadline - now) / 60n} minutes out, but the verifier caps a burn ack at ` +
+      `${maxTtl / 60n} minutes (maxBurnAckTtl=${maxTtl}s).\n` +
+      `          A burn ack is a runbook step, not a standing permission. Lower TTL_MINUTES, or —\n` +
+      `          if the signing ceremony genuinely needs longer — the MirrorCard owner raises the\n` +
+      `          cap deliberately with verifier.setBurnAckTtl(<seconds>) and it is logged on chain.`
+    );
+  }
+
   const payload = await verifier.encodeBurnPayload(action, mint, deadline, tokenId);
   const [innerHash, ethSignedHash] = await verifier.ackDigest(SOLANA_CHAIN, emitter, seq, payload);
 
@@ -112,7 +132,7 @@ async function main() {
   console.log(`  holder       ${holder}`);
   console.log(`  state        ${STATE[state]} (${state})`);
   console.log(`  action       ${action} (${action === ACK_REDEEMED ? "ACK_REDEEMED" : "ACK_CC_SOLD"})`);
-  console.log(`  deadline     ${deadline}  (${new Date(Number(deadline) * 1000).toISOString()}, ${ttlMin}m)`);
+  console.log(`  deadline     ${deadline}  (${new Date(Number(deadline) * 1000).toISOString()}, ${(deadline - now) / 60n}m out; cap ${maxTtl / 60n}m)`);
   console.log(`  seq          ${seq}`);
   console.log(`  payload      ${payload}   (${ethers.dataLength(payload)} bytes)`);
   console.log(`  vaa hash     ${innerHash}   (MirrorCard's replay key)`);
