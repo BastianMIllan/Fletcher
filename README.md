@@ -98,6 +98,10 @@ npm run build && npm run serve   # http://localhost:8080
 
 `npm test` runs the saga harness offline, with in-memory adapters, and checks the money-safety invariant on every branch of the rip and sell flows.
 
+## License
+
+MIT. See [LICENSE](LICENSE).
+
 ---
 
 <sub>Built by <a href="https://github.com/BastianMIllan">Bastian Milan</a> · <a href="https://x.com/Kvothe_Web3">@Kvothe_Web3</a></sub>
