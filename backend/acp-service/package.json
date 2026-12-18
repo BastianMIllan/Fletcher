@@ -1,0 +1,23 @@
+{
+  "name": "fletcher-acp-seller",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Virtuals ACP seller service — exposes FLETCHER pack rips as an agent-buyable service; fulfills via the FLETCHER worker over HTTP.",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "start": "node dist/seller.js",
+    "dev": "tsx src/seller.ts"
+  },
+  "dependencies": {
+    "@virtuals-protocol/acp-node-v2": "0.1.7",
+    "dotenv": "^16.4.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@virtuals-protocol/acp-cli": "^1.0.28",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  }
+}

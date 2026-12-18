@@ -1,0 +1,13 @@
+{
+  "name": "fletcher-render-service",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Records the Fletcher rip cinematic (headless Chromium via Playwright) and returns an MP4 for the X bot.",
+  "scripts": {
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "playwright": "1.48.0"
+  }
+}

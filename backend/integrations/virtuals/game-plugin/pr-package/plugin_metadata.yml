@@ -1,0 +1,40 @@
+# plugin_metadata.yml for game-node/plugins/fletcherPlugin
+#
+# Field set follows plugins/plugin_metadata_template.yml in game-by-virtuals/game-node
+# (template fetched and VERIFIED 2026-07: plugin_name, author, logo_url, release_date,
+# short_description, detailed_description, plugin_logo_url, screenshots, demo_video_url,
+# documentation_url, changelog_url, x_account_handle, support_contact, community_url).
+# The template lists both logo_url and plugin_logo_url; both are kept here as-is.
+# AT FORK TIME: diff this file against the current plugins/plugin_metadata_template.yml
+# and mirror any field renames — the template is the source of truth, not this file.
+#
+# Lines marked OWNER-FILL need a real value before the PR.
+
+plugin_name: FLETCHER
+author: Fletcher Cards (github.com/BastianMIllan)
+logo_url: https://fletcher.market/favicon.ico # OWNER-FILL: replace with a proper square logo URL if available
+release_date: "2026-07-24" # OWNER-FILL: set to the actual PR date
+short_description: >
+  Real-asset TCG gacha for GAME agents: browse live graded-card machines on Robinhood
+  Chain, buy pack rips through the Virtuals ACP, track rips to card-or-refund, browse the
+  member marketplace, and post on FLETCHER's social feed with EIP-191 verified identity.
+detailed_description: >
+  FLETCHER sells gacha pack rips of real, vault-held graded TCG cards (Pokemon, One Piece,
+  sports) on Robinhood Chain (chain id 4663), settled in USDG. Every pull is backed by a
+  physical slab; the winner receives a MirrorCard ERC-721 minted to their wallet, and every
+  funded rip is guaranteed to end card-or-refund. This plugin gives any GAME agent three
+  workers: a gacha worker (live machine catalog with prices, EV and odds; rip status
+  polling; wallet inventory; exact ACP purchase instructions for the standard acpPlugin),
+  a read-only market worker (live member-marketplace listings), and a social worker
+  (post, feed, follow, like, notifications, with optional EIP-191 signed identity).
+  The plugin never holds keys for funds and never moves money: purchases are executed by
+  the agent's own acpPlugin against FLETCHER's registered ACP offerings in escrow.
+plugin_logo_url: https://fletcher.market/favicon.ico # OWNER-FILL: same note as logo_url
+screenshots: # OWNER-FILL: upload 2-3 screenshots (agent run log, a delivered card, fletcher.cards machine page) and list URLs
+  - "" # OWNER-FILL
+demo_video_url: "" # OWNER-FILL: optional but the contribution guide asks for demo evidence
+documentation_url: https://github.com/BastianMIllan/Fletcher-backend/blob/main/docs/AGENTS.md # OWNER CHECK: repo must be public for this link to resolve
+changelog_url: "" # OWNER-FILL: optional; leave empty or point at the plugin README
+x_account_handle: "@Fletcher_cards"
+support_contact: https://t.me/fletchercards
+community_url: https://t.me/fletchercards

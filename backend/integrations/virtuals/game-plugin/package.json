@@ -1,0 +1,45 @@
+{
+  "name": "@fletcher-cards/game-plugin",
+  "version": "0.1.0",
+  "description": "Virtuals GAME plugin for FLETCHER, the real-asset TCG gacha on Robinhood Chain. Gives GAME agents native functions to browse the live machine catalog, poll rips, read inventory, generate ACP purchase instructions, browse the member marketplace, and use FLETCHER social (with optional EIP-191 signed identity).",
+  "version_note": "Pre-1.0: the social signature tier (verified:true) depends on a worker-side rollout; unsigned fallbacks work against the live worker today.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit"
+  },
+  "keywords": [
+    "virtuals",
+    "game",
+    "game-sdk",
+    "agent",
+    "acp",
+    "fletcher",
+    "gacha",
+    "tcg",
+    "robinhood-chain",
+    "usdg"
+  ],
+  "license": "MIT",
+  "peerDependencies": {
+    "@virtuals-protocol/game": "^0.1.7"
+  },
+  "dependencies": {
+    "@noble/hashes": "^1.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@virtuals-protocol/game": "^0.1.14",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "name": "scalpers-wrapper",
+  "private": true,
+  "version": "0.0.0",
+  "type": "commonjs",
+  "description": "SCALPERS Base x Solana liquidity engine — wraps Collector Crypt gacha onto Base.",
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build": "tsc -p tsconfig.run.json",
+    "demo": "tsc -p tsconfig.run.json && node dist/demo.js",
+    "test": "tsc -p tsconfig.run.json && node dist/harness.js",
+    "probe:cc": "tsc -p tsconfig.run.json && node dist/probe/cc-devnet.js",
+    "test:onchain": "hardhat test",
+    "itest:evm": "tsc -p tsconfig.run.json && node dist/integration/evm-live.js",
+    "serve": "node dist/serve.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.104.1",
+    "@openzeppelin/contracts": "^5.0.2",
+    "@solana/web3.js": "^1.95.0",
+    "bs58": "^4.0.1",
+    "ethers": "^6.16.0",
+    "ws": "^8.21.1"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "@types/ws": "^8.18.1",
+    "dotenv": "^16.6.1",
+    "hardhat": "^2.22.0"
+  }
+}
